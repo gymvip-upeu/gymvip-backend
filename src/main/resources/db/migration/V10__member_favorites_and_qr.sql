@@ -24,3 +24,4 @@ CREATE TABLE IF NOT EXISTS member_dynamic_qr_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_member_qr_token ON member_dynamic_qr_tokens(token);
+
