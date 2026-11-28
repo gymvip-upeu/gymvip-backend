@@ -18,6 +18,7 @@ import org.springframework.security.access.AccessDeniedException;
 @SpringBootTest
 @Transactional
 class ClassNoticeScopeIntegrationTest {
+    @Autowired jakarta.persistence.EntityManager entityManager;
     @Autowired JdbcTemplate jdbc;
     @Autowired ClassReservationsService classes;
 
@@ -82,6 +83,7 @@ class ClassNoticeScopeIntegrationTest {
         assertThrows(AccessDeniedException.class,
                 () -> classes.notices(manager + "@example.test", foreignCompany, foreignBranch));
         jdbc.update("UPDATE branches SET status='INACTIVO' WHERE id=?", second);
+        entityManager.clear();
         assertThrows(AccessDeniedException.class,
                 () -> classes.notices(manager + "@example.test", company, second));
     }
