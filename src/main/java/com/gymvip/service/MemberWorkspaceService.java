@@ -27,9 +27,9 @@ public class MemberWorkspaceService {
     public record StatusChange(@NotBlank @Pattern(regexp="ACTIVO|INACTIVO") String status, @NotNull Long version) {}
     public record Cancellation(@NotBlank @Size(max=500) String reason) {}
     public record PasswordChange(@NotBlank String currentPassword, @NotBlank @Size(min=12,max=72) String newPassword) {}
-    public record ProfileUpdate(@NotBlank @Size(max=100) String firstName,
-                                @NotBlank @Size(max=100) String lastName,
-                                @Size(max=30) String phone) {}
+    public record ProfileUpdate(@NotBlank @Size(max=100) @Pattern(regexp="^[\\p{L}][\\p{L}\\p{M} .'-]{0,99}$", message="Nombre no válido") String firstName,
+                                @NotBlank @Size(max=100) @Pattern(regexp="^[\\p{L}][\\p{L}\\p{M} .'-]{0,99}$", message="Apellido no válido") String lastName,
+                                @Size(max=20) @Pattern(regexp="^$|^(?=.{7,20}$)(?=(?:\\D*\\d){7,15}\\D*$)\\+?[0-9][0-9 -]*[0-9]$", message="Teléfono no válido") String phone) {}
     public record FavoriteRequest(@NotBlank String productId, @NotBlank String productTitle, @NotBlank String productCategory, @Size(max=250) String notes) {}
     public record FavoriteNoteUpdate(@Size(max=250) String notes) {}
     public record DynamicQrResponse(String token, String memberCode, String memberName, LocalDateTime expiresAtUtc, int ttlSeconds, String disclaimer) {}
