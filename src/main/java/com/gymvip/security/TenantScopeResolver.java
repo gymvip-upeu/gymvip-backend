@@ -84,7 +84,10 @@ public class TenantScopeResolver {
     }
 
     public OperationalScope operationalScope(Authentication auth, UUID requestedOrg, UUID requestedBranch) {
-        Account actor = resolveActor(auth);
+        return operationalScopeForActor(resolveActor(auth), requestedOrg, requestedBranch);
+    }
+
+    public OperationalScope operationalScopeForActor(Account actor, UUID requestedOrg, UUID requestedBranch) {
         if (isGlobalPlatformRole(actor) && requestedOrg == null) {
             throw new IllegalArgumentException("Selecciona una empresa para consultar su operación.");
         }

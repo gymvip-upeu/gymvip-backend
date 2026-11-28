@@ -12,6 +12,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import org.springframework.security.access.AccessDeniedException;
 
 @SpringBootTest
 @Transactional
@@ -42,6 +44,50 @@ class ClassNoticeScopeIntegrationTest {
 
     private Set<UUID> visibleClasses(UUID account) {
         return classes.notices(account + "@example.test").stream()
+                .map(ClassReservationsService.ClassNotice::classId).collect(Collectors.toSet());
+    }
+
+    @Test
+    void platformMustSelectCompanyAndCannotMixItsBranchWithAnotherCompany() {
+        UUID first = company();
+        UUID second = company();
+        UUID firstBranch = branch(first);
+        UUID secondBranch = branch(second);
+        UUID platform = staff(first, firstBranch, "SUPER_ADMIN");
+        UUID firstClass = reservation(first, firstBranch, staff(first, firstBranch, "ENTRENADOR"));
+        UUID secondClass = reservation(second, secondBranch, staff(second, secondBranch, "ENTRENADOR"));
+        String email = platform + "@example.test";
+
+        assertThrows(IllegalArgumentException.class, () -> classes.notices(email));
+        assertEquals(Set.of(firstClass), selectedClasses(email, first, null));
+        assertEquals(Set.of(secondClass), selectedClasses(email, second, secondBranch));
+        assertThrows(AccessDeniedException.class, () -> classes.notices(email, first, secondBranch));
+    }
+
+    @Test
+    void companyCanFilterItsBranchesButReceptionCannotChooseAnotherBranch() {
+        UUID company = company();
+        UUID first = branch(company);
+        UUID second = branch(company);
+        UUID foreignCompany = company();
+        UUID foreignBranch = branch(foreignCompany);
+        UUID manager = staff(company, first, "GERENTE_GENERAL");
+        UUID reception = staff(company, first, "RECEPCION");
+        reservation(company, first, staff(company, first, "ENTRENADOR"));
+        UUID expected = reservation(company, second, staff(company, second, "ENTRENADOR"));
+
+        assertEquals(Set.of(expected), selectedClasses(manager + "@example.test", company, second));
+        assertThrows(AccessDeniedException.class,
+                () -> classes.notices(reception + "@example.test", company, second));
+        assertThrows(AccessDeniedException.class,
+                () -> classes.notices(manager + "@example.test", foreignCompany, foreignBranch));
+        jdbc.update("UPDATE branches SET status='INACTIVO' WHERE id=?", second);
+        assertThrows(AccessDeniedException.class,
+                () -> classes.notices(manager + "@example.test", company, second));
+    }
+
+    private Set<UUID> selectedClasses(String email, UUID company, UUID branch) {
+        return classes.notices(email, company, branch).stream()
                 .map(ClassReservationsService.ClassNotice::classId).collect(Collectors.toSet());
     }
 

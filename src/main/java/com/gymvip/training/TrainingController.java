@@ -167,8 +167,10 @@ public class TrainingController {
 
     @GetMapping("/classes/notifications")
     @PreAuthorize("hasAuthority('training.classes.notifications')")
-    public List<ClassReservationsService.ClassNotice> reservationNotifications(Authentication auth) {
-        return classes.notices(auth.getName());
+    public List<ClassReservationsService.ClassNotice> reservationNotifications(
+            @RequestParam(required = false) UUID organizationId,
+            @RequestParam(required = false) UUID branchId, Authentication auth) {
+        return classes.notices(auth.getName(), organizationId, branchId);
     }
 
     public record CreateClassRequest(UUID branchId, @NotBlank @Size(max = 140) String title,
