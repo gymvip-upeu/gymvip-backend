@@ -25,8 +25,10 @@ class AttendanceScopeIntegrationTest {
     }
     private UUID client(UUID company,UUID branch,String name) {
         UUID id=UUID.randomUUID();
-        jdbc.update("INSERT INTO clients(id,first_name,last_name,birth_date,member_code,organization_id,branch_id) VALUES (?,?,?,DATE '1990-01-01',?,?,?)",
-            id,name,"Prueba","QA-"+id.toString().substring(0,8),company,branch);
+        jdbc.update("INSERT INTO accounts(id,email,password_hash,organization_id,primary_branch_id) VALUES (?,?,?,?,?)",
+            id,id+"@example.test","unused",company,branch);
+        jdbc.update("INSERT INTO clients(id,first_name,last_name,birth_date,member_code,account_id,branch_id) VALUES (?,?,?,DATE '1990-01-01',?,?,?)",
+            id,name,"Prueba","QA-"+id.toString().substring(0,8),id,branch);
         return id;
     }
     private void attendance(UUID client,LocalDate day) {

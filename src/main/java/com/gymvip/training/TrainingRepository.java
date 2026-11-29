@@ -99,10 +99,10 @@ public class TrainingRepository {
         }
         if (assignedClientId != null && !Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM clients c LEFT JOIN accounts a ON a.id=c.account_id
-                WHERE c.id=? AND c.status='ACTIVO' AND COALESCE(c.organization_id,a.organization_id,?)=?
-                AND COALESCE(c.branch_id,a.primary_branch_id,?)=?)
-                """, Boolean.class, assignedClientId, TenantScopeResolver.DEFAULT_ORG_ID, organization,
-                TenantScopeResolver.DEFAULT_BRANCH_ID, branch))) {
+                JOIN branches cb ON cb.id=COALESCE(c.branch_id,a.primary_branch_id,?)
+                WHERE c.id=? AND c.status='ACTIVO' AND cb.organization_id=? AND cb.id=?
+                AND (a.id IS NULL OR a.organization_id=cb.organization_id))
+                """, Boolean.class, TenantScopeResolver.DEFAULT_BRANCH_ID, assignedClientId, organization, branch))) {
             throw new org.springframework.security.access.AccessDeniedException("El socio no está asignado a esta sede.");
         }
         UUID routineId = UUID.randomUUID();

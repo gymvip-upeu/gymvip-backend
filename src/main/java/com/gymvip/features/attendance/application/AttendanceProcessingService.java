@@ -212,13 +212,14 @@ public class AttendanceProcessingService {
           FROM events e
           LEFT JOIN clients c ON c.id=e.client_id
           LEFT JOIN attendance_terminals t ON t.id=e.terminal_id
-          JOIN branches b ON b.id=COALESCE(t.venue_id,c.branch_id,CAST(:legacyBranch AS uuid))
+          LEFT JOIN accounts account ON account.id=c.account_id
+          JOIN branches b ON b.id=COALESCE(t.venue_id,c.branch_id,account.primary_branch_id,CAST(:legacyBranch AS uuid))
           LEFT JOIN LATERAL (
               SELECT d.document_number FROM documents d WHERE d.client_id=c.id
               ORDER BY d.is_primary DESC,d.created_at DESC LIMIT 1
           ) doc ON TRUE
           WHERE b.organization_id=:organization
-            AND (c.id IS NULL OR c.organization_id=:organization)
+            AND (account.id IS NULL OR account.organization_id=:organization)
             AND (CAST(:branch AS uuid) IS NULL OR b.id=:branch)
             AND (CAST(:terminal AS uuid) IS NULL OR e.terminal_id=:terminal)
             AND (lower(COALESCE(c.first_name,'')) LIKE :q OR lower(COALESCE(c.last_name,'')) LIKE :q
