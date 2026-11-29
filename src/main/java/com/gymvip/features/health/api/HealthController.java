@@ -66,25 +66,22 @@ public class HealthController {
         body.put("check", "readiness");
         body.put("service", "gymvip-backend");
         body.put("timestamp", Instant.now().toString());
-        body.put("revision", System.getenv().getOrDefault("APP_GIT_COMMIT",
-                System.getenv().getOrDefault("RENDER_GIT_COMMIT", "unknown")));
+        body.put("revision", com.gymvip.features.health.application.DeploymentRevision.resolve(System.getenv()));
 
         try {
-            jdbcTemplate.setQueryTimeout(3);
-            Integer result = jdbcTemplate.queryForObject("SELECT 1", Integer.class);
-            if (result != null && result == 1) {
+            if (databaseAvailable()) {
                 body.put("status", "UP");
                 body.put("database", "UP");
-                return ResponseEntity.ok(body);
+                return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(body);
             }
         } catch (Exception ex) {
             body.put("status", "DOWN");
             body.put("database", "DOWN");
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(org.springframework.http.CacheControl.noStore()).body(body);
         }
 
         body.put("status", "DOWN");
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(org.springframework.http.CacheControl.noStore()).body(body);
     }
 
     @org.springframework.security.access.prepost.PreAuthorize("hasRole('SUPER_ADMIN')")
@@ -99,9 +96,7 @@ public class HealthController {
         long start = System.currentTimeMillis();
         boolean dbOk = false;
         try {
-            jdbcTemplate.setQueryTimeout(3);
-            Integer result = jdbcTemplate.queryForObject("SELECT 1", Integer.class);
-            dbOk = (result != null && result == 1);
+            dbOk = databaseAvailable();
         } catch (Exception ignored) {}
         long latencyMs = System.currentTimeMillis() - start;
 
@@ -141,6 +136,17 @@ public class HealthController {
         body.put("runtime", Map.of("platform", platform));
 
         return ResponseEntity.ok(body);
+    }
+
+    private boolean databaseAvailable() {
+        return Boolean.TRUE.equals(jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) connection -> {
+            try (var statement=connection.createStatement()) {
+                statement.setQueryTimeout(3);
+                try (var result=statement.executeQuery("SELECT 1")) {
+                    return result.next() && result.getInt(1)==1;
+                }
+            }
+        }));
     }
 
     private String detectDatabaseEngine() {
