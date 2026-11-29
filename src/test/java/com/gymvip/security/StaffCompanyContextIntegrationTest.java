@@ -1,0 +1,150 @@
+package com.gymvip.security;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/** PostgreSQL in CI; no provider calls or local database. */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Transactional
+class StaffCompanyContextIntegrationTest {
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper json;
+    @Autowired jakarta.persistence.EntityManager entities;
+    UUID company,other,first,second,foreign;
+    String platform,administrator,manager,employee,otherEmployee;
+
+    @BeforeEach void fixtures() {
+        company=company(); other=company();
+        first=branch(company); second=branch(company); foreign=branch(other);
+        platform=account(company,first,"SUPER_ADMIN");
+        administrator=account(company,first,"ADMIN_EMPRESA");
+        manager=account(company,first,"GERENTE_SEDE");
+        employee=account(company,second,"ENTRENADOR");
+        otherEmployee=account(other,foreign,"ENTRENADOR");
+    }
+
+    @Test void listChecksOrganizationAndBranchOnTheServer() throws Exception {
+        String body=mvc.perform(get("/api/v1/accounts").param("organizationId",company.toString())
+                .with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertTrue(body.contains(employee)); assertFalse(body.contains(otherEmployee)); assertFalse(body.contains(platform));
+        String branchOnly=mvc.perform(get("/api/v1/accounts").param("organizationId",company.toString()).param("branchId",first.toString())
+                .with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertFalse(branchOnly.contains(employee));
+        mvc.perform(get("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/accounts").param("organizationId",other.toString()).with(user(administrator).roles("ADMIN_EMPRESA"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/accounts").param("organizationId",company.toString()).param("branchId",foreign.toString())
+                .with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/accounts").param("branchId",second.toString()).with(user(manager).roles("GERENTE_SEDE"))).andExpect(status().isForbidden());
+    }
+
+    @Test void creationUsesExplicitCompanyAndActiveBranch() throws Exception {
+        String email=UUID.randomUUID()+"@example.test";
+        String body=mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(payload(email,"RECEPCION",other,foreign)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.organizationId").value(other.toString()))
+                .andExpect(jsonPath("$.primaryBranchId").value(foreign.toString())).andReturn().getResponse().getContentAsString();
+        assertFalse(body.contains("passwordHash"));
+        entities.flush();
+        assertEquals(other,jdbc.queryForObject("SELECT organization_id FROM accounts WHERE email=?",UUID.class,email));
+        mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","RECEPCION",company,foreign)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","RECEPCION",null,first)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test void platformCanProvisionCompanyAdministratorBeforeFirstBranchButCompanyCannotEscalate() throws Exception {
+        UUID fresh=company();
+        mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ADMIN_EMPRESA",fresh,null)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.organizationId").value(fresh.toString()))
+                .andExpect(jsonPath("$.primaryBranchId").isEmpty());
+        for(String role:List.of("SUPER_ADMIN","SOPORTE_PLATAFORMA","ADMIN_EMPRESA")) {
+            mvc.perform(post("/api/v1/accounts").with(user(administrator).roles("ADMIN_EMPRESA"))
+                    .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test",role,company,first)))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/v1/accounts").with(user(manager).roles("GERENTE_SEDE"))
+                .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ENTRENADOR",company,second)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test void personnelAuditFollowsSelectedCompany() throws Exception {
+        String response=mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ENTRENADOR",other,foreign)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id=json.readTree(response).path("id").asText();
+        String local=mvc.perform(get("/api/v1/accounts/audit").param("organizationId",company.toString()).with(user(platform).roles("SUPER_ADMIN")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertFalse(local.contains(id));
+        String right=mvc.perform(get("/api/v1/accounts/audit").param("organizationId",other.toString()).with(user(platform).roles("SUPER_ADMIN")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertTrue(right.contains(id));
+    }
+
+    @Test void branchListRequiresPlatformCompanyAndRejectsOtherCompanyForCorporateUser() throws Exception {
+        mvc.perform(get("/api/v1/enterprise/branches").with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isBadRequest());
+        String right=mvc.perform(get("/api/v1/enterprise/branches").param("organizationId",other.toString()).with(user(platform).roles("SUPER_ADMIN")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertTrue(right.contains(foreign.toString())); assertFalse(right.contains(first.toString()));
+        mvc.perform(get("/api/v1/enterprise/branches").param("organizationId",other.toString()).with(user(administrator).roles("ADMIN_EMPRESA")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test void memberAndPurePlatformAccountsDoNotConsumeTheCorporateStaffLimit() {
+        UUID quotaCompany=company(),quotaBranch=branch(quotaCompany);
+        UUID author=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,platform);
+        jdbc.update("""
+            INSERT INTO commercial_changes(id,organization_id,version,status,motive,terms_text,percentage_rate,
+                max_branches,max_users,effective_at,proposed_by)
+            VALUES (?,?,1,'APPLIED','Prueba de cupos','Cuentas empresariales de prueba',0.03,10,1,NOW()-INTERVAL '1 day',?)
+            """,UUID.randomUUID(),quotaCompany,author);
+        String mixed=account(quotaCompany,quotaBranch,"SUPER_ADMIN");
+        account(quotaCompany,quotaBranch,"SOPORTE_PLATAFORMA");
+        account(quotaCompany,quotaBranch,"CLIENTE");
+        account(quotaCompany,quotaBranch,"CLIENTE");
+        UUID mixedId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,mixed);
+        jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES (?,'ADMIN_EMPRESA')",mixedId);
+        assertEquals(1,jdbc.queryForObject("""
+            SELECT COUNT(*) FROM accounts a WHERE a.organization_id=? AND a.status='ACTIVO'
+            AND EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id
+                AND r.role_id NOT IN ('CLIENTE','SUPER_ADMIN','SOPORTE_PLATAFORMA'))
+            """,Integer.class,quotaCompany));
+        // Last statement deliberately exercises the database limit; the test transaction is rolled back.
+        assertThrows(org.springframework.dao.DataAccessException.class,()->account(quotaCompany,quotaBranch,"ENTRENADOR"));
+    }
+
+    private String payload(String email,String role,UUID organization,UUID branch) throws Exception {
+        Map<String,Object> request=new LinkedHashMap<>();
+        request.put("email",email);request.put("password","StaffTestOnly123!");request.put("role",role);
+        request.put("organizationId",organization);request.put("branchId",branch);
+        return json.writeValueAsString(request);
+    }
+    private UUID company() {
+        UUID id=UUID.randomUUID(); jdbc.update("INSERT INTO organizations(id,code,name) VALUES (?,?,?)",id,id.toString(),"Empresa de personal"); return id;
+    }
+    private UUID branch(UUID company) {
+        UUID id=UUID.randomUUID(); jdbc.update("INSERT INTO branches(id,organization_id,code,name) VALUES (?,?,?,?)",id,company,id.toString(),"Sede de personal"); return id;
+    }
+    private String account(UUID company,UUID branch,String role) {
+        UUID id=UUID.randomUUID(); String email=id+"@example.test";
+        jdbc.update("INSERT INTO accounts(id,email,password_hash,organization_id,primary_branch_id) VALUES (?,?,?,?,?)",id,email,"unused-test-hash",company,branch);
+        jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES (?,?)",id,role);return email;
+    }
+}

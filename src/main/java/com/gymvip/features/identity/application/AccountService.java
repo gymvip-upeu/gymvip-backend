@@ -12,6 +12,8 @@ import java.util.UUID;
 
 public interface AccountService {
     List<StaffAccountResponse> listStaffAccounts(String actorEmail);
+    List<StaffAccountResponse> listStaffAccounts(String actorEmail, UUID organizationId, UUID branchId);
+    List<AuditEvent> listRecentStaffAuditEvents(String actorEmail, UUID organizationId, UUID branchId);
     StaffAccountResponse getById(UUID id, String actorEmail);
     StaffAccountResponse createStaffAccount(CreateStaffAccountRequest request, String actorEmail);
     StaffAccountResponse updateRole(UUID id, UpdateStaffRoleRequest request, String actorEmail);

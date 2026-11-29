@@ -76,9 +76,9 @@ BEGIN
   IF TG_OP='UPDATE' AND OLD.status='ACTIVO' AND OLD.organization_id=NEW.organization_id THEN RETURN NEW; END IF;
   org:=NEW.organization_id;
  ELSE
-  IF NEW.role_id='CLIENTE' THEN RETURN NEW; END IF;
+  IF NEW.role_id IN ('CLIENTE','SUPER_ADMIN','SOPORTE_PLATAFORMA') THEN RETURN NEW; END IF;
   SELECT organization_id INTO org FROM accounts WHERE id=NEW.account_id AND status='ACTIVO';
-  IF EXISTS(SELECT 1 FROM account_roles WHERE account_id=NEW.account_id AND role_id<>'CLIENTE') THEN RETURN NEW; END IF;
+  IF EXISTS(SELECT 1 FROM account_roles WHERE account_id=NEW.account_id AND role_id NOT IN ('CLIENTE','SUPER_ADMIN','SOPORTE_PLATAFORMA')) THEN RETURN NEW; END IF;
  END IF;
  IF org IS NULL THEN RETURN NEW; END IF;
  PERFORM id FROM organizations WHERE id=org FOR UPDATE;
@@ -90,7 +90,7 @@ BEGIN
  ELSE
   limit_value:=contracted.max_users;
   SELECT COUNT(*) INTO current_usage FROM accounts a WHERE a.organization_id=org AND a.status='ACTIVO'
-   AND EXISTS(SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id<>'CLIENTE');
+   AND EXISTS(SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id NOT IN ('CLIENTE','SUPER_ADMIN','SOPORTE_PLATAFORMA'));
  END IF;
  IF current_usage>=limit_value THEN RAISE EXCEPTION 'Se alcanzó el límite de capacidad contratado. Solicita un reajuste.' USING ERRCODE='23514'; END IF;
  RETURN NEW;
@@ -115,12 +115,12 @@ CREATE FUNCTION enforce_commercial_account_reactivation() RETURNS TRIGGER LANGUA
 DECLARE contracted commercial_changes%ROWTYPE; used INTEGER;
 BEGIN
  IF NEW.status<>'ACTIVO' OR (OLD.status='ACTIVO' AND OLD.organization_id IS NOT DISTINCT FROM NEW.organization_id) THEN RETURN NEW; END IF;
- IF NOT EXISTS(SELECT 1 FROM account_roles WHERE account_id=NEW.id AND role_id<>'CLIENTE') THEN RETURN NEW; END IF;
+ IF NOT EXISTS(SELECT 1 FROM account_roles WHERE account_id=NEW.id AND role_id NOT IN ('CLIENTE','SUPER_ADMIN','SOPORTE_PLATAFORMA')) THEN RETURN NEW; END IF;
  PERFORM id FROM organizations WHERE id=NEW.organization_id FOR UPDATE;
  SELECT * INTO contracted FROM commercial_changes WHERE organization_id=NEW.organization_id AND status IN ('ACCEPTED','APPLIED') AND effective_at<=CURRENT_TIMESTAMP ORDER BY version DESC LIMIT 1;
  IF NOT FOUND THEN RETURN NEW; END IF;
  SELECT COUNT(*) INTO used FROM accounts a WHERE a.organization_id=NEW.organization_id AND a.status='ACTIVO'
-  AND a.id<>NEW.id AND EXISTS(SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id<>'CLIENTE');
+  AND a.id<>NEW.id AND EXISTS(SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id NOT IN ('CLIENTE','SUPER_ADMIN','SOPORTE_PLATAFORMA'));
  IF used>=contracted.max_users THEN RAISE EXCEPTION 'Se alcanzó el límite de personal contratado.' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $$;

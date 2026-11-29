@@ -48,6 +48,7 @@ public final class StaffAccessPolicy {
     }
 
     public static boolean canDelegate(Account actor, String code) {
+        if (hasRole(actor,"SUPER_ADMIN") && "ADMIN_EMPRESA".equals(code)) return true;
         if (hasRole(actor, "SUPER_ADMIN") || isCompanyAdmin(actor)) {
             return MANAGEMENT.contains(code) || OPERATIONS.contains(code);
         }

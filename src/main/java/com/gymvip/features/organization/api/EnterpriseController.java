@@ -52,8 +52,6 @@ public class EnterpriseController {
     ) {
         List<OrganizationEntity> orgs = organizationRepository.findByStatusIgnoreCaseAndIsPublishedTrueOrderByNameAsc("ACTIVO");
         List<Plan> activePlans = planRepository.findByStatus("ACTIVO");
-        BigDecimal minPrice = activePlans.stream().map(Plan::getPricePen).min(BigDecimal::compareTo).orElse(null);
-        BigDecimal maxPrice = activePlans.stream().map(Plan::getPricePen).max(BigDecimal::compareTo).orElse(null);
 
         String query = q != null ? q.trim().toLowerCase(Locale.ROOT) : "";
         String cityFilter = city != null ? city.trim().toLowerCase(Locale.ROOT) : "";
@@ -61,6 +59,9 @@ public class EnterpriseController {
 
         List<Map<String, Object>> result = new ArrayList<>();
         for (OrganizationEntity org : orgs) {
+            var ownPlans=activePlans.stream().filter(plan -> org.getId().equals(plan.getOrganizationId())).toList();
+            BigDecimal minPrice=ownPlans.stream().map(Plan::getPricePen).min(BigDecimal::compareTo).orElse(null);
+            BigDecimal maxPrice=ownPlans.stream().map(Plan::getPricePen).max(BigDecimal::compareTo).orElse(null);
             List<BranchEntity> branches = branchRepository.findByOrganizationIdOrderByNameAsc(org.getId()).stream()
                     .filter(b -> b.isPublished() && "ACTIVO".equalsIgnoreCase(b.getStatus()))
                     .filter(b -> cityFilter.isEmpty() || b.getCity().toLowerCase(Locale.ROOT).contains(cityFilter))
@@ -92,7 +93,7 @@ public class EnterpriseController {
     public ResponseEntity<List<BranchEntity>> listAllBranches(Authentication auth,
             @RequestParam(required = false) UUID organizationId) {
         var actor = scope.resolveActor(auth);
-        UUID orgId = scope.effectiveOrganizationId(actor, organizationId);
+        UUID orgId = scope.operationalScopeForActor(actor,organizationId,null).organizationId();
         var ownBranches = branchRepository.findByOrganizationIdOrderByNameAsc(orgId);
         if (scope.isCompanyWideRole(actor)) return ResponseEntity.ok(ownBranches);
         UUID assignedBranch = scope.effectiveBranchId(actor, null);

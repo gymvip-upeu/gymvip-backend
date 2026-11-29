@@ -11,4 +11,6 @@ import java.util.UUID;
 public interface AuditEventRepository extends JpaRepository<AuditEvent, UUID> {
     List<AuditEvent> findTop100ByEntityNameOrderByTimestampUtcDesc(String entityName);
     List<AuditEvent> findTop50ByEntityNameAndEntityIdOrderByTimestampUtcDesc(String entityName, String entityId);
+    java.util.List<com.gymvip.entity.AuditEvent> findTop100ByEntityNameAndEntityIdInOrderByTimestampUtcDesc(
+            String entityName,java.util.Collection<String> entityIds);
 }
