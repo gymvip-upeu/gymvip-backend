@@ -1,13 +1,14 @@
 package com.gymvip.controller;
 
-import com.gymvip.dto.request.LoginRequest;
-import com.gymvip.dto.response.AuthResponse;
+import com.gymvip.features.auth.api.AuthController;
+import com.gymvip.features.auth.dto.LoginRequest;
+import com.gymvip.features.auth.dto.AuthResponse;
 import com.gymvip.entity.Account;
 import com.gymvip.exception.GlobalExceptionHandler;
 import com.gymvip.exception.InvalidCredentialsException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.security.LoginRateLimiterService;
-import com.gymvip.service.AuthService;
+import com.gymvip.features.auth.application.AuthService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

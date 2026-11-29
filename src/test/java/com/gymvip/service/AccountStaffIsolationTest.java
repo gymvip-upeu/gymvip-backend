@@ -1,11 +1,12 @@
 package com.gymvip.service;
 
+import com.gymvip.features.reporting.application.AuditService;
 import com.gymvip.entity.Account;
 import com.gymvip.exception.AccountNotFoundException;
-import com.gymvip.mapper.AccountMapper;
+import com.gymvip.features.identity.mapper.AccountMapper;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.SessionRepository;
-import com.gymvip.service.impl.AccountServiceImpl;
+import com.gymvip.features.identity.application.impl.AccountServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.password.PasswordEncoder;
 

@@ -4,7 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymvip.exception.ResourceNotFoundException;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.service.SupplementStockService;
+import com.gymvip.features.supplements.application.SupplementStockService;
 import jakarta.validation.*;
 import org.springframework.http.*;
 import org.springframework.security.access.prepost.PreAuthorize;

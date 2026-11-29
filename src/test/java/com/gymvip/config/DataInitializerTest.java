@@ -3,7 +3,7 @@ package com.gymvip.config;
 import com.gymvip.entity.Account;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.PlanRepository;
-import com.gymvip.service.PlanService;
+import com.gymvip.features.plans.application.PlanService;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;

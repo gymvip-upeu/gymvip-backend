@@ -2,9 +2,9 @@ package com.gymvip.saas.service;
 
 import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.ResourceNotFoundException;
-import com.gymvip.service.AccountPasswordPolicy;
-import com.gymvip.service.AuditService;
-import com.gymvip.service.MemberAccessService.SecurityEmail;
+import com.gymvip.features.auth.application.AccountPasswordPolicy;
+import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.features.members.application.MemberAccessService.SecurityEmail;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;

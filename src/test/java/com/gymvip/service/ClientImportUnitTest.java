@@ -1,14 +1,17 @@
 package com.gymvip.service;
 
-import com.gymvip.dto.response.ClientImportPreviewResponse;
-import com.gymvip.dto.response.ClientImportResultResponse;
-import com.gymvip.dto.response.ClientImportRowPreviewDto;
+import com.gymvip.features.identity.application.IdentityLookupService;
+import com.gymvip.features.members.application.ClientImportService;
+import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.features.members.dto.ClientImportPreviewResponse;
+import com.gymvip.features.members.dto.ClientImportResultResponse;
+import com.gymvip.features.members.dto.ClientImportRowPreviewDto;
 import com.gymvip.entity.Client;
 import com.gymvip.exception.ClientValidationException;
-import com.gymvip.mapper.ClientMapper;
+import com.gymvip.features.members.mapper.ClientMapper;
 import com.gymvip.repository.ClientRepository;
 import com.gymvip.repository.DocumentRepository;
-import com.gymvip.service.impl.ClientImportServiceImpl;
+import com.gymvip.features.members.application.impl.ClientImportServiceImpl;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
@@ -299,7 +302,7 @@ class ClientImportUnitTest {
 
         IdentityLookupService mockIdentityService = mock(IdentityLookupService.class);
         when(mockIdentityService.lookupDni("72819201")).thenReturn(
-                com.gymvip.dto.response.IdentityLookupResponse.encontrado("72819201", "MARIANA", "TORRES", "RAMOS")
+                com.gymvip.features.identity.dto.IdentityLookupResponse.encontrado("72819201", "MARIANA", "TORRES", "RAMOS")
         );
 
         ClientImportService serviceWithIdentity = new ClientImportServiceImpl(
@@ -331,7 +334,7 @@ class ClientImportUnitTest {
 
         IdentityLookupService mockIdentityService = mock(IdentityLookupService.class);
         when(mockIdentityService.lookupDni("72819202")).thenReturn(
-                com.gymvip.dto.response.IdentityLookupResponse.encontrado("72819202", "MARIA DEL PILAR", "LOPEZ", "GARCIA")
+                com.gymvip.features.identity.dto.IdentityLookupResponse.encontrado("72819202", "MARIA DEL PILAR", "LOPEZ", "GARCIA")
         );
 
         ClientImportService serviceWithIdentity = new ClientImportServiceImpl(

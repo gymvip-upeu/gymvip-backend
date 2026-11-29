@@ -1,16 +1,16 @@
 package com.gymvip.security;
 
-import com.gymvip.controller.AccountSecurityController;
-import com.gymvip.dto.request.LoginRequest;
-import com.gymvip.dto.request.UpdateStaffRoleRequest;
-import com.gymvip.dto.response.AuthResponse;
+import com.gymvip.features.auth.api.AccountSecurityController;
+import com.gymvip.features.auth.dto.LoginRequest;
+import com.gymvip.features.identity.dto.UpdateStaffRoleRequest;
+import com.gymvip.features.auth.dto.AuthResponse;
 import com.gymvip.entity.Account;
 import com.gymvip.exception.InvalidCredentialsException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.SessionRepository;
-import com.gymvip.service.AccountService;
-import com.gymvip.service.AuditService;
-import com.gymvip.service.impl.AuthServiceImpl;
+import com.gymvip.features.identity.application.AccountService;
+import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.features.auth.application.impl.AuthServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;

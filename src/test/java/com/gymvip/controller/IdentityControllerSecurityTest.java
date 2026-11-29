@@ -1,15 +1,16 @@
 package com.gymvip.controller;
 
+import com.gymvip.features.identity.api.IdentityController;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.dto.request.DniLookupRequest;
-import com.gymvip.dto.response.IdentityLookupResponse;
+import com.gymvip.features.identity.dto.DniLookupRequest;
+import com.gymvip.features.identity.dto.IdentityLookupResponse;
 import com.gymvip.enums.IdentityLookupStatus;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.SessionRepository;
 import com.gymvip.security.JwtService;
 import com.gymvip.security.SecurityConfig;
 import com.gymvip.security.TokenAuthenticationFilter;
-import com.gymvip.service.IdentityLookupService;
+import com.gymvip.features.identity.application.IdentityLookupService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

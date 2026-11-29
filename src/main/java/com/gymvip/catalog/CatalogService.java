@@ -3,7 +3,7 @@ package com.gymvip.catalog;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymvip.exception.*;
-import com.gymvip.service.AuditService;
+import com.gymvip.features.reporting.application.AuditService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

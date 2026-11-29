@@ -4,7 +4,7 @@ import com.gymvip.entity.Account;
 import com.gymvip.repository.MembershipRepository;
 import com.gymvip.security.JwtService;
 import com.gymvip.security.TotpService;
-import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.features.members.application.MemberWorkspaceService;
 import com.gymvip.training.ClassReservationsService;
 import com.gymvip.security.TenantScopeResolver;
 import com.gymvip.entity.Account;

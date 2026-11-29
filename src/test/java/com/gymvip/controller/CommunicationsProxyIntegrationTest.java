@@ -1,8 +1,8 @@
 package com.gymvip.controller;
 
-import com.gymvip.dto.request.RegisterClientRequest;
-import com.gymvip.service.CommsServiceClient;
-import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.features.members.dto.RegisterClientRequest;
+import com.gymvip.features.communications.application.CommsServiceClient;
+import com.gymvip.features.members.application.MemberWorkspaceService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;

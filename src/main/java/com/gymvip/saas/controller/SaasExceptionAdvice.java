@@ -1,6 +1,6 @@
 package com.gymvip.saas.controller;
 
-import com.gymvip.dto.response.ErrorResponse;
+import com.gymvip.shared.dto.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;

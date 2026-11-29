@@ -6,7 +6,7 @@ import com.gymvip.security.JwtService;
 import com.gymvip.security.SecurityConfig;
 import com.gymvip.security.TokenAuthenticationFilter;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.service.SupplementStockService;
+import com.gymvip.features.supplements.application.SupplementStockService;
 import org.springframework.security.core.Authentication;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
