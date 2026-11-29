@@ -40,70 +40,70 @@ class StaffCompanyContextIntegrationTest {
 
     @Test void listChecksOrganizationAndBranchOnTheServer() throws Exception {
         String body=mvc.perform(get("/api/v1/accounts").param("organizationId",company.toString())
-                .with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                .with(authenticated(platform,"SUPER_ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertTrue(body.contains(employee)); assertFalse(body.contains(otherEmployee)); assertFalse(body.contains(platform));
         String branchOnly=mvc.perform(get("/api/v1/accounts").param("organizationId",company.toString()).param("branchId",first.toString())
-                .with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                .with(authenticated(platform,"SUPER_ADMIN"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertFalse(branchOnly.contains(employee));
-        mvc.perform(get("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/v1/accounts").param("organizationId",other.toString()).with(user(administrator).roles("ADMIN_EMPRESA"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/accounts").param("organizationId",other.toString()).with(authenticated(administrator,"ADMIN_EMPRESA"))).andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/accounts").param("organizationId",company.toString()).param("branchId",foreign.toString())
-                .with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/accounts").param("branchId",second.toString()).with(user(manager).roles("GERENTE_SEDE"))).andExpect(status().isForbidden());
+                .with(authenticated(platform,"SUPER_ADMIN"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/accounts").param("branchId",second.toString()).with(authenticated(manager,"GERENTE_SEDE"))).andExpect(status().isForbidden());
     }
 
     @Test void creationUsesExplicitCompanyAndActiveBranch() throws Exception {
         String email=UUID.randomUUID()+"@example.test";
-        String body=mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+        String body=mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(email,"RECEPCION",other,foreign)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.organizationId").value(other.toString()))
                 .andExpect(jsonPath("$.primaryBranchId").value(foreign.toString())).andReturn().getResponse().getContentAsString();
         assertFalse(body.contains("passwordHash"));
         entities.flush();
         assertEquals(other,jdbc.queryForObject("SELECT organization_id FROM accounts WHERE email=?",UUID.class,email));
-        mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+        mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","RECEPCION",company,foreign)))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+        mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","RECEPCION",null,first)))
                 .andExpect(status().isBadRequest());
     }
 
     @Test void platformCanProvisionCompanyAdministratorBeforeFirstBranchButCompanyCannotEscalate() throws Exception {
         UUID fresh=company();
-        mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+        mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ADMIN_EMPRESA",fresh,null)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.organizationId").value(fresh.toString()))
                 .andExpect(jsonPath("$.primaryBranchId").isEmpty());
         for(String role:List.of("SUPER_ADMIN","SOPORTE_PLATAFORMA","ADMIN_EMPRESA")) {
-            mvc.perform(post("/api/v1/accounts").with(user(administrator).roles("ADMIN_EMPRESA"))
+            mvc.perform(post("/api/v1/accounts").with(authenticated(administrator,"ADMIN_EMPRESA"))
                     .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test",role,company,first)))
                     .andExpect(status().isForbidden());
         }
-        mvc.perform(post("/api/v1/accounts").with(user(manager).roles("GERENTE_SEDE"))
+        mvc.perform(post("/api/v1/accounts").with(authenticated(manager,"GERENTE_SEDE"))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ENTRENADOR",company,second)))
                 .andExpect(status().isForbidden());
     }
 
     @Test void personnelAuditFollowsSelectedCompany() throws Exception {
-        String response=mvc.perform(post("/api/v1/accounts").with(user(platform).roles("SUPER_ADMIN"))
+        String response=mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ENTRENADOR",other,foreign)))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String id=json.readTree(response).path("id").asText();
-        String local=mvc.perform(get("/api/v1/accounts/audit").param("organizationId",company.toString()).with(user(platform).roles("SUPER_ADMIN")))
+        String local=mvc.perform(get("/api/v1/accounts/audit").param("organizationId",company.toString()).with(authenticated(platform,"SUPER_ADMIN")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertFalse(local.contains(id));
-        String right=mvc.perform(get("/api/v1/accounts/audit").param("organizationId",other.toString()).with(user(platform).roles("SUPER_ADMIN")))
+        String right=mvc.perform(get("/api/v1/accounts/audit").param("organizationId",other.toString()).with(authenticated(platform,"SUPER_ADMIN")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertTrue(right.contains(id));
     }
 
     @Test void branchListRequiresPlatformCompanyAndRejectsOtherCompanyForCorporateUser() throws Exception {
-        mvc.perform(get("/api/v1/enterprise/branches").with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isBadRequest());
-        String right=mvc.perform(get("/api/v1/enterprise/branches").param("organizationId",other.toString()).with(user(platform).roles("SUPER_ADMIN")))
+        mvc.perform(get("/api/v1/enterprise/branches").with(authenticated(platform,"SUPER_ADMIN"))).andExpect(status().isBadRequest());
+        String right=mvc.perform(get("/api/v1/enterprise/branches").param("organizationId",other.toString()).with(authenticated(platform,"SUPER_ADMIN")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertTrue(right.contains(foreign.toString())); assertFalse(right.contains(first.toString()));
-        mvc.perform(get("/api/v1/enterprise/branches").param("organizationId",other.toString()).with(user(administrator).roles("ADMIN_EMPRESA")))
+        mvc.perform(get("/api/v1/enterprise/branches").param("organizationId",other.toString()).with(authenticated(administrator,"ADMIN_EMPRESA")))
                 .andExpect(status().isForbidden());
     }
 
@@ -128,6 +128,14 @@ class StaffCompanyContextIntegrationTest {
             """,Integer.class,quotaCompany));
         // Last statement deliberately exercises the database limit; the test transaction is rolled back.
         assertThrows(org.springframework.dao.DataAccessException.class,()->account(quotaCompany,quotaBranch,"ENTRENADOR"));
+    }
+
+    private org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.UserRequestPostProcessor authenticated(String email,String role) {
+        var authorities=new java.util.ArrayList<org.springframework.security.core.GrantedAuthority>();
+        authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_"+role));
+        PermissionCatalog.resolvePermissions(Set.of(role)).forEach(permission -> authorities.add(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority(permission)));
+        return user(email).authorities(authorities.toArray(org.springframework.security.core.GrantedAuthority[]::new));
     }
 
     private String payload(String email,String role,UUID organization,UUID branch) throws Exception {
