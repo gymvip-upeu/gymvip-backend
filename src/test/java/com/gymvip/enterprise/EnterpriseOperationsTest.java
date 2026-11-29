@@ -190,4 +190,36 @@ class EnterpriseOperationsTest {
             new UsernamePasswordAuthenticationToken(actor.getEmail(),null)));
         verify(stock,never()).recordMovement(any(),any(),any());
     }
+
+    @Test void platformCashRegisterBelongsToTheSelectedBranchCompany() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN"));
+        UUID branch=UUID.randomUUID(), company=UUID.randomUUID();
+        when(scope.resolveActor(any())).thenReturn(actor);
+        when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
+        when(scope.effectiveBranchId(actor,branch)).thenReturn(branch);
+        when(jdbc.queryForObject(contains("FROM branches"),eq(UUID.class),eq(branch))).thenReturn(company);
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
+        controller.openCashRegister(new EnterpriseOperationsController.OpenCashRequest(branch,BigDecimal.TEN,"Inicio"),
+            new UsernamePasswordAuthenticationToken(actor.getEmail(),null));
+        verify(jdbc).update(contains("INSERT INTO cash_registers"),any(),eq(company),eq(branch),eq(actor.getEmail()),
+            eq(BigDecimal.TEN),eq(BigDecimal.TEN),eq("Inicio"));
+    }
+
+    @Test void platformCannotMixPurchaseBranchAndSupplierCompanies() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN")); UUID branch=UUID.randomUUID(), supplier=UUID.randomUUID();
+        when(scope.resolveActor(any())).thenReturn(actor);
+        when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
+        when(scope.effectiveBranchId(actor,branch)).thenReturn(branch);
+        when(jdbc.queryForObject(contains("FROM branches"),eq(UUID.class),eq(branch))).thenReturn(UUID.randomUUID());
+        when(jdbc.queryForList(contains("FROM suppliers"),eq(supplier)))
+            .thenReturn(List.of(Map.of("organization_id",UUID.randomUUID())));
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,()->controller.createPurchaseOrder(
+            new EnterpriseOperationsController.CreatePurchaseOrderRequest(branch,supplier,"Compra",List.of(
+                new EnterpriseOperationsController.PurchaseOrderItemInput(null,"Insumo",1,BigDecimal.TEN))),
+            new UsernamePasswordAuthenticationToken(actor.getEmail(),null)));
+        verify(jdbc,never()).update(contains("INSERT INTO purchase_orders"),any(Object[].class));
+    }
 }

@@ -66,12 +66,12 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> upsertStaffProfile(@RequestBody StaffProfileUpsert req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID branchId = operationalBranch(actor, req.branchId());
+        UUID orgId = organizationForBranch(actor, branchId);
         if (req.accountId() == null || req.jobTitle() == null || req.jobTitle().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Cuenta y cargo son obligatorios."));
         }
-        verifyAccountInOrg(req.accountId(), actor);
+        verifyAccountInOrg(req.accountId(), actor, branchId);
         int exists = jdbc.queryForObject("SELECT count(*) FROM staff_profiles WHERE account_id = ?", Integer.class, req.accountId());
         Date hDate = (req.hireDate() != null && !req.hireDate().isBlank()) ? Date.valueOf(req.hireDate()) : null;
         if (exists > 0) {
@@ -108,11 +108,11 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> createShift(@RequestBody CreateShiftRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
+        UUID branchId = operationalBranch(actor, req.branchId());
         if (req.accountId() == null || req.shiftDate() == null || req.startTime() == null || req.endTime() == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "Cuenta, fecha y horario son obligatorios."));
         }
-        verifyAccountInOrg(req.accountId(), actor);
+        verifyAccountInOrg(req.accountId(), actor, branchId);
         UUID id = UUID.randomUUID();
         jdbc.update(
                 "INSERT INTO staff_shifts(id, account_id, branch_id, shift_date, start_time, end_time, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -153,7 +153,7 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> adjustInventory(@RequestBody InventoryAdjustRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
+        UUID branchId = operationalBranch(actor, req.branchId());
         if (req.supplementId() == null || req.quantityDelta() == 0 || req.quantityDelta() == Integer.MIN_VALUE || req.reason() == null || req.reason().isBlank() || req.reason().length() > 300) {
             return ResponseEntity.badRequest().body(Map.of("message", "Suplemento, cantidad distinta de cero y motivo son obligatorios."));
         }
@@ -214,8 +214,8 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> createAsset(@RequestBody CreateAssetRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID branchId = operationalBranch(actor, req.branchId());
+        UUID orgId = organizationForBranch(actor, branchId);
         if (req.assetCode() == null || req.assetCode().isBlank() || req.name() == null || req.name().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Código patrimonial y nombre de equipo son obligatorios."));
         }
@@ -303,8 +303,8 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> createPurchaseOrder(@RequestBody CreatePurchaseOrderRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID branchId = operationalBranch(actor, req.branchId());
+        UUID orgId = organizationForBranch(actor, branchId);
         if (req.supplierId() == null || req.items() == null || req.items().isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Proveedor e ítems son obligatorios."));
         }
@@ -313,6 +313,8 @@ public class EnterpriseOperationsController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Proveedor no encontrado."));
         }
         scope.effectiveOrganizationId(actor, (UUID) supRows.getFirst().get("organization_id"));
+        if (!orgId.equals(supRows.getFirst().get("organization_id")))
+            throw new AccessDeniedException("El proveedor no pertenece a la empresa de la sede seleccionada.");
         BigDecimal total = BigDecimal.ZERO;
         for (PurchaseOrderItemInput item : req.items()) {
             if (item.supplementId() != null && !branchId.equals(stock.productBranch(item.supplementId())))
@@ -387,8 +389,8 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> openCashRegister(@RequestBody OpenCashRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID branchId = operationalBranch(actor, req.branchId());
+        UUID orgId = organizationForBranch(actor, branchId);
         BigDecimal opening = req.openingAmountPen() != null ? req.openingAmountPen() : BigDecimal.ZERO;
         if (opening.signum() < 0) {
             return ResponseEntity.badRequest().body(Map.of("message", "El monto inicial de caja no puede ser negativo."));
@@ -518,12 +520,34 @@ public class EnterpriseOperationsController {
         return ResponseEntity.ok(Map.of("clientId", clientId, "pointsBalance", next, "tierLevel", tier));
     }
 
-    private void verifyAccountInOrg(UUID targetAccountId, Account actor) {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT organization_id FROM accounts WHERE id = ?", targetAccountId);
+    private UUID operationalBranch(Account actor, UUID requestedBranch) {
+        if (scope.isGlobalPlatformRole(actor) && requestedBranch == null)
+            throw new IllegalArgumentException("Selecciona una sede para registrar esta operación.");
+        return scope.effectiveBranchId(actor, requestedBranch);
+    }
+
+    private UUID organizationForBranch(Account actor, UUID branchId) {
+        if (!scope.isGlobalPlatformRole(actor)) return scope.effectiveOrganizationId(actor, null);
+        UUID company = jdbc.queryForObject("SELECT organization_id FROM branches WHERE id = ?", UUID.class, branchId);
+        if (company == null) throw new AccessDeniedException("La sede no tiene una empresa válida.");
+        return company;
+    }
+
+    private void verifyAccountInOrg(UUID targetAccountId, Account actor, UUID branchId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            SELECT a.organization_id,a.primary_branch_id FROM accounts a WHERE a.id=?
+            AND EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id<>'CLIENTE')
+            """, targetAccountId);
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("Cuenta destino no encontrada.");
         }
-        scope.effectiveOrganizationId(actor, (UUID) rows.getFirst().get("organization_id"));
+        UUID targetCompany = (UUID) rows.getFirst().get("organization_id");
+        scope.effectiveOrganizationId(actor, targetCompany);
+        if (!organizationForBranch(actor, branchId).equals(targetCompany))
+            throw new AccessDeniedException("El colaborador no pertenece a la empresa de la sede.");
+        UUID primaryBranch = (UUID) rows.getFirst().get("primary_branch_id");
+        if (!scope.isCompanyWideRole(actor) && !branchId.equals(primaryBranch))
+            throw new AccessDeniedException("El colaborador no está asignado a tu sede.");
     }
 
     private void verifyClientScope(UUID clientId, Account actor) {
