@@ -113,6 +113,19 @@ class DirectoryPurchaseAndCollectionIntegrationTest {
         assertThrows(ConflictException.class,()->platform.recordSettledCommission(org,"SUPPLEMENT",UUID.randomUUID(),"inventada","PAID",BigDecimal.TEN,null,null));
     }
 
+    @Test void lateChargeOnCancelledIntentIsRecordedForReviewWithoutActivation() throws Exception {
+        var intent=directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true));
+        UUID link=jdbc.queryForObject("SELECT payment_link_id FROM directory_membership_intents WHERE id=?",UUID.class,intent.id());
+        jdbc.update("UPDATE membership_payment_links SET status='CANCELLED' WHERE id=?",link);
+        String event="evt_ci_late_12345678",charge="chr_ci_late_12345678";
+        when(provider.event(event)).thenReturn(json.readTree("{\"id\":\""+event+"\",\"type\":\"charge.creation.succeeded\",\"data\":{\"id\":\""+charge+"\"}}"));
+        when(provider.charge(charge)).thenReturn(json.readTree("{\"id\":\""+charge+"\",\"response_code\":\"venta_exitosa\",\"link_id\":\"link_ci_12345678\",\"currency_code\":\"PEN\",\"amount\":10000}"));
+        links.processEvent(event);
+        assertEquals("REVIEW",directory.status(member,intent.id()).status());
+        assertFalse(directory.status(member,intent.id()).membershipActivated());
+        assertEquals(charge,jdbc.queryForObject("SELECT provider_transaction_id FROM membership_payment_links WHERE id=?",String.class,link));
+    }
+
     private UUID version() { return jdbc.queryForObject("SELECT id FROM plan_versions WHERE plan_id=?",UUID.class,plan); }
 
     private String account(String role,boolean directoryOnly) {

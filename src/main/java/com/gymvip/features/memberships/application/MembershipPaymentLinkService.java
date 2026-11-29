@@ -88,7 +88,7 @@ public class MembershipPaymentLinkService {
                                                  created_by_email,status,expires_at_utc)
             VALUES (?,?,?,?,?,?,?,?,'PENDING',?)
         """, id, request.clientId(), request.planId(), request.operation().name(), quote.pricePen(),
-                providerId, url, actorEmail, expires);
+                providerId, url, actorEmail, java.sql.Timestamp.from(expires));
         return new LinkStatus(id, request.clientId(), quote.pricePen(), "PENDING", url, expires, null);
     }
 

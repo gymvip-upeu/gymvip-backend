@@ -132,6 +132,7 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
 
     private boolean directoryRequestAllowed(HttpServletRequest request) {
         String path = request.getRequestURI();
+        if (("GET".equals(request.getMethod()) || "PUT".equals(request.getMethod())) && path.equals("/api/v1/preferences")) return true;
         if ("POST".equals(request.getMethod()) && path.equals("/api/v1/directory/membership-intents")) return true;
         if ("GET".equals(request.getMethod()) && (path.equals("/api/v1/directory/membership-intents/current") || path.matches("/api/v1/directory/membership-intents/[0-9a-fA-F-]{36}"))) return true;
         return ("GET".equals(request.getMethod()) && (

@@ -100,6 +100,8 @@ class MemberSignupIntegrationTest {
         mvc.perform(get(SIGNUP + "/availability").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(true));
         mvc.perform(get("/api/v1/member-app/session").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/member-app/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MEMBERSHIP_REQUIRED"));
     }
 
