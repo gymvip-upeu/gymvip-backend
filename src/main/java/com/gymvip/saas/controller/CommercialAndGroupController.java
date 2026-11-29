@@ -57,11 +57,15 @@ public class CommercialAndGroupController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE_GENERAL','GERENTE')")
     public ResponseEntity<Map<String, Object>> saveCommercialProfile(
             @RequestBody CommercialProfileRequest request,
+            @RequestParam(required=false) UUID organizationId,
             Authentication auth
     ) {
+        if (organizationId!=null && request.organizationId()!=null && !organizationId.equals(request.organizationId()))
+            throw new org.springframework.security.access.AccessDeniedException("La ficha no coincide con la empresa seleccionada.");
+        UUID selected=organizationId!=null?organizationId:request.organizationId();
         return ResponseEntity.ok(repository.saveCommercialProfile(
                 auth.getName(),
-                request.organizationId(),
+                selected,
                 request.slug(),
                 request.headline(),
                 request.tagline(),

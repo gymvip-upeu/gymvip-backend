@@ -583,6 +583,11 @@ public class B2CExperienceRepository {
             throw new IllegalArgumentException("La respuesta oficial debe tener al menos 5 caracteres.");
         }
         resolveOrgIdForActor(actorEmail, organizationId);
+        Account actor=com.gymvip.security.StaffAccessPolicy.actor(accountRepository,actorEmail);
+        if (com.gymvip.security.StaffAccessPolicy.hasRole(actor,"GERENTE_SEDE") &&
+                !Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM gym_reviews WHERE id=? AND organization_id=? AND branch_id=?)",
+                        Boolean.class,reviewId,organizationId,actor.getPrimaryBranchId())))
+            throw com.gymvip.security.StaffAccessPolicy.denied();
         int updated = jdbc.update(
                 "UPDATE gym_reviews SET gym_reply = ?, replied_by = ?, replied_at_utc = NOW(), updated_at_utc = NOW() WHERE id = ? AND organization_id = ?",
                 replyText.trim(), actorEmail, reviewId, organizationId
@@ -787,10 +792,12 @@ public class B2CExperienceRepository {
     }
 
     private UUID resolveOrgIdForActor(String actorEmail, UUID requestedOrgId) {
-        Account account = accountRepository.findByEmailIgnoreCase(actorEmail)
-                .orElseThrow(() -> new ResourceNotFoundException("Cuenta no encontrada."));
+        Account account = com.gymvip.security.StaffAccessPolicy.actor(accountRepository,actorEmail);
         boolean isSuperAdmin = account.getRoles().stream().anyMatch(r -> "SUPER_ADMIN".equalsIgnoreCase(r));
-        if (isSuperAdmin && requestedOrgId != null) {
+        if (isSuperAdmin) {
+            if (requestedOrgId==null) throw new IllegalArgumentException("Selecciona una empresa para gestionar su información.");
+            if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM organizations WHERE id=?)",Boolean.class,requestedOrgId)))
+                throw new ResourceNotFoundException("Empresa no encontrada.");
             return requestedOrgId;
         }
         UUID resolvedOrgId = account.getOrganizationId() != null

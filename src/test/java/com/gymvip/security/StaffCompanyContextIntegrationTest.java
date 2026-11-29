@@ -130,6 +130,41 @@ class StaffCompanyContextIntegrationTest {
         assertThrows(org.springframework.dao.DataAccessException.class,()->account(quotaCompany,quotaBranch,"ENTRENADOR"));
     }
 
+    @Test void commercialProfileNeverFallsBackToThePlatformAccountCompany() throws Exception {
+        mvc.perform(get("/api/v1/organization/commercial-profile").with(authenticated(platform,"SUPER_ADMIN")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/organization/commercial-profile").param("organizationId",other.toString()).with(authenticated(platform,"SUPER_ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.organizationId").value(other.toString()));
+        String payload=json.writeValueAsString(Map.of("organizationId",other,"slug","perfil-"+UUID.randomUUID(),
+                "headline","Perfil empresa B","publishStatus","BORRADOR"));
+        mvc.perform(put("/api/v1/organization/commercial-profile").param("organizationId",other.toString())
+                .with(authenticated(platform,"SUPER_ADMIN")).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isOk());
+        assertEquals("Perfil empresa B",jdbc.queryForObject("SELECT headline FROM organization_commercial_profiles WHERE organization_id=?",String.class,other));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM organization_commercial_profiles WHERE organization_id=?",Integer.class,company));
+        mvc.perform(put("/api/v1/organization/commercial-profile").param("organizationId",company.toString())
+                .with(authenticated(platform,"SUPER_ADMIN")).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/organization/commercial-profile").param("organizationId",other.toString())
+                .with(authenticated(administrator,"ADMIN_EMPRESA"))).andExpect(status().isForbidden());
+    }
+
+    @Test void officialReviewReplyChecksBothCompanyAndManagersAssignedBranch() throws Exception {
+        UUID review=UUID.randomUUID(); String member=account(company,second,"CLIENTE");
+        UUID author=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,member);
+        jdbc.update("""
+            INSERT INTO gym_reviews(id,organization_id,branch_id,author_account_id,rating_overall,rating_cleanliness,
+                rating_equipment,rating_attention,rating_value,comment,verified_eligibility_source,status)
+            VALUES (?,?,?,?,4,4,4,4,4,'Reseña de prueba','MEMBERSHIP_HISTORY','PUBLICADA')
+            """,review,company,second,author);
+        String body="{\"replyText\":\"Respuesta oficial de prueba\"}";
+        mvc.perform(post("/api/v1/gyms/"+company+"/reviews/"+review+"/reply").with(authenticated(manager,"GERENTE_SEDE"))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/gyms/"+other+"/reviews/"+review+"/reply").with(authenticated(platform,"SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/gyms/"+company+"/reviews/"+review+"/reply").with(authenticated(platform,"SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
+    }
+
     private org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.UserRequestPostProcessor authenticated(String email,String role) {
         var authorities=new java.util.ArrayList<org.springframework.security.core.GrantedAuthority>();
         authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_"+role));
