@@ -184,6 +184,37 @@ class AttendanceAndStockUnitTest {
         when(challengeSpec.param(eq("token"), eq(token))).thenReturn(challengeSpec);
         when(challengeSpec.query(any(org.springframework.jdbc.core.RowMapper.class))).thenReturn(challengeMapped);
         when(challengeMapped.optional()).thenReturn(challengeResult);
+        mockTerminalScope(true);
+    }
+
+    private void mockTerminalScope(boolean allowed) {
+        JdbcClient.StatementSpec spec = mock(JdbcClient.StatementSpec.class);
+        JdbcClient.MappedQuerySpec<Boolean> result = mock(JdbcClient.MappedQuerySpec.class);
+        when(jdbc.sql(contains("AS terminal_in_scope"))).thenReturn(spec);
+        when(spec.param(anyString(), any())).thenReturn(spec);
+        when(spec.query(Boolean.class)).thenReturn(result);
+        when(result.single()).thenReturn(allowed);
+    }
+
+    @Test
+    void selfCheckInRejectsForeignTerminalBeforeCoverageOrAttendance() {
+        UUID clientId = UUID.randomUUID();
+        when(workspace.ownClient("member@example.test")).thenReturn(clientId);
+        mockClient(clientId, "Socio QA", "QA-1");
+        mockChallenge("foreign", Optional.of(Map.of(
+                "terminalId", UUID.randomUUID(), "terminalName", "Nombre privado ajeno",
+                "terminalStatus", "ACTIVA", "expiresAt", clock.instant().plusSeconds(30))));
+        mockTerminalScope(false);
+        mockInsert("attendance_rejection_logs", 1);
+
+        var response = processingService.processMemberSelfCheckIn(
+                "member@example.test", "foreign", UUID.randomUUID(), "127.0.0.1");
+
+        assertEquals("TERMINAL_SCOPE_DENIED", response.status());
+        assertFalse(response.recorded());
+        assertFalse(response.message().contains("Nombre privado ajeno"));
+        verifyNoInteractions(coverage, audit);
+        verify(jdbc, never()).sql(contains("INSERT INTO member_attendance"));
     }
 
     private void mockInsert(String tableFragment, int result) {
