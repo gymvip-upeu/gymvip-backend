@@ -15,7 +15,7 @@ class HealthControllerUnitTest {
     @Test
     void systemStatusReportsDynamicPostgreSqlAndFlywayVersion() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        when(jdbc.queryForObject("SELECT 1", Integer.class)).thenReturn(1);
+        when(jdbc.execute(org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.ConnectionCallback<Boolean>>any())).thenReturn(true);
         when(jdbc.queryForObject("SHOW server_version", String.class)).thenReturn("18.6 (Debian 18.6-1)");
         when(jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1",
