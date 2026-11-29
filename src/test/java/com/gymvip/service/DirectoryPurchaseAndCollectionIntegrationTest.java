@@ -31,6 +31,7 @@ import static org.mockito.Mockito.*;
 class DirectoryPurchaseAndCollectionIntegrationTest {
     @Autowired DirectoryMembershipService directory;
     @Autowired MembershipPaymentLinkService links;
+    @Autowired com.gymvip.features.memberships.application.MembershipService memberships;
     @Autowired MembershipFinancialService financials;
     @Autowired CommissionCollectionService collections;
     @Autowired SaasPlatformRepository platform;
@@ -124,6 +125,50 @@ class DirectoryPurchaseAndCollectionIntegrationTest {
         assertEquals("REVIEW",directory.status(member,intent.id()).status());
         assertFalse(directory.status(member,intent.id()).membershipActivated());
         assertEquals(charge,jdbc.queryForObject("SELECT provider_transaction_id FROM membership_payment_links WHERE id=?",String.class,link));
+    }
+
+    @Test void cashRefundConstancyIsIdempotentEvenWhenBrowserGeneratesANewRequestId() {
+        String operator=account("ADMIN_EMPRESA",false);
+        UUID author=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,operator);
+        jdbc.update("""
+            INSERT INTO commercial_changes(id,organization_id,version,status,motive,terms_text,percentage_rate,
+                max_branches,max_users,effective_at,proposed_by,accepted_at,accepted_by)
+            SELECT ?,?,COALESCE(MAX(version),0)+1,'APPLIED','Contrato de prueba','Condiciones de prueba',0.03,
+                100,1000,NOW()-INTERVAL '2 days',?,NOW()-INTERVAL '1 day',? FROM commercial_changes WHERE organization_id=?
+            """,UUID.randomUUID(),org,author,author,org);
+        String cashMember=account("CLIENTE",false);
+        UUID account=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,cashMember),client=UUID.randomUUID();
+        jdbc.update("INSERT INTO clients(id,first_name,last_name,birth_date,email,account_id,branch_id) VALUES (?,'Socio','Efectivo','1990-01-01',?,?,?)",client,cashMember,account,branch);
+        var operation=com.gymvip.features.memberships.dto.MembershipQuoteRequest.Operation.ENROLL;
+        var quote=memberships.quote(new com.gymvip.features.memberships.dto.MembershipQuoteRequest(client,plan,operation));
+        var sale=memberships.sell(new com.gymvip.features.memberships.dto.MembershipSaleRequest(client,plan,operation,
+                quote.fingerprint(),quote.pricePen(),"EFECTIVO","Recibo de prueba"),"cash_"+UUID.randomUUID(),operator);
+        String reason="Devolución verificada en caja",reference="EFECTIVO-DEV-0001";
+        var first=financials.refundCash(operator,sale.paymentId(),UUID.randomUUID(),new BigDecimal("10.00"),reason,reference);
+        var repeated=financials.refundCash(operator,sale.paymentId(),UUID.randomUUID(),new BigDecimal("10.00"),reason,reference);
+        assertEquals(first.get("id"),repeated.get("id"));
+        assertEquals(new BigDecimal("10.00"),jdbc.queryForObject("SELECT refunded_amount_pen FROM membership_financials WHERE payment_id=?",BigDecimal.class,sale.paymentId()));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM membership_financial_refunds WHERE payment_id=?",Integer.class,sale.paymentId()));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM commission_ledger WHERE operation_type='MEMBERSHIP_REFUND' AND source_reference=?",Integer.class,sale.paymentId().toString()));
+        assertThrows(ConflictException.class,()->financials.refundCash(operator,sale.paymentId(),UUID.randomUUID(),new BigDecimal("11.00"),reason,reference));
+    }
+
+    @Test void historicalCommissionWithoutPaymentProofDoesNotInflateMetricsOrBecomeCollectible() {
+        BigDecimal before=(BigDecimal)platform.getGlobalPlatformMetrics().get("platformCommissionsPen");
+        UUID legacy=UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO commission_ledger(id,organization_id,operation_type,source_operation_id,source_reference,
+                payment_status,gross_amount_pen,gateway_fee_pen,platform_commission_pen,gym_net_amount_pen,
+                ledger_status,settled_period,notes)
+            VALUES (?,?,'SUPPLEMENT',?,'Legado no acreditado','PAID',10000,0,9999,1,'COBRADA','2026-11','Revisión histórica')
+            """,legacy,org,UUID.randomUUID());
+        assertEquals(0,before.compareTo((BigDecimal)platform.getGlobalPlatformMetrics().get("platformCommissionsPen")));
+        var row=platform.listCommissionLedger(org,null).stream().filter(item -> legacy.equals(item.get("id"))).findFirst().orElseThrow();
+        assertEquals("HISTORICAL_PENDING_VERIFICATION",row.get("verificationStatus"));
+        assertNull(row.get("collectibleAmountPen"));
+        String operator=account("SUPER_ADMIN",false);
+        assertThrows(ConflictException.class,()->collections.record(operator,legacy,new CommissionCollectionService.Evidence(
+                UUID.randomUUID(),new BigDecimal("9999.00"),"LEGACY-RECEIPT-01",Instant.now().minusSeconds(1),"Evidencia de prueba")));
     }
 
     private UUID version() { return jdbc.queryForObject("SELECT id FROM plan_versions WHERE plan_id=?",UUID.class,plan); }

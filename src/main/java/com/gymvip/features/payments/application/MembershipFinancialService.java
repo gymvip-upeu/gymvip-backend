@@ -167,12 +167,16 @@ public class MembershipFinancialService {
                 reason==null || reason.trim().length()<8 || reference==null || reference.trim().length()<8) {
             throw new IllegalArgumentException("Indica importe, motivo y constancia de devolución.");
         }
-        var old=jdbc.queryForList("SELECT * FROM membership_financial_refunds WHERE request_id=?",requestId);
+        var old=jdbc.queryForList("""
+            SELECT * FROM membership_financial_refunds
+            WHERE request_id=? OR (payment_id=? AND refund_reference=?) ORDER BY created_at,id
+            """,requestId,payment,reference.trim());
+        if (old.size()>1) throw new ConflictException("La constancia y el identificador pertenecen a devoluciones diferentes.");
         if (!old.isEmpty()) {
             var saved=old.getFirst();
             if (!payment.equals(saved.get("payment_id")) || ((BigDecimal)saved.get("amount_pen")).compareTo(amount)!=0 ||
                     !reason.trim().equals(saved.get("reason")) || !reference.trim().equals(saved.get("refund_reference"))) {
-                throw new ConflictException("El identificador de devolución ya se usó con otros datos.");
+                throw new ConflictException("La constancia o el identificador de devolución ya se usó con otros datos.");
             }
             return saved;
         }

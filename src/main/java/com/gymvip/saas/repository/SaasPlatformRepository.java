@@ -70,7 +70,7 @@ public class SaasPlatformRepository {
                         "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN gateway_fee_pen WHEN operation_type='MEMBERSHIP_REFUND' AND ledger_status='REEMBOLSADA' THEN -gateway_fee_pen ELSE 0 END), 0) AS gateway_fees_pen, " +
                         "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN platform_commission_pen WHEN operation_type='MEMBERSHIP_REFUND' AND ledger_status='REEMBOLSADA' THEN -platform_commission_pen ELSE 0 END), 0) AS platform_commissions_pen, " +
                         "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN gym_net_amount_pen WHEN operation_type='MEMBERSHIP_REFUND' AND ledger_status='REEMBOLSADA' THEN -gym_net_amount_pen ELSE 0 END), 0) AS gyms_net_volume_pen " +
-                        "FROM commission_ledger"
+                        "FROM commission_ledger c WHERE " + verifiedLedgerSource("c")
         );
 
         Long pendingRequests = jdbc.queryForObject(
@@ -97,6 +97,11 @@ public class SaasPlatformRepository {
                 "Métricas estrictamente diferenciadas: platformRevenue* pertenece a GYM VIP SaaS; gymsVolume* pertenece a los gimnasios clientes.");
         result.put("platformMrrPen", platformMrrPen);
         result.put("platformCommissionsPen", platformCommissionsPen);
+        result.put("platformCollectedCommissionsPen",jdbc.queryForObject(
+                "SELECT COALESCE(SUM(e.amount_pen),0) FROM commission_collection_evidence e JOIN commission_ledger c ON c.id=e.ledger_id " +
+                "WHERE e.organization_id=c.organization_id AND " + verifiedLedgerSource("c"),BigDecimal.class));
+        result.put("historicalUnverifiedCommissionCount",jdbc.queryForObject(
+                "SELECT COUNT(*) FROM commission_ledger c WHERE NOT " + verifiedLedgerSource("c"),Long.class));
         result.put("platformTotalEstimatedMonthlyRevenuePen", platformMrrPen.add(platformCommissionsPen));
         result.put("gymsDigitalGrossVolumePen", new BigDecimal(String.valueOf(commissionSummary.get("gyms_gross_volume_pen"))));
         result.put("gymsGatewayFeesPen", new BigDecimal(String.valueOf(commissionSummary.get("gateway_fees_pen"))));
@@ -195,13 +200,32 @@ public class SaasPlatformRepository {
         ));
     }
 
+    private String verifiedLedgerSource(String alias) {
+        return """
+            ((%1$s.operation_type='MEMBERSHIP' AND EXISTS(
+                SELECT 1 FROM membership_financials f WHERE f.payment_id=%1$s.source_operation_id
+                AND f.organization_id=%1$s.organization_id AND f.status='READY'
+                AND f.paid_amount_pen=%1$s.gross_amount_pen AND f.gateway_fee_pen=%1$s.gateway_fee_pen
+                AND f.platform_commission_pen=%1$s.platform_commission_pen AND f.gym_net_amount_pen=%1$s.gym_net_amount_pen))
+            OR (%1$s.operation_type='MEMBERSHIP_REFUND' AND EXISTS(
+                SELECT 1 FROM membership_financial_refunds r JOIN membership_financials f ON f.payment_id=r.payment_id
+                WHERE r.id=%1$s.source_operation_id AND f.organization_id=%1$s.organization_id AND f.status='READY'
+                AND %1$s.source_reference=f.payment_id::text AND r.amount_pen=%1$s.gross_amount_pen
+                AND r.commission_reversal_pen=%1$s.platform_commission_pen AND %1$s.gateway_fee_pen=0
+                AND %1$s.gym_net_amount_pen=r.amount_pen-r.commission_reversal_pen)))
+            """.formatted(alias);
+    }
+
     public List<Map<String, Object>> listCommissionLedger(UUID organizationId, String status) {
         List<Object> params = new ArrayList<>();
         StringBuilder sql = new StringBuilder(
                 "SELECT c.id, c.organization_id, o.name AS organization_name, c.operation_type, c.source_operation_id, c.source_reference, " +
                         "c.payment_status, c.gross_amount_pen, c.gateway_fee_pen, c.platform_commission_pen, c.gym_net_amount_pen, " +
                         "c.ledger_status, c.settled_period, c.notes, c.created_at_utc, c.updated_at_utc, " +
-                        "GREATEST(0,c.platform_commission_pen-COALESCE((SELECT SUM(r.platform_commission_pen) FROM commission_ledger r WHERE r.operation_type='MEMBERSHIP_REFUND' AND r.source_reference=c.source_operation_id::text),0)) AS collectible_amount_pen " +
+                        "CASE WHEN " + verifiedLedgerSource("c") + " THEN 'VERIFIED_SOURCE' ELSE 'HISTORICAL_PENDING_VERIFICATION' END AS verification_status, " +
+                        "CASE WHEN c.operation_type='MEMBERSHIP' AND " + verifiedLedgerSource("c") +
+                        " THEN GREATEST(0,c.platform_commission_pen-COALESCE((SELECT SUM(r.commission_reversal_pen) FROM membership_financial_refunds r WHERE r.payment_id=c.source_operation_id),0)" +
+                        "-COALESCE((SELECT SUM(e.amount_pen) FROM commission_collection_evidence e WHERE e.ledger_id=c.id),0)) ELSE NULL END AS collectible_amount_pen " +
                         "FROM commission_ledger c JOIN organizations o ON o.id = c.organization_id WHERE 1=1 "
         );
         if (organizationId != null) {

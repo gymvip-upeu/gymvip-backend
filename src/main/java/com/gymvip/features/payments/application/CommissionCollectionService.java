@@ -55,13 +55,16 @@ public class CommissionCollectionService {
         validate(evidence,clock.instant());
         var preview=jdbc.queryForList("SELECT source_operation_id FROM commission_ledger WHERE id=?",ledgerId)
                 .stream().findFirst().orElseThrow(()->new ResourceNotFoundException("Comisión no encontrada."));
-        var financial=jdbc.queryForList("SELECT payment_id,organization_id,status,platform_commission_pen FROM membership_financials WHERE payment_id=? FOR UPDATE",preview.get("source_operation_id"));
+        var financial=jdbc.queryForList("SELECT payment_id,organization_id,status,paid_amount_pen,gateway_fee_pen,gym_net_amount_pen,platform_commission_pen FROM membership_financials WHERE payment_id=? FOR UPDATE",preview.get("source_operation_id"));
         if (financial.isEmpty()) throw new ConflictException("La comisión no tiene un cobro verificable. Revisa el origen antes de conciliar.");
         var ledger=jdbc.queryForList("SELECT * FROM commission_ledger WHERE id=? FOR UPDATE",ledgerId).getFirst();
         var source=financial.getFirst();
         if (!"MEMBERSHIP".equals(ledger.get("operation_type")) || !"READY".equals(source.get("status"))
                 || !source.get("organization_id").equals(ledger.get("organization_id"))
-                || ((BigDecimal)source.get("platform_commission_pen")).compareTo((BigDecimal)ledger.get("platform_commission_pen"))!=0) {
+                || !sameAmount(source.get("platform_commission_pen"),ledger.get("platform_commission_pen"))
+                || !sameAmount(source.get("paid_amount_pen"),ledger.get("gross_amount_pen"))
+                || !sameAmount(source.get("gateway_fee_pen"),ledger.get("gateway_fee_pen"))
+                || !sameAmount(source.get("gym_net_amount_pen"),ledger.get("gym_net_amount_pen"))) {
             throw new ConflictException("La comisión no coincide con el desglose del pago verificado.");
         }
         var existing=jdbc.queryForList("SELECT "+COLUMNS+" FROM commission_collection_evidence WHERE ledger_id=? OR request_id=?",
@@ -84,9 +87,9 @@ public class CommissionCollectionService {
             throw new ConflictException("La operación no admite registrar un nuevo cobro de comisión.");
         }
         BigDecimal reversed=jdbc.queryForObject("""
-                SELECT COALESCE(SUM(platform_commission_pen),0) FROM commission_ledger
-                WHERE operation_type='MEMBERSHIP_REFUND' AND source_reference=?
-                """,BigDecimal.class,String.valueOf(ledger.get("source_operation_id")));
+                SELECT COALESCE(SUM(commission_reversal_pen),0) FROM membership_financial_refunds
+                WHERE payment_id=?
+                """,BigDecimal.class,ledger.get("source_operation_id"));
         BigDecimal due=((BigDecimal)ledger.get("platform_commission_pen")).subtract(reversed);
         if (evidence.amountPen().compareTo(due)!=0) {
             throw new ConflictException("El importe debe coincidir con la comisión pendiente después de devoluciones.");
@@ -100,6 +103,10 @@ public class CommissionCollectionService {
         jdbc.update("UPDATE commission_ledger SET ledger_status='COBRADA',updated_at_utc=NOW() WHERE id=?",ledgerId);
         audit.recordEvent(email,"COLLECT_PLATFORM_COMMISSION","CommissionLedger",ledgerId.toString(),"Evidencia="+id);
         return jdbc.queryForMap("SELECT "+COLUMNS+" FROM commission_collection_evidence WHERE id=?",id);
+    }
+
+    private boolean sameAmount(Object left,Object right) {
+        return left instanceof BigDecimal first && right instanceof BigDecimal second && first.compareTo(second)==0;
     }
 
     private String normalizeNotes(String notes) {

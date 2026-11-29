@@ -56,7 +56,8 @@ CREATE TABLE membership_financial_refunds (
  reason VARCHAR(500) NOT NULL,
  refund_reference VARCHAR(150) NOT NULL,
  recorded_by VARCHAR(150) NOT NULL,
- created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+ created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(payment_id,refund_reference)
 );
 CREATE INDEX membership_financials_org_created ON membership_financials(organization_id,created_at DESC);
 
