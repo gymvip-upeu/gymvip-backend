@@ -25,11 +25,13 @@ public class MemberAppController {
     }
 
     @GetMapping("/session")
+    @PreAuthorize("isAuthenticated()")
     public Object session(Authentication auth) {
         return Map.of("mustChangePassword", service.mustChange(auth.getName()), "email", auth.getName());
     }
 
     @PostMapping("/password")
+    @PreAuthorize("isAuthenticated()")
     public Object password(@Valid @RequestBody MemberWorkspaceService.PasswordChange request, Authentication auth) {
         service.changePassword(auth.getName(), request);
         return Map.of("changed", true, "requiresLogin", true);
@@ -113,16 +115,19 @@ public class MemberAppController {
     }
 
     @GetMapping("/faqs")
+    @PreAuthorize("isAuthenticated()")
     public Object faqs() {
         return service.listFaqs();
     }
 
     @GetMapping("/services")
+    @PreAuthorize("isAuthenticated()")
     public Object services() {
         return service.listServices();
     }
 
     @GetMapping("/inbox")
+    @PreAuthorize("isAuthenticated()")
     public Object inbox(@RequestParam(defaultValue = "false") boolean archived, Authentication auth) {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
@@ -131,6 +136,7 @@ public class MemberAppController {
     }
 
     @PostMapping("/inbox/{id}/archive")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> archiveInbox(@PathVariable String id, Authentication auth) {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
@@ -140,6 +146,7 @@ public class MemberAppController {
     }
 
     @PostMapping("/inbox/{id}/read")
+    @PreAuthorize("isAuthenticated()")
     public Object markInboxRead(@PathVariable String id, Authentication auth) {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");

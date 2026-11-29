@@ -23,6 +23,16 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
            "OR a.id IN (SELECT d.client.accountId FROM Document d WHERE d.documentType = 'DNI' AND d.documentNumber = :identifier)")
     Optional<Account> findByIdentifierIgnoreCase(@Param("identifier") String identifier);
 
+    @Query(value = """
+            SELECT a.* FROM accounts a JOIN member_identities mi ON mi.account_id=a.id
+            WHERE mi.declared_dni=:dni AND a.status='ACTIVO' AND a.directory_only
+              AND mi.email_verified_at IS NOT NULL AND mi.whatsapp_verified_at IS NOT NULL
+              AND EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id='CLIENTE')
+              AND NOT EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id<>'CLIENTE')
+            ORDER BY a.id LIMIT 2
+            """,nativeQuery=true)
+    List<Account> findVerifiedDirectoryAccountsByDni(@Param("dni") String dni);
+
     @org.springframework.data.jpa.repository.Modifying
     @Query(value = """
             UPDATE accounts SET first_access_original_hash=password_hash, password_hash=:retiredHash,
