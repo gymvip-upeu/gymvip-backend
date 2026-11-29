@@ -222,4 +222,28 @@ class EnterpriseOperationsTest {
             new UsernamePasswordAuthenticationToken(actor.getEmail(),null)));
         verify(jdbc,never()).update(contains("INSERT INTO purchase_orders"),any(Object[].class));
     }
+
+    @Test void platformSuppliersRequireExplicitCompanyContext() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN")); UUID company=UUID.randomUUID();
+        when(scope.resolveActor(any())).thenReturn(actor); when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
+        when(scope.effectiveOrganizationId(actor,company)).thenReturn(company);
+        when(jdbc.queryForObject(contains("FROM organizations"),eq(Boolean.class),eq(company))).thenReturn(true);
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
+        var request=new EnterpriseOperationsController.CreateSupplierRequest("20100070970","Proveedor validado",null,null,null,null);
+        var auth=new UsernamePasswordAuthenticationToken(actor.getEmail(),null);
+        assertThrows(IllegalArgumentException.class,()->controller.createSupplier(request,auth));
+        assertEquals(201,controller.createSupplier(request,auth,company).getStatusCode().value());
+        verify(jdbc).update(contains("INSERT INTO suppliers"),any(),eq(company),eq("20100070970"),eq("Proveedor validado"),eq("SUPLEMENTOS"),isNull(),isNull(),isNull());
+    }
+
+    @Test void platformStaffReadNeverDefaultsToAllCompanies() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN"));
+        when(scope.resolveActor(any())).thenReturn(actor); when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
+        assertThrows(IllegalArgumentException.class,()->controller.listStaffProfiles(
+            new UsernamePasswordAuthenticationToken(actor.getEmail(),null),null));
+        verifyNoInteractions(jdbc);
+    }
 }

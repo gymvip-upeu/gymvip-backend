@@ -48,13 +48,13 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('employees.read')")
     public List<Map<String, Object>> listStaffProfiles(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT sp.id, sp.account_id, a.email, a.first_name, a.last_name, sp.job_title, sp.document_number, " +
                         "sp.hire_date, sp.shift_pattern, sp.specialty, sp.emergency_contact, sp.is_active, sp.branch_id " +
                         "FROM staff_profiles sp JOIN accounts a ON a.id = sp.account_id " +
-                        "WHERE (sp.branch_id = ? OR ? = TRUE) ORDER BY a.email ASC",
-                effectiveBranch, scope.isGlobalPlatformRole(actor) && branchId == null
+                        "WHERE sp.branch_id = ? ORDER BY a.email ASC",
+                effectiveBranch
         );
     }
 
@@ -93,7 +93,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('employees.read')")
     public List<Map<String, Object>> listShifts(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT s.id, s.account_id, a.email, s.branch_id, s.shift_date, s.start_time, s.end_time, s.status, s.notes " +
                         "FROM staff_shifts s JOIN accounts a ON a.id = s.account_id WHERE s.branch_id = ? ORDER BY s.shift_date DESC, s.start_time ASC LIMIT 100",
@@ -132,7 +132,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('inventory.read')")
     public List<Map<String, Object>> listBranchInventory(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 """
                 SELECT s.id AS supplement_id,s.name,s.brand,s.category,s.price_pen,
@@ -182,7 +182,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('inventory.read')")
     public List<Map<String, Object>> listInventoryMovements(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT m.id, s.name AS supplement_name, m.movement_type, m.quantity_delta, m.stock_after, m.reason, m.actor_email, m.created_at_utc " +
                         "FROM inventory_movements m JOIN supplements s ON s.id = m.supplement_id WHERE m.branch_id = ? ORDER BY m.created_at_utc DESC LIMIT 80",
@@ -198,7 +198,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('branches.read')")
     public List<Map<String, Object>> listAssets(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT id, asset_code, name, category, brand, serial_number, zone_location, operational_status, last_maintenance_date, next_maintenance_date, notes, branch_id " +
                         "FROM gym_equipment_assets WHERE branch_id = ? ORDER BY name ASC",
@@ -258,20 +258,26 @@ public class EnterpriseOperationsController {
 
     @GetMapping("/suppliers")
     @PreAuthorize("hasAuthority('inventory.read')")
-    public List<Map<String, Object>> listSuppliers(Authentication auth) {
+    public List<Map<String, Object>> listSuppliers(Authentication auth,
+            @RequestParam(required = false) UUID organizationId) {
         Account actor = scope.resolveActor(auth);
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID orgId = requestedOrganization(actor, organizationId);
         return jdbc.queryForList("SELECT id, ruc, business_name, category, contact_name, phone, email, status FROM suppliers WHERE organization_id = ? ORDER BY business_name ASC", orgId);
     }
 
     public record CreateSupplierRequest(String ruc, String businessName, String category, String contactName, String phone, String email) {}
 
+    public ResponseEntity<Map<String, Object>> createSupplier(CreateSupplierRequest req, Authentication auth) {
+        return createSupplier(req, auth, null);
+    }
+
     @PostMapping("/suppliers")
     @PreAuthorize("hasAuthority('inventory.adjust')")
     @Transactional
-    public ResponseEntity<Map<String, Object>> createSupplier(@RequestBody CreateSupplierRequest req, Authentication auth) {
+    public ResponseEntity<Map<String, Object>> createSupplier(@RequestBody CreateSupplierRequest req, Authentication auth,
+            @RequestParam(required = false) UUID organizationId) {
         Account actor = scope.resolveActor(auth);
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID orgId = requestedOrganization(actor, organizationId);
         if (req.ruc() == null || !req.ruc().trim().matches("^[0-9]{11}$") || req.businessName() == null || req.businessName().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "RUC de 11 dígitos numéricos y razón social son obligatorios."));
         }
@@ -287,7 +293,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('inventory.read')")
     public List<Map<String, Object>> listPurchaseOrders(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT po.id, po.order_number, s.business_name AS supplier_name, po.status, po.total_pen, po.notes, po.created_by, po.created_at_utc, po.received_at_utc " +
                         "FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE po.branch_id = ? ORDER BY po.created_at_utc DESC LIMIT 80",
@@ -374,7 +380,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('payments.read')")
     public List<Map<String, Object>> listCashRegisters(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT id, opened_by, closed_by, opening_amount_pen, expected_closing_pen, declared_closing_pen, status, notes, opened_at_utc, closed_at_utc " +
                         "FROM cash_registers WHERE branch_id = ? ORDER BY opened_at_utc DESC LIMIT 40",
@@ -518,6 +524,16 @@ public class EnterpriseOperationsController {
         jdbc.update("INSERT INTO loyalty_transactions(id, client_id, points_delta, reason, actor_email) VALUES (?, ?, ?, ?, ?)",
                 UUID.randomUUID(), clientId, delta, reason, actor.getEmail());
         return ResponseEntity.ok(Map.of("clientId", clientId, "pointsBalance", next, "tierLevel", tier));
+    }
+
+    private UUID requestedOrganization(Account actor, UUID requested) {
+        if (scope.isGlobalPlatformRole(actor) && requested == null)
+            throw new IllegalArgumentException("Selecciona una empresa para consultar o registrar proveedores.");
+        UUID company = scope.effectiveOrganizationId(actor, requested);
+        if (scope.isGlobalPlatformRole(actor) && !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM organizations WHERE id=?)", Boolean.class, company)))
+            throw new AccessDeniedException("La empresa seleccionada no existe.");
+        return company;
     }
 
     private UUID operationalBranch(Account actor, UUID requestedBranch) {
