@@ -110,6 +110,15 @@ public class AttendanceProcessingService {
         String terminalStatus = (String) challengeRow.get().get("terminalStatus");
         Instant expiresAt = (Instant) challengeRow.get().get("expiresAt");
 
+        // A valid QR is not an authorization to enter another company's branch.
+        if (!terminalBelongsToMemberBranch(clientId, terminalId)) {
+            // Attribute the rejection to the member, never to a foreign terminal's feed.
+            recordRejection(clientId, accountId, today, null, "TERMINAL_SCOPE_DENIED",
+                    "La terminal no corresponde a la sede autorizada del socio.", ipAddress, memberIdentifier);
+            return MemberCheckInResponse.rejected("TERMINAL_SCOPE_DENIED",
+                    "Este código QR no corresponde a tu sede autorizada. Consulta con recepción.", memberName, memberCode);
+        }
+
         if (!"ACTIVA".equalsIgnoreCase(terminalStatus)) {
             recordRejection(clientId, accountId, today, terminalId, "TERMINAL_INACTIVE", "La terminal " + terminalName + " no está activa.", ipAddress, memberIdentifier);
             return MemberCheckInResponse.rejected("TERMINAL_INACTIVE", "La terminal de recepción se encuentra actualmente inactiva.", memberName, memberCode);
@@ -163,6 +172,27 @@ public class AttendanceProcessingService {
             // Ya existe registro el día de hoy
             return MemberCheckInResponse.alreadyRegistered(today, now, memberName, memberCode);
         }
+    }
+
+    private boolean terminalBelongsToMemberBranch(UUID clientId, UUID terminalId) {
+        return Boolean.TRUE.equals(jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM clients c
+                    LEFT JOIN accounts a ON a.id=c.account_id
+                    JOIN branches member_branch
+                      ON member_branch.id=COALESCE(c.branch_id,a.primary_branch_id,CAST(:legacyBranch AS uuid))
+                    JOIN attendance_terminals t ON t.id=:terminal
+                    JOIN branches terminal_branch
+                      ON terminal_branch.id=COALESCE(t.venue_id,CAST(:legacyBranch AS uuid))
+                    WHERE c.id=:client
+                      AND member_branch.id=terminal_branch.id
+                      AND member_branch.organization_id=COALESCE(a.organization_id,CAST(:legacyOrganization AS uuid))
+                ) AS terminal_in_scope
+                """)
+                .param("client", clientId).param("terminal", terminalId)
+                .param("legacyBranch", com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID)
+                .param("legacyOrganization", com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID)
+                .query(Boolean.class).single());
     }
 
     private void recordRejection(

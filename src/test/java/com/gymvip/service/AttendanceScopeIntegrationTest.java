@@ -64,4 +64,56 @@ class AttendanceScopeIntegrationTest {
         String csv=service.exportAttendanceCsv(start,start.plusDays(104),"ListadoCompleto","MANUAL","APROBADO",selected);
         assertEquals(106,csv.lines().count());
     }
+    private String challenge(UUID branch) {
+        UUID terminal=UUID.randomUUID();
+        String token=UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO attendance_terminals(id,name,venue_id,status,created_by,created_at_utc,shared_secret) VALUES (?,?,?,'ACTIVA','qa',?,?)",
+            terminal,"Terminal privada",branch,java.sql.Timestamp.from(clock.instant()),UUID.randomUUID().toString());
+        jdbc.update("INSERT INTO attendance_terminal_challenges(id,terminal_id,challenge_token,issued_at_utc,expires_at_utc,created_by) VALUES (?,?,?,?,?,'qa')",
+            UUID.randomUUID(),terminal,token,java.sql.Timestamp.from(clock.instant()),java.sql.Timestamp.from(clock.instant().plusSeconds(60)));
+        return token;
+    }
+
+    @Test void memberCannotUseQrFromAnotherBranchOrCompany() {
+        UUID company=UUID.randomUUID(),own=branch(company),sibling=branch(company),foreign=branch(UUID.randomUUID());
+        UUID member=client(company,own,"Socio QR");
+        for(UUID target:List.of(sibling,foreign)) {
+            var response=service.processMemberSelfCheckIn(member+"@example.test",challenge(target),UUID.randomUUID(),"127.0.0.1");
+            assertEquals("TERMINAL_SCOPE_DENIED",response.status());
+            assertFalse(response.recorded());
+            assertFalse(response.message().contains("Terminal privada"));
+        }
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM member_attendance WHERE client_id=?",Integer.class,member));
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM attendance_rejection_logs WHERE client_id=? AND terminal_id IS NULL AND rejection_reason='TERMINAL_SCOPE_DENIED'",Integer.class,member));
+        // Own-branch QR passes scope validation and still requires a paid membership.
+        assertEquals("MEMBERSHIP_NOT_STARTED",service.processMemberSelfCheckIn(
+            member+"@example.test",challenge(own),UUID.randomUUID(),"127.0.0.1").status());
+    }
+
+    @Test void legacyTerminalIsOnlyUsableInTheOriginalBranch() {
+        UUID company=UUID.randomUUID(),own=branch(company),member=client(company,own,"Socio moderno");
+        var response=service.processMemberSelfCheckIn(member+"@example.test",challenge(null),UUID.randomUUID(),"127.0.0.1");
+        assertEquals("TERMINAL_SCOPE_DENIED",response.status());
+        assertFalse(response.recorded());
+    }
+
+    @Test void inconsistentAccountCompanyCannotAuthorizeAValidBranchQr() {
+        UUID company=UUID.randomUUID(),own=branch(company),other=UUID.randomUUID();
+        UUID member=client(company,own,"Ficha inconsistente");
+        branch(other);
+        jdbc.update("UPDATE accounts SET organization_id=? WHERE id=?",other,member);
+        assertEquals("TERMINAL_SCOPE_DENIED",service.processMemberSelfCheckIn(
+            member+"@example.test",challenge(own),UUID.randomUUID(),"127.0.0.1").status());
+    }
+
+    @Test void legacyTerminalStillReachesMembershipValidationForOriginalBranch() {
+        UUID company=com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID;
+        UUID own=com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID;
+        UUID member=client(company,own,"Socio legado");
+        jdbc.update("UPDATE clients SET branch_id=NULL WHERE id=?",member);
+        jdbc.update("UPDATE accounts SET primary_branch_id=NULL WHERE id=?",member);
+        assertEquals("MEMBERSHIP_NOT_STARTED",service.processMemberSelfCheckIn(
+            member+"@example.test",challenge(null),UUID.randomUUID(),"127.0.0.1").status());
+    }
+
 }
