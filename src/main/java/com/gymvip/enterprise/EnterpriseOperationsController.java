@@ -1,6 +1,9 @@
 package com.gymvip.enterprise;
 
 import com.gymvip.entity.Account;
+import com.gymvip.features.supplements.application.SupplementStockService;
+import com.gymvip.features.supplements.dto.SupplementStockDtos.StockMovementRequest;
+import org.springframework.security.access.AccessDeniedException;
 import com.gymvip.security.TenantScopeResolver;
 import com.gymvip.features.reporting.application.AuditService;
 import org.springframework.http.HttpStatus;
@@ -28,11 +31,13 @@ public class EnterpriseOperationsController {
     private final JdbcTemplate jdbc;
     private final TenantScopeResolver scope;
     private final AuditService audit;
+    private final SupplementStockService stock;
 
-    public EnterpriseOperationsController(JdbcTemplate jdbc, TenantScopeResolver scope, AuditService audit) {
+    public EnterpriseOperationsController(JdbcTemplate jdbc, TenantScopeResolver scope, AuditService audit, SupplementStockService stock) {
         this.jdbc = jdbc;
         this.scope = scope;
         this.audit = audit;
+        this.stock = stock;
     }
 
     // =========================================================================
@@ -129,12 +134,15 @@ public class EnterpriseOperationsController {
         Account actor = scope.resolveActor(auth);
         UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
         return jdbc.queryForList(
-                "SELECT s.id AS supplement_id, s.name, s.brand, s.category, s.price_pen, " +
-                        "COALESCE(bsi.stock_available, 0) AS stock_available, COALESCE(bsi.stock_reserved, 0) AS stock_reserved, " +
-                        "COALESCE(bsi.min_stock_threshold, 5) AS min_stock_threshold, ? AS branch_id " +
-                        "FROM supplements s LEFT JOIN branch_supplement_inventory bsi ON bsi.supplement_id = s.id AND bsi.branch_id = ? " +
-                        "ORDER BY s.name ASC",
-                effectiveBranch, effectiveBranch
+                """
+                SELECT s.id AS supplement_id,s.name,s.brand,s.category,s.price_pen,
+                    s.stock AS stock_available,s.min_stock AS min_stock_threshold,? AS branch_id,
+                    COALESCE((SELECT SUM(i.quantity) FROM supplement_order_items i
+                        JOIN supplement_orders o ON o.id=i.order_id
+                        WHERE i.supplement_id=s.id AND o.stock_reserved AND NOT o.stock_released
+                        AND o.order_status NOT IN ('ENTREGADO','CANCELADO','RECHAZADO','EXPIRADO')),0) AS stock_reserved
+                FROM supplements s WHERE COALESCE(s.branch_id,CAST(? AS uuid))=? ORDER BY s.name,s.id
+                """, effectiveBranch,TenantScopeResolver.DEFAULT_BRANCH_ID,effectiveBranch
         );
     }
 
@@ -146,7 +154,7 @@ public class EnterpriseOperationsController {
     public ResponseEntity<Map<String, Object>> adjustInventory(@RequestBody InventoryAdjustRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
         UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        if (req.supplementId() == null || req.quantityDelta() == 0 || req.reason() == null || req.reason().isBlank()) {
+        if (req.supplementId() == null || req.quantityDelta() == 0 || req.quantityDelta() == Integer.MIN_VALUE || req.reason() == null || req.reason().isBlank() || req.reason().length() > 300) {
             return ResponseEntity.badRequest().body(Map.of("message", "Suplemento, cantidad distinta de cero y motivo son obligatorios."));
         }
         return ResponseEntity.ok(applyStockDelta(branchId, req.supplementId(),
@@ -156,26 +164,13 @@ public class EnterpriseOperationsController {
 
     private Map<String, Object> applyStockDelta(UUID branchId, UUID supplementId, String movementType,
                                               int delta, String reason, String actorEmail) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, stock_available FROM branch_supplement_inventory WHERE branch_id = ? AND supplement_id = ? FOR UPDATE",
-                branchId, supplementId
-        );
-        int current = rows.isEmpty() ? 0 : ((Number) rows.getFirst().get("stock_available")).intValue();
-        int next = current + delta;
-        if (next < 0) {
-            throw new IllegalArgumentException("El ajuste dejaría el stock en negativo (" + next + "). Stock actual: " + current);
+        if (!branchId.equals(stock.productBranch(supplementId))) {
+            throw new AccessDeniedException("El suplemento no pertenece a la sede seleccionada.");
         }
-        if (rows.isEmpty()) {
-            jdbc.update(
-                    "INSERT INTO branch_supplement_inventory(id, branch_id, supplement_id, stock_available) VALUES (?, ?, ?, ?)",
-                    UUID.randomUUID(), branchId, supplementId, next
-            );
-        } else {
-            jdbc.update(
-                    "UPDATE branch_supplement_inventory SET stock_available = ?, updated_at = NOW() WHERE branch_id = ? AND supplement_id = ?",
-                    next, branchId, supplementId
-            );
-        }
+        var movement = stock.recordMovement(supplementId,
+                new StockMovementRequest(delta > 0 ? "ENTRADA" : "SALIDA", Math.abs(delta), reason), actorEmail);
+        int next = movement.newStock();
+        // Preserve the enterprise movement history; available stock has one canonical source.
         jdbc.update(
                 "INSERT INTO inventory_movements(id, branch_id, supplement_id, movement_type, quantity_delta, stock_after, reason, actor_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 UUID.randomUUID(), branchId, supplementId, movementType.toUpperCase(Locale.ROOT), delta, next, reason, actorEmail
@@ -320,6 +315,8 @@ public class EnterpriseOperationsController {
         scope.effectiveOrganizationId(actor, (UUID) supRows.getFirst().get("organization_id"));
         BigDecimal total = BigDecimal.ZERO;
         for (PurchaseOrderItemInput item : req.items()) {
+            if (item.supplementId() != null && !branchId.equals(stock.productBranch(item.supplementId())))
+                throw new AccessDeniedException("El suplemento no pertenece a la sede de la compra.");
             if (item.quantity() <= 0 || item.unitCostPen() == null || item.unitCostPen().signum() <= 0) {
                 return ResponseEntity.badRequest().body(Map.of("message", "Cantidad y costo unitario deben ser positivos."));
             }
@@ -348,13 +345,14 @@ public class EnterpriseOperationsController {
         Account actor = scope.resolveActor(auth);
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT branch_id, status, order_number FROM purchase_orders WHERE id = ? FOR UPDATE", id);
         if (rows.isEmpty()) return ResponseEntity.notFound().build();
+        UUID branchId = scope.effectiveBranchId(actor, (UUID) rows.getFirst().get("branch_id"));
         String status = String.valueOf(rows.getFirst().get("status"));
-        if ("RECIBIDA".equals(status) || "ANULADA".equals(status)) {
+        if ("RECIBIDA".equals(status)) return ResponseEntity.ok(Map.of("id",id,"status","RECIBIDA"));
+        if (!"APROBADA".equals(status)) {
             return ResponseEntity.badRequest().body(Map.of("message", "La orden ya fue procesada (" + status + ")."));
         }
-        UUID branchId = scope.effectiveBranchId(actor, (UUID) rows.getFirst().get("branch_id"));
         String orderNum = String.valueOf(rows.getFirst().get("order_number"));
-        List<Map<String, Object>> items = jdbc.queryForList("SELECT supplement_id, quantity FROM purchase_order_items WHERE purchase_order_id = ?", id);
+        List<Map<String, Object>> items = jdbc.queryForList("SELECT supplement_id, quantity FROM purchase_order_items WHERE purchase_order_id = ? ORDER BY supplement_id,id", id);
         for (Map<String, Object> it : items) {
             UUID suppId = (UUID) it.get("supplement_id");
             int qty = ((Number) it.get("quantity")).intValue();
