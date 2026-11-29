@@ -1,6 +1,6 @@
 package com.gymvip.repository;
 
-import com.gymvip.dto.faq.FaqDtos;
+import com.gymvip.features.communications.dto.FaqDtos;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import java.util.List;

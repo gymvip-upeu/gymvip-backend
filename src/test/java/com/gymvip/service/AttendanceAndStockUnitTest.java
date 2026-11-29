@@ -1,9 +1,16 @@
 package com.gymvip.service;
 
-import com.gymvip.dto.attendance.AttendanceDtos.*;
-import com.gymvip.dto.guardian.ClientGuardianDtos.*;
-import com.gymvip.dto.response.CoverageResponse;
-import com.gymvip.dto.supplement.SupplementStockDtos.*;
+import com.gymvip.features.attendance.application.AttendanceProcessingService;
+import com.gymvip.features.attendance.application.AttendanceTerminalService;
+import com.gymvip.features.members.application.ClientGuardianService;
+import com.gymvip.features.members.application.MemberWorkspaceService;
+import com.gymvip.features.memberships.application.CoverageService;
+import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.features.supplements.application.SupplementStockService;
+import com.gymvip.features.attendance.dto.AttendanceDtos.*;
+import com.gymvip.features.members.dto.ClientGuardianDtos.*;
+import com.gymvip.features.memberships.dto.CoverageResponse;
+import com.gymvip.features.supplements.dto.SupplementStockDtos.*;
 import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.ResourceNotFoundException;
 import org.junit.jupiter.api.BeforeEach;

@@ -1,11 +1,12 @@
 package com.gymvip.controller;
 
+import com.gymvip.features.communications.api.FaqController;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.SessionRepository;
 import com.gymvip.security.JwtService;
 import com.gymvip.security.SecurityConfig;
 import com.gymvip.security.TokenAuthenticationFilter;
-import com.gymvip.service.FaqService;
+import com.gymvip.features.communications.application.FaqService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;

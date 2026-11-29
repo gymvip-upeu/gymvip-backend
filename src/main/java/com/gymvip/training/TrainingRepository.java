@@ -4,7 +4,7 @@ import com.gymvip.entity.Account;
 import com.gymvip.exception.ConflictException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.features.members.application.MemberWorkspaceService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;

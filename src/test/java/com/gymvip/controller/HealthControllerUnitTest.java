@@ -1,5 +1,6 @@
 package com.gymvip.controller;
 
+import com.gymvip.features.health.api.HealthController;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 

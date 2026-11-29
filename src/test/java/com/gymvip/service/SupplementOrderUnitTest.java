@@ -1,9 +1,11 @@
 package com.gymvip.service;
 
+import com.gymvip.features.members.application.MemberWorkspaceService;
+import com.gymvip.features.orders.application.SupplementOrderService;
 import com.gymvip.catalog.MemberSupplementStock;
-import com.gymvip.controller.AdminOrderController;
-import com.gymvip.controller.SupplementOrderController;
-import com.gymvip.dto.order.SupplementOrderDtos.*;
+import com.gymvip.features.orders.api.AdminOrderController;
+import com.gymvip.features.orders.api.SupplementOrderController;
+import com.gymvip.features.orders.dto.SupplementOrderDtos.*;
 import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.ResourceNotFoundException;
 import com.gymvip.exception.InsufficientSupplementStockException;

@@ -1,9 +1,16 @@
 package com.gymvip.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.dto.request.*;
-import com.gymvip.dto.response.*;
-import com.gymvip.service.*;
+import com.gymvip.features.members.dto.UpdateClientRequest;
+import com.gymvip.features.memberships.dto.MembershipQuoteRequest;
+import com.gymvip.features.memberships.dto.MembershipSaleRequest;
+import com.gymvip.features.plans.dto.CreatePlanRequest;
+import com.gymvip.features.memberships.dto.MembershipSaleResponse;
+import com.gymvip.features.members.application.ClientEditingService;
+import com.gymvip.features.members.application.ClientService;
+import com.gymvip.features.memberships.application.CoverageService;
+import com.gymvip.features.memberships.application.MembershipService;
+import com.gymvip.features.plans.application.PlanService;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;

@@ -1,6 +1,9 @@
 package com.gymvip.service;
 
-import com.gymvip.dto.request.ReminderConfigRequest;
+import com.gymvip.features.communications.application.CommsServiceClient;
+import com.gymvip.features.communications.application.ReminderService;
+import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.features.communications.dto.ReminderConfigRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

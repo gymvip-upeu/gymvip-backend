@@ -1,12 +1,12 @@
 package com.gymvip.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.dto.request.CreateStaffAccountRequest;
-import com.gymvip.dto.request.LoginRequest;
-import com.gymvip.dto.request.UpdateStaffRoleRequest;
-import com.gymvip.dto.request.UpdateStaffStatusRequest;
-import com.gymvip.dto.response.AuthResponse;
-import com.gymvip.service.AuthService;
+import com.gymvip.features.identity.dto.CreateStaffAccountRequest;
+import com.gymvip.features.auth.dto.LoginRequest;
+import com.gymvip.features.identity.dto.UpdateStaffRoleRequest;
+import com.gymvip.features.identity.dto.UpdateStaffStatusRequest;
+import com.gymvip.features.auth.dto.AuthResponse;
+import com.gymvip.features.auth.application.AuthService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

@@ -1,6 +1,6 @@
 package com.gymvip.repository;
 
-import com.gymvip.dto.response.MembershipSaleResponse;
+import com.gymvip.features.memberships.dto.MembershipSaleResponse;
 import com.gymvip.exception.ResourceNotFoundException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;

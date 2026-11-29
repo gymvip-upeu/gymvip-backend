@@ -1,7 +1,11 @@
 package com.gymvip.service;
 
-import com.gymvip.dto.request.*;
-import com.gymvip.dto.response.AuthResponse;
+import com.gymvip.features.auth.application.AuthService;
+import com.gymvip.features.communications.application.PushOutboxWorker;
+import com.gymvip.features.members.application.MemberWorkspaceService;
+import com.gymvip.features.auth.dto.LoginRequest;
+import com.gymvip.features.members.dto.RegisterClientRequest;
+import com.gymvip.features.auth.dto.AuthResponse;
 import com.gymvip.security.JwtService;
 import com.google.firebase.messaging.FirebaseMessaging;
 import org.junit.jupiter.api.*;

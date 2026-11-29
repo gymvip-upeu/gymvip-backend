@@ -1,12 +1,13 @@
 package com.gymvip.controller;
 
-import com.gymvip.dto.response.ClientImportPreviewResponse;
+import com.gymvip.features.members.api.ClientImportController;
+import com.gymvip.features.members.dto.ClientImportPreviewResponse;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.SessionRepository;
 import com.gymvip.security.JwtService;
 import com.gymvip.security.SecurityConfig;
 import com.gymvip.security.TokenAuthenticationFilter;
-import com.gymvip.service.ClientImportService;
+import com.gymvip.features.members.application.ClientImportService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

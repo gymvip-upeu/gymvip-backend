@@ -1,11 +1,15 @@
 package com.gymvip.service;
 
-import com.gymvip.mapper.ClientMapper;
+import com.gymvip.features.identity.application.IdentityLookupProvider;
+import com.gymvip.features.identity.application.IdentityLookupService;
+import com.gymvip.features.members.application.ClientImportService;
+import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.features.members.mapper.ClientMapper;
 import com.gymvip.repository.ClientRepository;
 import com.gymvip.repository.DocumentRepository;
-import com.gymvip.service.impl.ApiPeruDevIdentityProvider;
-import com.gymvip.service.impl.ClientImportServiceImpl;
-import com.gymvip.service.impl.IdentityLookupServiceImpl;
+import com.gymvip.features.identity.application.impl.ApiPeruDevIdentityProvider;
+import com.gymvip.features.members.application.impl.ClientImportServiceImpl;
+import com.gymvip.features.identity.application.impl.IdentityLookupServiceImpl;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

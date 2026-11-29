@@ -1,14 +1,16 @@
 package com.gymvip.service;
 
-import com.gymvip.dto.request.RegisterClientRequest;
-import com.gymvip.dto.response.ClientResponse;
+import com.gymvip.features.members.application.ClientService;
+import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.features.members.dto.RegisterClientRequest;
+import com.gymvip.features.members.dto.ClientResponse;
 import com.gymvip.entity.Client;
 import com.gymvip.exception.ClientValidationException;
 import com.gymvip.exception.DocumentDuplicateException;
-import com.gymvip.mapper.ClientMapper;
+import com.gymvip.features.members.mapper.ClientMapper;
 import com.gymvip.repository.ClientRepository;
 import com.gymvip.repository.DocumentRepository;
-import com.gymvip.service.impl.ClientServiceImpl;
+import com.gymvip.features.members.application.impl.ClientServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

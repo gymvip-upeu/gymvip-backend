@@ -1,11 +1,11 @@
 package com.gymvip.config;
 
-import com.gymvip.dto.request.CreatePlanRequest;
+import com.gymvip.features.plans.dto.CreatePlanRequest;
 import com.gymvip.entity.Account;
 import com.gymvip.enums.Role;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.PlanRepository;
-import com.gymvip.service.PlanService;
+import com.gymvip.features.plans.application.PlanService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;

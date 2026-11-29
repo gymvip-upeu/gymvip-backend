@@ -2,7 +2,7 @@ package com.gymvip.enterprise;
 
 import com.gymvip.entity.Account;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.service.AuditService;
+import com.gymvip.features.reporting.application.AuditService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;

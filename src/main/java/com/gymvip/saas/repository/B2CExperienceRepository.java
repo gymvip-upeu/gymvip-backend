@@ -7,7 +7,7 @@ import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.ResourceNotFoundException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.saas.domain.SaasCalculations;
-import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.features.members.application.MemberWorkspaceService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;

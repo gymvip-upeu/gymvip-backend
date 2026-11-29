@@ -1,7 +1,9 @@
 package com.gymvip.service;
 
-import com.gymvip.dto.request.RegisterClientRequest;
-import com.gymvip.dto.order.SupplementOrderDtos.*;
+import com.gymvip.features.members.application.MemberWorkspaceService;
+import com.gymvip.features.orders.application.SupplementOrderService;
+import com.gymvip.features.members.dto.RegisterClientRequest;
+import com.gymvip.features.orders.dto.SupplementOrderDtos.*;
 import com.gymvip.exception.InsufficientSupplementStockException;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;

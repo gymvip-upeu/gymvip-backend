@@ -5,7 +5,7 @@ import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.ResourceNotFoundException;
 import com.gymvip.repository.MembershipRepository;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.features.members.application.MemberWorkspaceService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -183,11 +183,17 @@ public class ClassReservationsService {
 
     @Transactional(readOnly = true)
     public List<ClassNotice> notices(String email) {
+        return notices(email, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ClassNotice> notices(String email, UUID organizationId, UUID branchId) {
         Account actor = scope.resolveActorByEmail(email);
+        var selectedScope = scope.operationalScopeForActor(actor, organizationId, branchId);
         boolean companyWide = scope.isCompanyWideRole(actor);
         boolean allBranchClasses = companyWide || actor.getRoles().contains("GERENTE_SEDE")
                 || actor.getRoles().contains("RECEPCION");
-        UUID branch = companyWide ? null : scope.effectiveBranchId(actor, null);
+        UUID branch = selectedScope.branchId();
         return jdbc.query("""
                 SELECT e.id,c.id AS class_id,c.title,b.name AS branch_name,e.event_type,e.created_at
                 FROM class_reservation_events e
@@ -200,7 +206,7 @@ public class ClassReservationsService {
                 """, (rs, row) -> new ClassNotice(rs.getObject("id", UUID.class), rs.getObject("class_id", UUID.class),
                 rs.getString("title"), rs.getString("branch_name"), rs.getString("event_type"),
                 rs.getObject("created_at", java.time.OffsetDateTime.class).atZoneSameInstant(LIMA).toOffsetDateTime().toString()),
-                scope.effectiveOrganizationId(actor, null), companyWide, branch, allBranchClasses, actor.getId());
+                selectedScope.organizationId(), branch == null, branch, allBranchClasses, actor.getId());
     }
 
     private void promoteNext(ClassRow course) {
