@@ -53,21 +53,26 @@ public class ExerciseCatalogService {
 
     @Transactional(readOnly = true)
     public List<Exercise> published(String email, String muscleGroup, String q) {
-        return readable(email, null, muscleGroup, q);
+        return readable(email, null, muscleGroup, q, null, null);
     }
 
     @Transactional(readOnly = true)
     public Exercise detail(String email, UUID id) {
-        return readable(email, id, null, null).stream().findFirst()
+        return readable(email, id, null, null, null, null).stream().findFirst()
                 .orElseThrow(() -> new ResourceNotFoundException("Ejercicio no encontrado."));
     }
 
-    private List<Exercise> readable(String email, UUID id, String muscleGroup, String q) {
+    private List<Exercise> readable(String email, UUID id, String muscleGroup, String q, UUID requestedOrganization, UUID requestedBranch) {
         Account actor = scope.resolveActorByEmail(email);
         UUID organization = scope.effectiveOrganizationId(actor, null);
         UUID branch = actor.getRoles().contains("CLIENTE")
                 ? scope.memberBranch(actor, members.findOwnClient(email).map(members::registeredBranch).orElse(null))
                 : scope.isCompanyWideRole(actor) ? null : scope.effectiveBranchId(actor, null);
+        boolean companyWide=!actor.getRoles().contains("CLIENTE") && scope.isCompanyWideRole(actor);
+        if (!actor.getRoles().contains("CLIENTE") && (requestedOrganization!=null || scope.isGlobalPlatformRole(actor))) {
+            var selected=scope.operationalScopeForActor(actor,requestedOrganization,requestedBranch);
+            organization=selected.organizationId(); branch=selected.branchId(); companyWide=branch==null;
+        }
         return jdbc.query("""
                 SELECT id,name,muscle_group,equipment,difficulty,technique,warnings,image_url,video_url
                 FROM exercises
@@ -79,8 +84,33 @@ public class ExerciseCatalogService {
             Content c = content(rs);
             return new Exercise(rs.getObject("id", UUID.class), c.name(), c.muscleGroup(), c.equipment(),
                     c.difficulty(), c.technique(), c.warnings(), c.imageUrl(), c.videoUrl());
-        }, organization, !actor.getRoles().contains("CLIENTE") && scope.isCompanyWideRole(actor), branch,
+        }, organization, companyWide, branch,
                 id, id, muscleGroup == null ? "" : muscleGroup.trim(), q == null ? "" : q.trim());
+    }
+
+    public List<Exercise> published(String email,String muscleGroup,String q,UUID organization,UUID branch) {
+        return readable(email,null,muscleGroup,q,organization,branch);
+    }
+
+    public Exercise detail(String email,UUID id,UUID organization,UUID branch) {
+        return readable(email,id,null,null,organization,branch).stream().findFirst()
+                .orElseThrow(()->new ResourceNotFoundException("Ejercicio no encontrado."));
+    }
+
+    public void requireContext(String email,UUID id,UUID organization,UUID branch) {
+        var selected=scope.operationalScopeForActor(scope.resolveActorByEmail(email),organization,branch);
+        var target=jdbc.queryForList("SELECT organization_id,branch_id FROM exercises WHERE id=?",id);
+        if(target.isEmpty()) throw new ResourceNotFoundException("Ejercicio no encontrado.");
+        if(!selected.organizationId().equals(target.getFirst().get("organization_id")) ||
+            selected.branchId()!=null && !selected.branchId().equals(target.getFirst().get("branch_id")))
+            throw new AccessDeniedException("Ejercicio fuera de la empresa o sede seleccionada.");
+    }
+
+    public UUID selectedBranch(String email,UUID organization,UUID branch) {
+        var actor=scope.resolveActorByEmail(email);
+        var selected=scope.operationalScopeForActor(actor,organization,branch);
+        if (selected.branchId()==null) throw new IllegalArgumentException("Selecciona una sede para gestionar ejercicios.");
+        return selected.branchId();
     }
 
     @Transactional(readOnly = true)

@@ -35,10 +35,9 @@ public class FacilityController {
 
     private record Scope(UUID organization, UUID branch) {}
 
-    private Scope scope(Authentication auth) {
-        var actor = tenants.resolveActor(auth);
-        return new Scope(tenants.effectiveOrganizationId(actor, null),
-                tenants.isCompanyWideRole(actor) ? null : tenants.effectiveBranchId(actor, null));
+    private Scope scope(Authentication auth, UUID organizationId, UUID branchId) {
+        var resolved = tenants.operationalScope(auth, organizationId, branchId);
+        return new Scope(resolved.organizationId(), resolved.branchId());
     }
 
     public record FacilityDto(
@@ -62,14 +61,14 @@ public class FacilityController {
     ) {}
 
     @GetMapping
-    public List<FacilityDto> listFacilities(Authentication auth) {
-        return listByArchive(false, scope(auth));
+    public List<FacilityDto> listFacilities(@RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId, Authentication auth) {
+        return listByArchive(false, scope(auth, organizationId, branchId));
     }
 
     @GetMapping("/archive")
-    @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
-    public List<FacilityDto> listArchive(Authentication auth) {
-        return listByArchive(true, scope(auth));
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
+    public List<FacilityDto> listArchive(@RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId, Authentication auth) {
+        return listByArchive(true, scope(auth, organizationId, branchId));
     }
 
     private List<FacilityDto> listByArchive(boolean archived, Scope scope) {
@@ -96,9 +95,11 @@ public class FacilityController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
     @Transactional
-    public ResponseEntity<FacilityDto> createFacility(@Valid @RequestBody FacilityDto request, Authentication auth) {
+    public ResponseEntity<FacilityDto> createFacility(@Valid @RequestBody FacilityDto request, @RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId, Authentication auth) {
+        var selected = scope(auth, organizationId, branchId);
+        if (selected.branch() == null) throw new IllegalArgumentException("Selecciona una sede para registrar el área.");
         UUID id = UUID.randomUUID();
         String status = (request.status() != null && !request.status().isBlank()) ? request.status().toUpperCase() : "DISPONIBLE";
         String planTypes = (request.includedPlanTypes() != null && !request.includedPlanTypes().isBlank()) ? request.includedPlanTypes() : "TODOS";
@@ -107,7 +108,7 @@ public class FacilityController {
             INSERT INTO gym_services (id, name, description, schedule, location, is_included, status, image_url, included_plan_types, display_order, is_archived, updated_at_utc, status_changed_at_utc, branch_id)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?)
         """, id, request.name(), request.description(), request.schedule(), request.location(), request.isIncluded(),
-                status, request.imageUrl(), planTypes, request.displayOrder(), tenants.effectiveBranchId(tenants.resolveActor(auth), null));
+                status, request.imageUrl(), planTypes, request.displayOrder(), selected.branch());
 
         return ResponseEntity.status(HttpStatus.CREATED).body(new FacilityDto(
                 id, request.name(), request.description(), request.schedule(), request.location(),
@@ -116,13 +117,13 @@ public class FacilityController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
     @Transactional
-    public ResponseEntity<FacilityDto> updateFacility(@PathVariable UUID id, @Valid @RequestBody FacilityDto request, Authentication auth) {
+    public ResponseEntity<FacilityDto> updateFacility(@PathVariable UUID id, @Valid @RequestBody FacilityDto request, @RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId, Authentication auth) {
         String status = (request.status() != null && !request.status().isBlank()) ? request.status().toUpperCase() : "DISPONIBLE";
         String planTypes = (request.includedPlanTypes() != null && !request.includedPlanTypes().isBlank()) ? request.includedPlanTypes() : "TODOS";
 
-        var scope = scope(auth);
+        var scope = scope(auth, organizationId, branchId);
         int updated = jdbc.update("""
             UPDATE gym_services
             SET name = ?, description = ?, schedule = ?, location = ?, is_included = ?,
@@ -146,13 +147,13 @@ public class FacilityController {
     @PatchMapping("/{id}/status")
     @PreAuthorize("hasAuthority('facilities.update_status')")
     @Transactional
-    public ResponseEntity<?> updateStatus(@PathVariable UUID id, @Valid @RequestBody StatusUpdateRequest request, Authentication auth) {
+    public ResponseEntity<?> updateStatus(@PathVariable UUID id, @Valid @RequestBody StatusUpdateRequest request, @RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId, Authentication auth) {
         String newStatus = request.status().toUpperCase().trim();
         if (!List.of("DISPONIBLE", "MANTENIMIENTO", "FUERA_DE_SERVICIO").contains(newStatus)) {
             return ResponseEntity.badRequest().body(Map.of("error", "Estado inválido. Opciones válidas: DISPONIBLE, MANTENIMIENTO, FUERA_DE_SERVICIO."));
         }
 
-        var scope = scope(auth);
+        var scope = scope(auth, organizationId, branchId);
         var facilities = jdbc.queryForList(
                 "SELECT name, status, COALESCE(branch_id, CAST(? AS uuid)) AS branch_id FROM gym_services WHERE id=? AND is_archived=false AND "
                         + SCOPE + " FOR UPDATE",
@@ -189,10 +190,10 @@ public class FacilityController {
     }
 
     @PatchMapping("/{id}/restore")
-    @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
     @Transactional
-    public ResponseEntity<?> restore(@PathVariable UUID id, Authentication auth) {
-        var scope = scope(auth);
+    public ResponseEntity<?> restore(@PathVariable UUID id, @RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId, Authentication auth) {
+        var scope = scope(auth, organizationId, branchId);
         int changed = jdbc.update("""
             UPDATE gym_services SET is_archived = false, archived_at_utc = NULL,
                 status = 'MANTENIMIENTO', status_changed_at_utc = CURRENT_TIMESTAMP,
