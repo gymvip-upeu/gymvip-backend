@@ -13,7 +13,13 @@ public class Plan {
     @Id
     private UUID id;
 
-    @Column(nullable = false, unique = true, length = 120)
+    @Column(name = "organization_id")
+    private UUID organizationId;
+
+    public UUID getOrganizationId() { return organizationId; }
+    public void setOrganizationId(UUID value) { organizationId = value; }
+
+    @Column(nullable = false, length = 120)
     private String name;
 
     @Column(length = 500)
