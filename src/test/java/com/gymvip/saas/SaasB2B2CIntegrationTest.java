@@ -281,7 +281,7 @@ public class SaasB2B2CIntegrationTest {
 
         String newOrgId = objectMapper.readTree(approved.getResponse().getContentAsString()).get("organizationId").asText();
 
-        // Pending payments never generate commission ledger
+        // Arbitrary client-supplied payment status never creates membership commissions.
         mockMvc.perform(post("/api/v1/platform/commission-ledger/calculate")
                         .header("Authorization", "Bearer " + superAdminToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -292,9 +292,9 @@ public class SaasB2B2CIntegrationTest {
                                 "paymentStatus", "PENDING",
                                 "grossAmountPen", 150.00
                         ))))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isConflict());
 
-        // Settled payment computes transparent commission + net and stays idempotent
+        // Claiming PAID without an actual payment is rejected as well.
         UUID settledOpId = UUID.randomUUID();
         mockMvc.perform(post("/api/v1/platform/commission-ledger/calculate")
                         .header("Authorization", "Bearer " + superAdminToken)
@@ -307,10 +307,7 @@ public class SaasB2B2CIntegrationTest {
                                 "paymentStatus", "PAID",
                                 "grossAmountPen", 100.00
                         ))))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.platformCommissionPen").value(3.0))
-                .andExpect(jsonPath("$.gatewayFeePen").value(3.44))
-                .andExpect(jsonPath("$.gymNetAmountPen").value(93.56));
+                .andExpect(status().isConflict());
 
         // Suspend license -> portable historical export MUST STILL remain accessible
         mockMvc.perform(patch("/api/v1/platform/licenses/" + newOrgId + "/status")

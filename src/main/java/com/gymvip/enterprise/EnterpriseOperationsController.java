@@ -1,6 +1,9 @@
 package com.gymvip.enterprise;
 
 import com.gymvip.entity.Account;
+import com.gymvip.features.supplements.application.SupplementStockService;
+import com.gymvip.features.supplements.dto.SupplementStockDtos.StockMovementRequest;
+import org.springframework.security.access.AccessDeniedException;
 import com.gymvip.security.TenantScopeResolver;
 import com.gymvip.features.reporting.application.AuditService;
 import org.springframework.http.HttpStatus;
@@ -28,11 +31,13 @@ public class EnterpriseOperationsController {
     private final JdbcTemplate jdbc;
     private final TenantScopeResolver scope;
     private final AuditService audit;
+    private final SupplementStockService stock;
 
-    public EnterpriseOperationsController(JdbcTemplate jdbc, TenantScopeResolver scope, AuditService audit) {
+    public EnterpriseOperationsController(JdbcTemplate jdbc, TenantScopeResolver scope, AuditService audit, SupplementStockService stock) {
         this.jdbc = jdbc;
         this.scope = scope;
         this.audit = audit;
+        this.stock = stock;
     }
 
     // =========================================================================
@@ -43,13 +48,13 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('employees.read')")
     public List<Map<String, Object>> listStaffProfiles(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT sp.id, sp.account_id, a.email, a.first_name, a.last_name, sp.job_title, sp.document_number, " +
                         "sp.hire_date, sp.shift_pattern, sp.specialty, sp.emergency_contact, sp.is_active, sp.branch_id " +
                         "FROM staff_profiles sp JOIN accounts a ON a.id = sp.account_id " +
-                        "WHERE (sp.branch_id = ? OR ? = TRUE) ORDER BY a.email ASC",
-                effectiveBranch, scope.isGlobalPlatformRole(actor) && branchId == null
+                        "WHERE sp.branch_id = ? ORDER BY a.email ASC",
+                effectiveBranch
         );
     }
 
@@ -61,12 +66,12 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> upsertStaffProfile(@RequestBody StaffProfileUpsert req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID branchId = operationalBranch(actor, req.branchId());
+        UUID orgId = organizationForBranch(actor, branchId);
         if (req.accountId() == null || req.jobTitle() == null || req.jobTitle().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Cuenta y cargo son obligatorios."));
         }
-        verifyAccountInOrg(req.accountId(), actor);
+        verifyAccountInOrg(req.accountId(), actor, branchId);
         int exists = jdbc.queryForObject("SELECT count(*) FROM staff_profiles WHERE account_id = ?", Integer.class, req.accountId());
         Date hDate = (req.hireDate() != null && !req.hireDate().isBlank()) ? Date.valueOf(req.hireDate()) : null;
         if (exists > 0) {
@@ -88,7 +93,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('employees.read')")
     public List<Map<String, Object>> listShifts(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT s.id, s.account_id, a.email, s.branch_id, s.shift_date, s.start_time, s.end_time, s.status, s.notes " +
                         "FROM staff_shifts s JOIN accounts a ON a.id = s.account_id WHERE s.branch_id = ? ORDER BY s.shift_date DESC, s.start_time ASC LIMIT 100",
@@ -103,11 +108,11 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> createShift(@RequestBody CreateShiftRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
+        UUID branchId = operationalBranch(actor, req.branchId());
         if (req.accountId() == null || req.shiftDate() == null || req.startTime() == null || req.endTime() == null) {
             return ResponseEntity.badRequest().body(Map.of("message", "Cuenta, fecha y horario son obligatorios."));
         }
-        verifyAccountInOrg(req.accountId(), actor);
+        verifyAccountInOrg(req.accountId(), actor, branchId);
         UUID id = UUID.randomUUID();
         jdbc.update(
                 "INSERT INTO staff_shifts(id, account_id, branch_id, shift_date, start_time, end_time, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -127,14 +132,17 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('inventory.read')")
     public List<Map<String, Object>> listBranchInventory(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
-                "SELECT s.id AS supplement_id, s.name, s.brand, s.category, s.price_pen, " +
-                        "COALESCE(bsi.stock_available, 0) AS stock_available, COALESCE(bsi.stock_reserved, 0) AS stock_reserved, " +
-                        "COALESCE(bsi.min_stock_threshold, 5) AS min_stock_threshold, ? AS branch_id " +
-                        "FROM supplements s LEFT JOIN branch_supplement_inventory bsi ON bsi.supplement_id = s.id AND bsi.branch_id = ? " +
-                        "ORDER BY s.name ASC",
-                effectiveBranch, effectiveBranch
+                """
+                SELECT s.id AS supplement_id,s.name,s.brand,s.category,s.price_pen,
+                    s.stock AS stock_available,s.min_stock AS min_stock_threshold,? AS branch_id,
+                    COALESCE((SELECT SUM(i.quantity) FROM supplement_order_items i
+                        JOIN supplement_orders o ON o.id=i.order_id
+                        WHERE i.supplement_id=s.id AND o.stock_reserved AND NOT o.stock_released
+                        AND o.order_status NOT IN ('ENTREGADO','CANCELADO','RECHAZADO','EXPIRADO')),0) AS stock_reserved
+                FROM supplements s WHERE COALESCE(s.branch_id,CAST(? AS uuid))=? ORDER BY s.name,s.id
+                """, effectiveBranch,TenantScopeResolver.DEFAULT_BRANCH_ID,effectiveBranch
         );
     }
 
@@ -145,8 +153,8 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> adjustInventory(@RequestBody InventoryAdjustRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        if (req.supplementId() == null || req.quantityDelta() == 0 || req.reason() == null || req.reason().isBlank()) {
+        UUID branchId = operationalBranch(actor, req.branchId());
+        if (req.supplementId() == null || req.quantityDelta() == 0 || req.quantityDelta() == Integer.MIN_VALUE || req.reason() == null || req.reason().isBlank() || req.reason().length() > 300) {
             return ResponseEntity.badRequest().body(Map.of("message", "Suplemento, cantidad distinta de cero y motivo son obligatorios."));
         }
         return ResponseEntity.ok(applyStockDelta(branchId, req.supplementId(),
@@ -156,26 +164,13 @@ public class EnterpriseOperationsController {
 
     private Map<String, Object> applyStockDelta(UUID branchId, UUID supplementId, String movementType,
                                               int delta, String reason, String actorEmail) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, stock_available FROM branch_supplement_inventory WHERE branch_id = ? AND supplement_id = ? FOR UPDATE",
-                branchId, supplementId
-        );
-        int current = rows.isEmpty() ? 0 : ((Number) rows.getFirst().get("stock_available")).intValue();
-        int next = current + delta;
-        if (next < 0) {
-            throw new IllegalArgumentException("El ajuste dejaría el stock en negativo (" + next + "). Stock actual: " + current);
+        if (!branchId.equals(stock.productBranch(supplementId))) {
+            throw new AccessDeniedException("El suplemento no pertenece a la sede seleccionada.");
         }
-        if (rows.isEmpty()) {
-            jdbc.update(
-                    "INSERT INTO branch_supplement_inventory(id, branch_id, supplement_id, stock_available) VALUES (?, ?, ?, ?)",
-                    UUID.randomUUID(), branchId, supplementId, next
-            );
-        } else {
-            jdbc.update(
-                    "UPDATE branch_supplement_inventory SET stock_available = ?, updated_at = NOW() WHERE branch_id = ? AND supplement_id = ?",
-                    next, branchId, supplementId
-            );
-        }
+        var movement = stock.recordMovement(supplementId,
+                new StockMovementRequest(delta > 0 ? "ENTRADA" : "SALIDA", Math.abs(delta), reason), actorEmail);
+        int next = movement.newStock();
+        // Preserve the enterprise movement history; available stock has one canonical source.
         jdbc.update(
                 "INSERT INTO inventory_movements(id, branch_id, supplement_id, movement_type, quantity_delta, stock_after, reason, actor_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 UUID.randomUUID(), branchId, supplementId, movementType.toUpperCase(Locale.ROOT), delta, next, reason, actorEmail
@@ -187,7 +182,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('inventory.read')")
     public List<Map<String, Object>> listInventoryMovements(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT m.id, s.name AS supplement_name, m.movement_type, m.quantity_delta, m.stock_after, m.reason, m.actor_email, m.created_at_utc " +
                         "FROM inventory_movements m JOIN supplements s ON s.id = m.supplement_id WHERE m.branch_id = ? ORDER BY m.created_at_utc DESC LIMIT 80",
@@ -203,7 +198,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('branches.read')")
     public List<Map<String, Object>> listAssets(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT id, asset_code, name, category, brand, serial_number, zone_location, operational_status, last_maintenance_date, next_maintenance_date, notes, branch_id " +
                         "FROM gym_equipment_assets WHERE branch_id = ? ORDER BY name ASC",
@@ -219,8 +214,8 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> createAsset(@RequestBody CreateAssetRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID branchId = operationalBranch(actor, req.branchId());
+        UUID orgId = organizationForBranch(actor, branchId);
         if (req.assetCode() == null || req.assetCode().isBlank() || req.name() == null || req.name().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Código patrimonial y nombre de equipo son obligatorios."));
         }
@@ -263,20 +258,26 @@ public class EnterpriseOperationsController {
 
     @GetMapping("/suppliers")
     @PreAuthorize("hasAuthority('inventory.read')")
-    public List<Map<String, Object>> listSuppliers(Authentication auth) {
+    public List<Map<String, Object>> listSuppliers(Authentication auth,
+            @RequestParam(required = false) UUID organizationId) {
         Account actor = scope.resolveActor(auth);
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID orgId = requestedOrganization(actor, organizationId);
         return jdbc.queryForList("SELECT id, ruc, business_name, category, contact_name, phone, email, status FROM suppliers WHERE organization_id = ? ORDER BY business_name ASC", orgId);
     }
 
     public record CreateSupplierRequest(String ruc, String businessName, String category, String contactName, String phone, String email) {}
 
+    public ResponseEntity<Map<String, Object>> createSupplier(CreateSupplierRequest req, Authentication auth) {
+        return createSupplier(req, auth, null);
+    }
+
     @PostMapping("/suppliers")
     @PreAuthorize("hasAuthority('inventory.adjust')")
     @Transactional
-    public ResponseEntity<Map<String, Object>> createSupplier(@RequestBody CreateSupplierRequest req, Authentication auth) {
+    public ResponseEntity<Map<String, Object>> createSupplier(@RequestBody CreateSupplierRequest req, Authentication auth,
+            @RequestParam(required = false) UUID organizationId) {
         Account actor = scope.resolveActor(auth);
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID orgId = requestedOrganization(actor, organizationId);
         if (req.ruc() == null || !req.ruc().trim().matches("^[0-9]{11}$") || req.businessName() == null || req.businessName().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "RUC de 11 dígitos numéricos y razón social son obligatorios."));
         }
@@ -292,7 +293,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('inventory.read')")
     public List<Map<String, Object>> listPurchaseOrders(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT po.id, po.order_number, s.business_name AS supplier_name, po.status, po.total_pen, po.notes, po.created_by, po.created_at_utc, po.received_at_utc " +
                         "FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE po.branch_id = ? ORDER BY po.created_at_utc DESC LIMIT 80",
@@ -308,8 +309,8 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> createPurchaseOrder(@RequestBody CreatePurchaseOrderRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID branchId = operationalBranch(actor, req.branchId());
+        UUID orgId = organizationForBranch(actor, branchId);
         if (req.supplierId() == null || req.items() == null || req.items().isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Proveedor e ítems son obligatorios."));
         }
@@ -318,8 +319,12 @@ public class EnterpriseOperationsController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Proveedor no encontrado."));
         }
         scope.effectiveOrganizationId(actor, (UUID) supRows.getFirst().get("organization_id"));
+        if (!orgId.equals(supRows.getFirst().get("organization_id")))
+            throw new AccessDeniedException("El proveedor no pertenece a la empresa de la sede seleccionada.");
         BigDecimal total = BigDecimal.ZERO;
         for (PurchaseOrderItemInput item : req.items()) {
+            if (item.supplementId() != null && !branchId.equals(stock.productBranch(item.supplementId())))
+                throw new AccessDeniedException("El suplemento no pertenece a la sede de la compra.");
             if (item.quantity() <= 0 || item.unitCostPen() == null || item.unitCostPen().signum() <= 0) {
                 return ResponseEntity.badRequest().body(Map.of("message", "Cantidad y costo unitario deben ser positivos."));
             }
@@ -348,13 +353,14 @@ public class EnterpriseOperationsController {
         Account actor = scope.resolveActor(auth);
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT branch_id, status, order_number FROM purchase_orders WHERE id = ? FOR UPDATE", id);
         if (rows.isEmpty()) return ResponseEntity.notFound().build();
+        UUID branchId = scope.effectiveBranchId(actor, (UUID) rows.getFirst().get("branch_id"));
         String status = String.valueOf(rows.getFirst().get("status"));
-        if ("RECIBIDA".equals(status) || "ANULADA".equals(status)) {
+        if ("RECIBIDA".equals(status)) return ResponseEntity.ok(Map.of("id",id,"status","RECIBIDA"));
+        if (!"APROBADA".equals(status)) {
             return ResponseEntity.badRequest().body(Map.of("message", "La orden ya fue procesada (" + status + ")."));
         }
-        UUID branchId = scope.effectiveBranchId(actor, (UUID) rows.getFirst().get("branch_id"));
         String orderNum = String.valueOf(rows.getFirst().get("order_number"));
-        List<Map<String, Object>> items = jdbc.queryForList("SELECT supplement_id, quantity FROM purchase_order_items WHERE purchase_order_id = ?", id);
+        List<Map<String, Object>> items = jdbc.queryForList("SELECT supplement_id, quantity FROM purchase_order_items WHERE purchase_order_id = ? ORDER BY supplement_id,id", id);
         for (Map<String, Object> it : items) {
             UUID suppId = (UUID) it.get("supplement_id");
             int qty = ((Number) it.get("quantity")).intValue();
@@ -374,7 +380,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('payments.read')")
     public List<Map<String, Object>> listCashRegisters(Authentication auth, @RequestParam(required = false) UUID branchId) {
         Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = scope.effectiveBranchId(actor, branchId);
+        UUID effectiveBranch = operationalBranch(actor, branchId);
         return jdbc.queryForList(
                 "SELECT id, opened_by, closed_by, opening_amount_pen, expected_closing_pen, declared_closing_pen, status, notes, opened_at_utc, closed_at_utc " +
                         "FROM cash_registers WHERE branch_id = ? ORDER BY opened_at_utc DESC LIMIT 40",
@@ -389,8 +395,8 @@ public class EnterpriseOperationsController {
     @Transactional
     public ResponseEntity<Map<String, Object>> openCashRegister(@RequestBody OpenCashRequest req, Authentication auth) {
         Account actor = scope.resolveActor(auth);
-        UUID branchId = scope.effectiveBranchId(actor, req.branchId());
-        UUID orgId = scope.effectiveOrganizationId(actor, null);
+        UUID branchId = operationalBranch(actor, req.branchId());
+        UUID orgId = organizationForBranch(actor, branchId);
         BigDecimal opening = req.openingAmountPen() != null ? req.openingAmountPen() : BigDecimal.ZERO;
         if (opening.signum() < 0) {
             return ResponseEntity.badRequest().body(Map.of("message", "El monto inicial de caja no puede ser negativo."));
@@ -520,12 +526,44 @@ public class EnterpriseOperationsController {
         return ResponseEntity.ok(Map.of("clientId", clientId, "pointsBalance", next, "tierLevel", tier));
     }
 
-    private void verifyAccountInOrg(UUID targetAccountId, Account actor) {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT organization_id FROM accounts WHERE id = ?", targetAccountId);
+    private UUID requestedOrganization(Account actor, UUID requested) {
+        if (scope.isGlobalPlatformRole(actor) && requested == null)
+            throw new IllegalArgumentException("Selecciona una empresa para consultar o registrar proveedores.");
+        UUID company = scope.effectiveOrganizationId(actor, requested);
+        if (scope.isGlobalPlatformRole(actor) && !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM organizations WHERE id=?)", Boolean.class, company)))
+            throw new AccessDeniedException("La empresa seleccionada no existe.");
+        return company;
+    }
+
+    private UUID operationalBranch(Account actor, UUID requestedBranch) {
+        if (scope.isGlobalPlatformRole(actor) && requestedBranch == null)
+            throw new IllegalArgumentException("Selecciona una sede para registrar esta operación.");
+        return scope.effectiveBranchId(actor, requestedBranch);
+    }
+
+    private UUID organizationForBranch(Account actor, UUID branchId) {
+        if (!scope.isGlobalPlatformRole(actor)) return scope.effectiveOrganizationId(actor, null);
+        UUID company = jdbc.queryForObject("SELECT organization_id FROM branches WHERE id = ?", UUID.class, branchId);
+        if (company == null) throw new AccessDeniedException("La sede no tiene una empresa válida.");
+        return company;
+    }
+
+    private void verifyAccountInOrg(UUID targetAccountId, Account actor, UUID branchId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            SELECT a.organization_id,a.primary_branch_id FROM accounts a WHERE a.id=?
+            AND EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id<>'CLIENTE')
+            """, targetAccountId);
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("Cuenta destino no encontrada.");
         }
-        scope.effectiveOrganizationId(actor, (UUID) rows.getFirst().get("organization_id"));
+        UUID targetCompany = (UUID) rows.getFirst().get("organization_id");
+        scope.effectiveOrganizationId(actor, targetCompany);
+        if (!organizationForBranch(actor, branchId).equals(targetCompany))
+            throw new AccessDeniedException("El colaborador no pertenece a la empresa de la sede.");
+        UUID primaryBranch = (UUID) rows.getFirst().get("primary_branch_id");
+        if (!scope.isCompanyWideRole(actor) && !branchId.equals(primaryBranch))
+            throw new AccessDeniedException("El colaborador no está asignado a tu sede.");
     }
 
     private void verifyClientScope(UUID clientId, Account actor) {

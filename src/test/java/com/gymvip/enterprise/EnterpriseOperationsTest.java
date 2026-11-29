@@ -1,6 +1,11 @@
 package com.gymvip.enterprise;
 
 import com.gymvip.entity.Account;
+import com.gymvip.features.supplements.application.SupplementStockService;
+import com.gymvip.features.supplements.dto.SupplementStockDtos.StockMovementDto;
+import com.gymvip.features.supplements.dto.SupplementStockDtos.StockMovementRequest;
+import com.gymvip.exception.ConflictException;
+import java.time.Instant;
 import com.gymvip.security.TenantScopeResolver;
 import com.gymvip.features.reporting.application.AuditService;
 import org.junit.jupiter.api.Test;
@@ -38,17 +43,20 @@ class EnterpriseOperationsTest {
         when(scope.resolveActor(any())).thenReturn(actor);
         when(scope.effectiveBranchId(eq(actor), isNull())).thenReturn(branchId);
 
-        EnterpriseOperationsController ctrl = new EnterpriseOperationsController(jdbc, scope, audit);
+        SupplementStockService stock = mock(SupplementStockService.class);
+        EnterpriseOperationsController ctrl = new EnterpriseOperationsController(jdbc, scope, audit, stock);
         var auth = new UsernamePasswordAuthenticationToken("admin@vipcenterfit.pe", null);
 
-        // Stock actual = 3; intentar restar 5 debe lanzar IllegalArgumentException
-        when(jdbc.queryForList(contains("FROM branch_supplement_inventory"), eq(branchId), eq(suppId)))
-                .thenReturn(List.of(Map.of("id", UUID.randomUUID(), "stock_available", 3)));
+        when(stock.productBranch(suppId)).thenReturn(branchId);
+        when(stock.recordMovement(eq(suppId), any(), eq(actor.getEmail())))
+                .thenThrow(new ConflictException("Stock insuficiente"));
 
         var badReq = new EnterpriseOperationsController.InventoryAdjustRequest(null, suppId, "SALIDA", -5, "Muestra");
-        assertThrows(IllegalArgumentException.class, () -> ctrl.adjustInventory(badReq, auth));
+        assertThrows(ConflictException.class, () -> ctrl.adjustInventory(badReq, auth));
 
-        // Ajuste válido +10 debe resultar en stockAfter = 13 y registrar kardex
+        when(stock.recordMovement(eq(suppId), any(), eq(actor.getEmail())))
+                .thenReturn(new StockMovementDto(UUID.randomUUID(), suppId, "ENTRADA", 10, 3, 13, "Reposición", actor.getEmail(), Instant.now()));
+        // El mismo saldo canónico alimenta tienda, carrito y compras.
         var okReq = new EnterpriseOperationsController.InventoryAdjustRequest(null, suppId, "INGRESO", 10, "Reposición");
         var resp = ctrl.adjustInventory(okReq, auth);
         assertEquals(200, resp.getStatusCode().value());
@@ -70,7 +78,8 @@ class EnterpriseOperationsTest {
         when(scope.effectiveBranchId(eq(actor), eq(branchId))).thenReturn(branchId);
         when(scope.effectiveOrganizationId(eq(actor), isNull())).thenReturn(TenantScopeResolver.DEFAULT_ORG_ID);
 
-        EnterpriseOperationsController ctrl = new EnterpriseOperationsController(jdbc, scope, audit);
+        SupplementStockService stock = mock(SupplementStockService.class);
+        EnterpriseOperationsController ctrl = new EnterpriseOperationsController(jdbc, scope, audit, stock);
         var auth = new UsernamePasswordAuthenticationToken("admin@vipcenterfit.pe", null);
 
         when(jdbc.queryForObject(contains("FROM cash_registers WHERE branch_id"), eq(Integer.class), eq(branchId)))
@@ -103,7 +112,8 @@ class EnterpriseOperationsTest {
         when(scope.resolveActor(any())).thenReturn(actor);
         when(scope.effectiveOrganizationId(eq(actor), isNull())).thenReturn(TenantScopeResolver.DEFAULT_ORG_ID);
 
-        EnterpriseOperationsController ctrl = new EnterpriseOperationsController(jdbc, scope, audit);
+        SupplementStockService stock = mock(SupplementStockService.class);
+        EnterpriseOperationsController ctrl = new EnterpriseOperationsController(jdbc, scope, audit, stock);
         var auth = new UsernamePasswordAuthenticationToken("admin@vipcenterfit.pe", null);
 
         var badSupplier = ctrl.createSupplier(new EnterpriseOperationsController.CreateSupplierRequest(
@@ -144,5 +154,96 @@ class EnterpriseOperationsTest {
                 .thenThrow(new org.springframework.security.access.AccessDeniedException("Cross-tenant denied"));
         assertThrows(org.springframework.security.access.AccessDeniedException.class,
                 () -> ctrl.updateAssetStatus(foreignAssetId, Map.of("operationalStatus", "BAJA"), auth));
+    }
+
+    @Test void purchaseReceiptUpdatesCanonicalStockOnlyOnce() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        TenantScopeResolver scope = mock(TenantScopeResolver.class);
+        SupplementStockService stock = mock(SupplementStockService.class);
+        Account actor = mockAdmin(); UUID branch=actor.getPrimaryBranchId(), product=UUID.randomUUID(), order=UUID.randomUUID();
+        when(scope.resolveActor(any())).thenReturn(actor);
+        when(scope.effectiveBranchId(actor,branch)).thenReturn(branch);
+        when(stock.productBranch(product)).thenReturn(branch);
+        when(jdbc.queryForList(contains("FROM purchase_orders"),eq(order)))
+            .thenReturn(List.of(Map.of("branch_id",branch,"status","APROBADA","order_number","OC-TEST")),
+                        List.of(Map.of("branch_id",branch,"status","RECIBIDA","order_number","OC-TEST")));
+        when(jdbc.queryForList(contains("FROM purchase_order_items"),eq(order)))
+            .thenReturn(List.of(Map.of("supplement_id",product,"quantity",4)));
+        when(stock.recordMovement(eq(product),any(),eq(actor.getEmail())))
+            .thenReturn(new StockMovementDto(UUID.randomUUID(),product,"ENTRADA",4,1,5,"Recepción OC-TEST",actor.getEmail(),Instant.now()));
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),stock);
+        var auth=new UsernamePasswordAuthenticationToken(actor.getEmail(),null);
+        assertEquals(200,controller.receivePurchaseOrder(order,auth).getStatusCode().value());
+        assertEquals(200,controller.receivePurchaseOrder(order,auth).getStatusCode().value());
+        verify(stock,times(1)).recordMovement(eq(product),eq(new StockMovementRequest("ENTRADA",4,"Recepción OC-TEST")),eq(actor.getEmail()));
+    }
+
+    @Test void adjustmentCannotTouchProductFromAnotherBranch() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        SupplementStockService stock=mock(SupplementStockService.class); Account actor=mockAdmin(); UUID product=UUID.randomUUID();
+        when(scope.resolveActor(any())).thenReturn(actor);
+        when(scope.effectiveBranchId(actor,null)).thenReturn(actor.getPrimaryBranchId());
+        when(stock.productBranch(product)).thenReturn(UUID.randomUUID());
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),stock);
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,()->controller.adjustInventory(
+            new EnterpriseOperationsController.InventoryAdjustRequest(null,product,"INGRESO",2,"Reposición"),
+            new UsernamePasswordAuthenticationToken(actor.getEmail(),null)));
+        verify(stock,never()).recordMovement(any(),any(),any());
+    }
+
+    @Test void platformCashRegisterBelongsToTheSelectedBranchCompany() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN"));
+        UUID branch=UUID.randomUUID(), company=UUID.randomUUID();
+        when(scope.resolveActor(any())).thenReturn(actor);
+        when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
+        when(scope.effectiveBranchId(actor,branch)).thenReturn(branch);
+        when(jdbc.queryForObject(contains("FROM branches"),eq(UUID.class),eq(branch))).thenReturn(company);
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
+        controller.openCashRegister(new EnterpriseOperationsController.OpenCashRequest(branch,BigDecimal.TEN,"Inicio"),
+            new UsernamePasswordAuthenticationToken(actor.getEmail(),null));
+        verify(jdbc).update(contains("INSERT INTO cash_registers"),any(),eq(company),eq(branch),eq(actor.getEmail()),
+            eq(BigDecimal.TEN),eq(BigDecimal.TEN),eq("Inicio"));
+    }
+
+    @Test void platformCannotMixPurchaseBranchAndSupplierCompanies() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN")); UUID branch=UUID.randomUUID(), supplier=UUID.randomUUID();
+        when(scope.resolveActor(any())).thenReturn(actor);
+        when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
+        when(scope.effectiveBranchId(actor,branch)).thenReturn(branch);
+        when(jdbc.queryForObject(contains("FROM branches"),eq(UUID.class),eq(branch))).thenReturn(UUID.randomUUID());
+        when(jdbc.queryForList(contains("FROM suppliers"),eq(supplier)))
+            .thenReturn(List.of(Map.of("organization_id",UUID.randomUUID())));
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,()->controller.createPurchaseOrder(
+            new EnterpriseOperationsController.CreatePurchaseOrderRequest(branch,supplier,"Compra",List.of(
+                new EnterpriseOperationsController.PurchaseOrderItemInput(null,"Insumo",1,BigDecimal.TEN))),
+            new UsernamePasswordAuthenticationToken(actor.getEmail(),null)));
+        verify(jdbc,never()).update(contains("INSERT INTO purchase_orders"),any(Object[].class));
+    }
+
+    @Test void platformSuppliersRequireExplicitCompanyContext() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN")); UUID company=UUID.randomUUID();
+        when(scope.resolveActor(any())).thenReturn(actor); when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
+        when(scope.effectiveOrganizationId(actor,company)).thenReturn(company);
+        when(jdbc.queryForObject(contains("FROM organizations"),eq(Boolean.class),eq(company))).thenReturn(true);
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
+        var request=new EnterpriseOperationsController.CreateSupplierRequest("20100070970","Proveedor validado",null,null,null,null);
+        var auth=new UsernamePasswordAuthenticationToken(actor.getEmail(),null);
+        assertThrows(IllegalArgumentException.class,()->controller.createSupplier(request,auth));
+        assertEquals(201,controller.createSupplier(request,auth,company).getStatusCode().value());
+        verify(jdbc).update(contains("INSERT INTO suppliers"),any(),eq(company),eq("20100070970"),eq("Proveedor validado"),eq("SUPLEMENTOS"),isNull(),isNull(),isNull());
+    }
+
+    @Test void platformStaffReadNeverDefaultsToAllCompanies() {
+        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
+        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN"));
+        when(scope.resolveActor(any())).thenReturn(actor); when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
+        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
+        assertThrows(IllegalArgumentException.class,()->controller.listStaffProfiles(
+            new UsernamePasswordAuthenticationToken(actor.getEmail(),null),null));
+        verifyNoInteractions(jdbc);
     }
 }

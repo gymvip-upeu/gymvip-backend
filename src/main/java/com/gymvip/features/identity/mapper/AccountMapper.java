@@ -23,7 +23,9 @@ public class AccountMapper {
                 account.getUpdatedAt(),
                 account.getFirstName(),
                 account.getLastName(),
-                account.getPhone()
+                account.getPhone(),
+                account.getOrganizationId(),
+                account.getPrimaryBranchId()
         );
     }
 }

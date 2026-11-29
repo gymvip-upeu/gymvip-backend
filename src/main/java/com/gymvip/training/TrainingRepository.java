@@ -31,24 +31,30 @@ public class TrainingRepository {
     }
 
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> listRoutinesForAccount(String email) {
+    public List<Map<String, Object>> listRoutinesForAccount(String email) { return listRoutinesForAccount(email,null,null); }
+
+    public List<Map<String,Object>> listRoutinesForAccount(String email,UUID requestedOrganization,UUID requestedBranch) {
         Account account = scope.resolveActorByEmail(email);
         UUID clientId = memberWorkspaceService.findOwnClient(email).orElse(null);
         UUID organization = scope.effectiveOrganizationId(account, null);
         UUID branch = clientId == null ? account.getPrimaryBranchId()
                 : scope.memberBranch(account, memberWorkspaceService.registeredBranch(clientId));
         boolean companyWide = !account.getRoles().contains("CLIENTE") && scope.isCompanyWideRole(account);
+        if (!account.getRoles().contains("CLIENTE") && (requestedOrganization!=null || scope.isGlobalPlatformRole(account))) {
+            var selected=scope.operationalScopeForActor(account,requestedOrganization,requestedBranch);
+            organization=selected.organizationId(); branch=selected.branchId(); companyWide=branch==null;
+        }
         boolean staffCanAssign = com.gymvip.security.PermissionCatalog.resolvePermissions(account.getRoles()).contains("training.routines.assign");
         List<Map<String, Object>> routines = jdbc.queryForList("""
                 SELECT r.id,r.title,r.goal,r.level,r.duration_minutes,r.is_personal,r.assigned_client_id,r.notes,r.status
                 FROM workout_routines r LEFT JOIN accounts creator ON creator.id=r.trainer_account_id
-                WHERE r.status='ACTIVO' AND COALESCE(r.organization_id,creator.organization_id,?)=?
+                WHERE r.status='ACTIVO' AND (CAST(? AS uuid) IS NULL OR r.branch_id IS NULL OR r.branch_id=?) AND COALESCE(r.organization_id,creator.organization_id,?)=?
                 AND (r.assigned_client_id=? OR r.trainer_account_id=? OR
                      (r.assigned_client_id IS NULL AND NOT r.is_personal AND
                         (? OR r.branch_id IS NULL OR r.branch_id=?)) OR
                      (? AND NOT r.is_personal AND (? OR r.branch_id=?)))
                 ORDER BY r.created_at DESC
-                """, TenantScopeResolver.DEFAULT_ORG_ID, organization, clientId, account.getId(), companyWide,
+                """, branch, branch, TenantScopeResolver.DEFAULT_ORG_ID, organization, clientId, account.getId(), companyWide,
                 branch, staffCanAssign, companyWide, branch);
         if (routines.isEmpty()) return List.of();
         UUID[] ids = routines.stream().map(r -> (UUID) r.get("id")).toArray(UUID[]::new);
@@ -74,17 +80,29 @@ public class TrainingRepository {
     public Map<String, Object> createRoutine(String email, String title, String goal, String level, int durationMinutes,
                                              boolean isPersonal, UUID assignedClientId, String notes,
                                              List<Map<String, Object>> items) {
+        return createRoutine(email,title,goal,level,durationMinutes,isPersonal,assignedClientId,notes,items,null,null);
+    }
+
+    @Transactional
+    public Map<String,Object> createRoutine(String email,String title,String goal,String level,int durationMinutes,
+            boolean isPersonal,UUID assignedClientId,String notes,List<Map<String,Object>> items,
+            UUID requestedOrganization,UUID requestedBranch) {
         Account actor = scope.resolveActorByEmail(email);
         UUID organization = scope.effectiveOrganizationId(actor, null);
         UUID branch = actor.getRoles().contains("CLIENTE")
                 ? scope.memberBranch(actor, memberWorkspaceService.findOwnClient(email).map(memberWorkspaceService::registeredBranch).orElse(null))
                 : scope.effectiveBranchId(actor, null);
+        if (!actor.getRoles().contains("CLIENTE") && (requestedOrganization!=null || scope.isGlobalPlatformRole(actor))) {
+            var selected=scope.operationalScopeForActor(actor,requestedOrganization,requestedBranch);
+            if (selected.branchId()==null) throw new IllegalArgumentException("Selecciona una sede para la rutina.");
+            organization=selected.organizationId(); branch=selected.branchId();
+        }
         if (assignedClientId != null && !Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM clients c LEFT JOIN accounts a ON a.id=c.account_id
-                WHERE c.id=? AND c.status='ACTIVO' AND COALESCE(a.organization_id,?)=?
-                AND COALESCE(c.branch_id,a.primary_branch_id,?)=?)
-                """, Boolean.class, assignedClientId, TenantScopeResolver.DEFAULT_ORG_ID, organization,
-                TenantScopeResolver.DEFAULT_BRANCH_ID, branch))) {
+                JOIN branches cb ON cb.id=COALESCE(c.branch_id,a.primary_branch_id,?)
+                WHERE c.id=? AND c.status='ACTIVO' AND cb.organization_id=? AND cb.id=?
+                AND (a.id IS NULL OR a.organization_id=cb.organization_id))
+                """, Boolean.class, TenantScopeResolver.DEFAULT_BRANCH_ID, assignedClientId, organization, branch))) {
             throw new org.springframework.security.access.AccessDeniedException("El socio no está asignado a esta sede.");
         }
         UUID routineId = UUID.randomUUID();

@@ -18,7 +18,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/accounts")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'ADMIN_EMPRESA', 'GERENTE', 'GERENTE_GENERAL', 'GERENTE_SEDE', 'RECURSOS_HUMANOS')")
+@PreAuthorize("hasAuthority('employees.read')")
 public class AccountController {
 
     private final AccountService accountService;
@@ -28,8 +28,9 @@ public class AccountController {
     }
 
     @GetMapping
-    public ResponseEntity<List<StaffAccountResponse>> listAccounts(Authentication authentication) {
-        return ResponseEntity.ok(accountService.listStaffAccounts(authentication.getName()));
+    public ResponseEntity<List<StaffAccountResponse>> listAccounts(Authentication authentication,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        return ResponseEntity.ok(accountService.listStaffAccounts(authentication.getName(),organizationId,branchId));
     }
 
     @GetMapping("/{id}")
@@ -95,7 +96,8 @@ public class AccountController {
     }
 
     @GetMapping("/audit")
-    public ResponseEntity<List<com.gymvip.entity.AuditEvent>> recentStaffAudit(Authentication authentication) {
-        return ResponseEntity.ok(accountService.listRecentStaffAuditEvents(authentication.getName()));
+    public ResponseEntity<List<com.gymvip.entity.AuditEvent>> recentStaffAudit(Authentication authentication,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        return ResponseEntity.ok(accountService.listRecentStaffAuditEvents(authentication.getName(),organizationId,branchId));
     }
 }

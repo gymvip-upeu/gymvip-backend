@@ -427,7 +427,15 @@ public class MemberWorkspaceService {
     }
 
     private List<MemberInboxItem> accountNotices(String email) {
-        return findOwnClient(email).map(this::listInbox).orElseGet(() -> listGeneralAnnouncements(email));
+        var items = new java.util.ArrayList<>(findOwnClient(email).map(this::listInbox).orElseGet(() -> listGeneralAnnouncements(email)));
+        items.addAll(jdbc.query("""
+            SELECT n.id,n.account_id,n.title,n.message,n.created_at,
+                   EXISTS(SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=n.account_id AND r.item_id=n.id::text) AS is_read
+            FROM commercial_change_notices n JOIN accounts a ON a.id=n.account_id
+            WHERE LOWER(a.email)=LOWER(?) ORDER BY n.created_at DESC LIMIT 50
+            """, (r,n) -> new MemberInboxItem(r.getString("id"),r.getString("account_id"),r.getString("title"),
+            r.getString("message"),"CONDICIONES_COMERCIALES",r.getTimestamp("created_at").toInstant().toString(),r.getBoolean("is_read")),email));
+        return items;
     }
 
     private boolean automaticallyArchived(MemberInboxItem item) {
@@ -448,7 +456,8 @@ public class MemberWorkspaceService {
             var items = jdbc.query("""
                 SELECT id::text, title, message, category, created_at_utc
                 FROM gym_announcements
-                WHERE is_active = true AND target_audience = 'TODOS'
+                WHERE is_active = true AND (target_audience = 'TODOS' OR (target_audience = 'STAFF'
+                    AND EXISTS(SELECT 1 FROM account_roles WHERE account_id=? AND role_id<>'CLIENTE')))
                   AND organization_id = (SELECT COALESCE(organization_id, ?) FROM accounts WHERE id=?)
                 ORDER BY created_at_utc DESC LIMIT 50
             """, (r, n) -> new MemberInboxItem(
@@ -459,7 +468,7 @@ public class MemberWorkspaceService {
                     r.getString("category") != null ? r.getString("category") : "COMUNICADO",
                     r.getTimestamp("created_at_utc") != null ? r.getTimestamp("created_at_utc").toInstant().toString() : now().toString(),
                     readIds.contains(r.getString("id"))
-            ), TenantScopeResolver.DEFAULT_ORG_ID, accountId);
+            ), accountId, TenantScopeResolver.DEFAULT_ORG_ID, accountId);
             if (!items.isEmpty()) return items;
         } catch (Exception ignored) {}
         return List.of(
@@ -474,10 +483,17 @@ public class MemberWorkspaceService {
         boolean legacy = itemId.equals("ann-welcome") || itemId.equals("ann-hygiene");
         Boolean exists = jdbc.queryForObject(
                 """
-                SELECT EXISTS(SELECT 1 FROM gym_announcements WHERE id::text=? AND is_active=true AND target_audience='TODOS'
+                SELECT EXISTS(SELECT 1 FROM gym_announcements WHERE id::text=? AND is_active=true
+                    AND (target_audience='TODOS' OR (target_audience='STAFF'
+                        AND EXISTS(SELECT 1 FROM account_roles WHERE account_id=? AND role_id<>'CLIENTE')))
                     AND organization_id = (SELECT COALESCE(organization_id, ?) FROM accounts WHERE id=?))
-                """, Boolean.class, itemId, TenantScopeResolver.DEFAULT_ORG_ID, accountId);
-        if (!legacy && !Boolean.TRUE.equals(exists)) throw new ResourceNotFoundException("Aviso no encontrado.");
+                """, Boolean.class, itemId, accountId, TenantScopeResolver.DEFAULT_ORG_ID, accountId);
+        if (!legacy && !Boolean.TRUE.equals(exists)) {
+            boolean commercial = Boolean.TRUE.equals(jdbc.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM commercial_change_notices WHERE id::text=? AND account_id=?)",
+                    Boolean.class,itemId,accountId));
+            if (!commercial) throw new ResourceNotFoundException("Aviso no encontrado.");
+        }
         jdbc.update("""
             INSERT INTO staff_inbox_reads(id, account_id, item_id, read_at_utc) VALUES (?, ?, ?, ?)
             ON CONFLICT(account_id, item_id) DO NOTHING
@@ -497,7 +513,7 @@ public class MemberWorkspaceService {
             items.addAll(jdbc.query("""
                 SELECT id::text, title, message, category, created_at_utc
                 FROM gym_announcements
-                WHERE is_active = true AND organization_id = (
+                WHERE is_active = true AND target_audience IN ('TODOS','SOCIOS','CLIENTES','CLIENTE') AND organization_id = (
                     SELECT COALESCE(a.organization_id, ?) FROM clients c LEFT JOIN accounts a ON a.id=c.account_id WHERE c.id=?
                 )
                 ORDER BY created_at_utc DESC LIMIT 50
@@ -561,7 +577,7 @@ public class MemberWorkspaceService {
             existsAnnouncement = Boolean.TRUE.equals(jdbc.queryForObject(
                 """
                 SELECT EXISTS(SELECT 1 FROM gym_announcements WHERE id::text=? AND is_active
-                    AND organization_id = (
+                    AND target_audience IN ('TODOS','SOCIOS','CLIENTES','CLIENTE') AND organization_id = (
                         SELECT COALESCE(a.organization_id, ?) FROM clients c LEFT JOIN accounts a ON a.id=c.account_id WHERE c.id=?
                     ))
                 """, Boolean.class, itemId, TenantScopeResolver.DEFAULT_ORG_ID, clientId));

@@ -74,6 +74,42 @@ public class AccountServiceImpl implements AccountService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<StaffAccountResponse> listStaffAccounts(String actorEmail,UUID organizationId,UUID branchId) {
+        Account actor=StaffAccessPolicy.actor(accountRepository,actorEmail);
+        StaffAccessPolicy.requirePermission(actor,"employees.read");
+        UUID company=selectedOrganization(actor,organizationId);
+        UUID branch=branchId;
+        if (StaffAccessPolicy.hasRole(actor,"GERENTE_SEDE")) {
+            if (actor.getPrimaryBranchId()==null || branch!=null && !branch.equals(actor.getPrimaryBranchId()))
+                throw StaffAccessPolicy.denied();
+            branch=actor.getPrimaryBranchId();
+        }
+        if (branch!=null && !accountRepository.existsActiveBranchInOrganization(branch,company))
+            throw StaffAccessPolicy.denied();
+        List<Account> staff=branch==null
+                ? accountRepository.findStaffAccountsInOrganization(company,TenantScopeResolver.DEFAULT_ORG_ID)
+                : accountRepository.findStaffAccountsInBranch(company,branch,TenantScopeResolver.DEFAULT_ORG_ID);
+        return staff.stream().filter(this::isCorporateStaff)
+                .filter(target -> StaffAccessPolicy.canSee(actor,target)).map(accountMapper::toResponse).toList();
+    }
+
+    private boolean isCorporateStaff(Account account) {
+        return account.getRoles().stream().map(PermissionCatalog::canonicalRole)
+                .anyMatch(role -> !Set.of("CLIENTE","SUPER_ADMIN","SOPORTE_PLATAFORMA").contains(role));
+    }
+
+    private UUID selectedOrganization(Account actor,UUID requested) {
+        if (StaffAccessPolicy.hasRole(actor,"SUPER_ADMIN")) {
+            if (requested==null) throw new IllegalArgumentException("Selecciona una empresa para gestionar su personal.");
+            return requested;
+        }
+        UUID own=StaffAccessPolicy.organization(actor);
+        if (requested!=null && !own.equals(requested)) throw StaffAccessPolicy.denied();
+        return own;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public StaffAccountResponse getById(UUID id, String actorEmail) {
         Account actor = StaffAccessPolicy.actor(accountRepository, actorEmail);
         StaffAccessPolicy.requirePermission(actor, "employees.read");
@@ -98,6 +134,19 @@ public class AccountServiceImpl implements AccountService {
             throw new ConflictException("Ya existe una cuenta de personal con ese correo.");
         }
 
+        UUID company=selectedOrganization(actor,request.organizationId());
+        if (!accountRepository.existsActiveOrganization(company))
+            throw new IllegalArgumentException("Selecciona una empresa activa para el colaborador.");
+        UUID branch=request.branchId();
+        if (branch==null && company.equals(StaffAccessPolicy.organization(actor))) branch=actor.getPrimaryBranchId();
+        if (branch==null && TenantScopeResolver.DEFAULT_ORG_ID.equals(company)) branch=TenantScopeResolver.DEFAULT_BRANCH_ID;
+        if ("BRANCH".equals(PermissionCatalog.resolveRoleDefinition(targetRole).level()) && branch==null)
+            throw new IllegalArgumentException("Selecciona una sede activa para este rol.");
+        if (branch!=null && !accountRepository.existsActiveBranchInOrganization(branch,company))
+            throw StaffAccessPolicy.denied();
+        if (StaffAccessPolicy.hasRole(actor,"GERENTE_SEDE") && !Objects.equals(branch,actor.getPrimaryBranchId()))
+            throw StaffAccessPolicy.denied();
+
         Account account = new Account(
                 UUID.randomUUID(),
                 normalizedEmail,
@@ -110,14 +159,7 @@ public class AccountServiceImpl implements AccountService {
         account.setLastName(request.lastName() == null ? null : request.lastName().trim());
         account.setPhone(request.phone() == null ? null : request.phone().trim());
 
-        account.setOrganizationId(StaffAccessPolicy.organization(actor));
-        UUID branch = actor.getPrimaryBranchId();
-        if (branch == null && TenantScopeResolver.DEFAULT_ORG_ID.equals(account.getOrganizationId())) {
-            branch = TenantScopeResolver.DEFAULT_BRANCH_ID;
-        }
-        if ("BRANCH".equals(PermissionCatalog.resolveRoleDefinition(targetRole).level()) && branch == null) {
-            throw new IllegalArgumentException("Selecciona una cuenta administradora con sede operativa asignada.");
-        }
+        account.setOrganizationId(company);
         account.setPrimaryBranchId(branch);
 
         Account saved = accountRepository.save(account);
@@ -289,6 +331,15 @@ public class AccountServiceImpl implements AccountService {
                 .map(account -> account.id().toString()).collect(Collectors.toSet());
         return auditEventRepository.findTop100ByEntityNameOrderByTimestampUtcDesc("Account").stream()
                 .filter(event -> visibleIds.contains(event.getEntityId())).toList();
+    }
+
+    @Override
+    @Transactional(readOnly=true)
+    public List<AuditEvent> listRecentStaffAuditEvents(String actorEmail,UUID organizationId,UUID branchId) {
+        var visibleIds=listStaffAccounts(actorEmail,organizationId,branchId).stream()
+                .map(account -> account.id().toString()).collect(Collectors.toSet());
+        if (visibleIds.isEmpty() || auditEventRepository==null) return List.of();
+        return auditEventRepository.findTop100ByEntityNameAndEntityIdInOrderByTimestampUtcDesc("Account",visibleIds);
     }
 
     private String requestedRole(String raw) {

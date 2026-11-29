@@ -46,6 +46,7 @@ public class MembershipServiceImpl implements MembershipService {
     private MembershipQuoteResponse buildQuote(MembershipQuoteRequest request, boolean lock) {
         if (!"ACTIVO".equals(repository.clientStatus(request.clientId(), lock)))
             throw new IllegalArgumentException("El cliente está inactivo.");
+        repository.requirePlanOwnership(request.clientId(),request.planId());
         var contract = repository.contract(request.clientId()).orElse(null);
         if (request.operation() == MembershipQuoteRequest.Operation.ENROLL && contract != null && !"CANCELADA".equals(contract.status()))
             throw new ConflictException("El cliente ya tiene contrato. Utilice renovar.");
@@ -67,11 +68,16 @@ public class MembershipServiceImpl implements MembershipService {
         }
         LocalDate end = start.plusDays(plan.duration());
         UUID membership = contract == null ? null : contract.id();
+        var group = request.operation() == MembershipQuoteRequest.Operation.ENROLL
+                ? repository.groupDiscount(request.clientId(),request.planId(),lock) : null;
+        var discount = group == null ? java.math.BigDecimal.ZERO
+                : plan.price().multiply(group.percentage()).divide(java.math.BigDecimal.valueOf(100),2,java.math.RoundingMode.HALF_UP);
+        var finalPrice = plan.price().subtract(discount);
         // Include the local date: a summary cannot silently survive the midnight cutoff.
-        String fingerprint = hash(Arrays.asList(request, membership, plan, previousEnd, today, start, end, POLICY));
+        String fingerprint = hash(Arrays.asList(request, membership, plan, previousEnd, today, start, end, POLICY, group));
         return new MembershipQuoteResponse(request.clientId(), request.planId(), membership, plan.id(), plan.name(),
-                plan.benefits(), plan.price(), previousEnd, start, end.minusDays(1), end,
-                MembershipDates.ZONE.getId(), POLICY, fingerprint);
+                plan.benefits(), finalPrice, previousEnd, start, end.minusDays(1), end,
+                MembershipDates.ZONE.getId(), POLICY, fingerprint,plan.price(),discount,group==null?null:group.enrollmentId());
     }
 
     @Override @Transactional
@@ -122,6 +128,7 @@ public class MembershipServiceImpl implements MembershipService {
                 quote.pricePen(), "PEN", method, reference, actorEmail,
                 LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC), "VIP-" + payment);
         repository.addPeriod(result.periodId(), contract, quote.planVersionId(), quote.startDate(), quote.endExclusive(), result.paidAtUtc(), quote.policy());
+        if (quote.groupEnrollmentId()!=null) repository.redeemGroup(quote.groupEnrollmentId(),request.clientId(),payment);
         repository.addPayment(result, actor);
         repository.paymentNotes(result.paymentId(),request.notes());
         audit.recordEvent(actorEmail, request.operation().name() + "_MEMBERSHIP", "Membership", contract.toString(),

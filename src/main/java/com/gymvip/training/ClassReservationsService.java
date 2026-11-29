@@ -49,13 +49,20 @@ public class ClassReservationsService {
     private record Reservation(UUID id, UUID clientId, String status) {}
 
     @Transactional(readOnly = true)
-    public List<ClassItem> list(String email) {
+    public List<ClassItem> list(String email) { return list(email,null,null); }
+
+    public List<ClassItem> list(String email, UUID requestedOrganization, UUID requestedBranch) {
         Account actor = scope.resolveActorByEmail(email);
         boolean member = actor.getRoles().contains("CLIENTE");
         UUID clientId = member ? members.ownClient(email) : null;
         boolean companyWide = !member && scope.isCompanyWideRole(actor);
         UUID branchId = member ? scope.memberBranch(actor, members.registeredBranch(clientId))
                 : companyWide ? null : scope.effectiveBranchId(actor, null);
+        UUID organization = scope.effectiveOrganizationId(actor, null);
+        if (!member && (requestedOrganization != null || scope.isGlobalPlatformRole(actor))) {
+            var selected = scope.operationalScopeForActor(actor, requestedOrganization, requestedBranch);
+            organization=selected.organizationId(); branchId=selected.branchId(); companyWide=branchId==null;
+        }
         if (member && branchId == null) return List.of();
         return jdbc.query("""
                 SELECT c.id,c.branch_id,b.name AS branch_name,c.title,c.category,c.trainer_name,c.starts_at,
@@ -75,7 +82,21 @@ public class ClassReservationsService {
                     rs.getString("trainer_name"), lima(rs.getObject("starts_at", LocalDateTime.class)),
                     rs.getInt("duration_minutes"), rs.getInt("capacity"), rs.getString("status"),
                     rs.getInt("reserved_count"), status != null, status);
-        }, clientId, scope.effectiveOrganizationId(actor, null), companyWide, branchId, member, now());
+        }, clientId, organization, companyWide, branchId, member, now());
+    }
+
+    public UUID authorizedBranch(String email,UUID organization,UUID branch) {
+        var selected=scope.operationalScopeForActor(scope.resolveActorByEmail(email),organization,branch);
+        if (selected.branchId()==null) throw new IllegalArgumentException("Selecciona una sede para la clase.");
+        return selected.branchId();
+    }
+
+    public List<ReservationItem> roster(String email,UUID id,UUID organization,UUID branch) {
+        var selected=scope.operationalScopeForActor(scope.resolveActorByEmail(email),organization,branch);
+        var course=loadClass(id,false);
+        if (!selected.organizationId().equals(course.organizationId()) || selected.branchId()!=null && !selected.branchId().equals(course.branchId()))
+            throw new AccessDeniedException("Clase fuera de la empresa o sede seleccionada.");
+        return roster(email,id);
     }
 
     @Transactional(readOnly = true)

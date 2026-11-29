@@ -15,6 +15,8 @@ import com.gymvip.repository.PlanRepository;
 import com.gymvip.repository.PlanVersionRepository;
 import com.gymvip.features.reporting.application.AuditService;
 import com.gymvip.features.plans.application.PlanService;
+import com.gymvip.features.plans.application.PlanOwnershipPolicy;
+import com.gymvip.security.TenantScopeResolver;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,12 +46,20 @@ public class PlanServiceImpl implements PlanService {
     @Override
     @Transactional
     public PlanResponse createPlan(CreatePlanRequest request, String actorEmail) {
+        return createPlan(request, actorEmail, TenantScopeResolver.DEFAULT_ORG_ID);
+    }
+
+    @Override
+    @Transactional
+    public PlanResponse createPlan(CreatePlanRequest request, String actorEmail, UUID organizationId) {
+        if (organizationId == null) throw new IllegalArgumentException("Selecciona una empresa para gestionar sus planes.");
         String trimmedName = request.name() != null ? request.name().trim() : "";
-        if (planRepository.existsByNameIgnoreCase(trimmedName)) {
+        if (planRepository.existsByOrganizationIdAndNameIgnoreCase(organizationId, trimmedName)) {
             throw new DuplicatePlanNameException("Ya existe un plan registrado con el nombre: " + trimmedName);
         }
 
         Plan plan = planMapper.toEntity(request);
+        plan.setOrganizationId(organizationId);
         plan.validateInvariants();
 
         Plan saved = planRepository.save(plan);
@@ -71,11 +81,19 @@ public class PlanServiceImpl implements PlanService {
     @Override
     @Transactional
     public PlanResponse updatePlan(UUID id, UpdatePlanRequest request, String actorEmail) {
+        return updatePlan(id, request, actorEmail, TenantScopeResolver.DEFAULT_ORG_ID);
+    }
+
+    @Override
+    @Transactional
+    public PlanResponse updatePlan(UUID id, UpdatePlanRequest request, String actorEmail, UUID organizationId) {
+        if (organizationId == null) throw new IllegalArgumentException("Selecciona una empresa para gestionar sus planes.");
         Plan plan = planRepository.findById(id)
                 .orElseThrow(() -> new PlanNotFoundException("Plan no encontrado con ID: " + id));
+        PlanOwnershipPolicy.requireOwner(organizationId, plan.getOrganizationId());
 
         String trimmedName = request.name() != null ? request.name().trim() : "";
-        if (planRepository.existsByNameIgnoreCaseAndIdNot(trimmedName, id)) {
+        if (planRepository.existsByOrganizationIdAndNameIgnoreCaseAndIdNot(organizationId, trimmedName, id)) {
             throw new DuplicatePlanNameException("Ya existe otro plan registrado con el nombre: " + trimmedName);
         }
 
@@ -107,8 +125,16 @@ public class PlanServiceImpl implements PlanService {
     @Override
     @Transactional
     public PlanResponse setStatus(UUID id, UpdatePlanStatusRequest request, String actorEmail) {
+        return setStatus(id, request, actorEmail, TenantScopeResolver.DEFAULT_ORG_ID);
+    }
+
+    @Override
+    @Transactional
+    public PlanResponse setStatus(UUID id, UpdatePlanStatusRequest request, String actorEmail, UUID organizationId) {
+        if (organizationId == null) throw new IllegalArgumentException("Selecciona una empresa para gestionar sus planes.");
         Plan plan = planRepository.findById(id)
                 .orElseThrow(() -> new PlanNotFoundException("Plan no encontrado con ID: " + id));
+        PlanOwnershipPolicy.requireOwner(organizationId, plan.getOrganizationId());
 
         String targetStatus = request.status() != null ? request.status().trim().toUpperCase() : "";
         if (!targetStatus.equals(PlanStatus.ACTIVO.name()) && !targetStatus.equals(PlanStatus.INACTIVO.name())) {
@@ -133,7 +159,15 @@ public class PlanServiceImpl implements PlanService {
     @Override
     @Transactional(readOnly = true)
     public PlanResponse getPlanById(UUID id) {
+        return getPlanById(id, TenantScopeResolver.DEFAULT_ORG_ID);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PlanResponse getPlanById(UUID id, UUID organizationId) {
+        if (organizationId == null) throw new IllegalArgumentException("Selecciona una empresa para gestionar sus planes.");
         return planRepository.findById(id)
+                .filter(plan -> organizationId.equals(plan.getOrganizationId()))
                 .map(planMapper::toResponse)
                 .orElseThrow(() -> new PlanNotFoundException("Plan no encontrado con ID: " + id));
     }
@@ -141,11 +175,18 @@ public class PlanServiceImpl implements PlanService {
     @Override
     @Transactional(readOnly = true)
     public List<PlanResponse> listPlans(String status) {
+        return listPlans(status, TenantScopeResolver.DEFAULT_ORG_ID);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PlanResponse> listPlans(String status, UUID organizationId) {
+        if (organizationId == null) throw new IllegalArgumentException("Selecciona una empresa para gestionar sus planes.");
         List<Plan> plans;
         if (status != null && !status.isBlank()) {
-            plans = planRepository.findByStatus(status.trim().toUpperCase());
+            plans = planRepository.findByOrganizationIdAndStatus(organizationId, status.trim().toUpperCase(java.util.Locale.ROOT));
         } else {
-            plans = planRepository.findAll();
+            plans = planRepository.findByOrganizationId(organizationId);
         }
         return plans.stream().map(planMapper::toResponse).collect(Collectors.toList());
     }

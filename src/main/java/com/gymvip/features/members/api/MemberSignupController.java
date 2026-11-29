@@ -31,7 +31,10 @@ public class MemberSignupController {
             @NotNull LocalDate birthDate,
             @NotBlank @Email @Size(max = 150) String email,
             @NotBlank @Pattern(regexp = "[+]519[0-9]{8}") String phone,
-            boolean acceptedTerms) {
+            boolean acceptedTerms, @Size(max=30) String termsVersion) {
+        public Registration(String firstName,String lastName,String dni,LocalDate birthDate,String email,String phone,boolean acceptedTerms) {
+            this(firstName,lastName,dni,birthDate,email,phone,acceptedTerms,null);
+        }
         @Override public String toString() { return "Registration[datos privados omitidos]"; }
     }
 

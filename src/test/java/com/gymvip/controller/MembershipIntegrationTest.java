@@ -34,7 +34,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(MembershipIntegrationTest.TimeConfig.class)
-@WithMockUser(username = "recepcion@vipcenterfit.pe", roles = "RECEPCION")
+@WithMockUser(username = "recepcion@vipcenterfit.pe", authorities = {
+        "ROLE_RECEPCION", "memberships.read", "payments.create"
+})
 class MembershipIntegrationTest {
     private static final String ACTOR = "recepcion@vipcenterfit.pe";
     @Autowired MembershipService memberships;

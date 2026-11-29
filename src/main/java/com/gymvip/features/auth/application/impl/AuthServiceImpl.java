@@ -66,6 +66,10 @@ public class AuthServiceImpl implements AuthService {
         }
 
         Account account = accountRepository.findByIdentifierIgnoreCase(identifier).orElse(null);
+        if (account==null && identifier.matches("[0-9]{8}")) {
+            var verifiedDirectory=accountRepository.findVerifiedDirectoryAccountsByDni(identifier);
+            if (verifiedDirectory.size()==1) account=verifiedDirectory.getFirst();
+        }
         int maxAttempts = LoginRateLimitPolicy.resolveMaxAttempts(account != null ? account.getRoles() : null);
         if (loginAttemptService.isBlocked(attemptKey, maxAttempts)) {
             throw new TooManyRequestsException(RATE_LIMIT_ERROR, Math.max(1L, loginAttemptService.getRetryAfterSeconds(attemptKey)));

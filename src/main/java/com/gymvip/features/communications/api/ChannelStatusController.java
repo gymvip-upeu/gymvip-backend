@@ -44,6 +44,7 @@ public class ChannelStatusController {
         this(communications, true, pushEnabled, null);
     }
 
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('SUPER_ADMIN')")
     @GetMapping("/status")
     public ResponseEntity<Map<String, Object>> getChannelStatus() {
         Map<String, Object> channels = new LinkedHashMap<>();

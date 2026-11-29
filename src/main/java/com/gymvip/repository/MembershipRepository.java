@@ -15,10 +15,37 @@ import java.util.*;
 @Repository
 public class MembershipRepository {
     private final JdbcTemplate jdbc;
-    public MembershipRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    private final com.gymvip.features.payments.application.MembershipFinancialService financials;
+    public MembershipRepository(JdbcTemplate jdbc, com.gymvip.features.payments.application.MembershipFinancialService financials) {
+        this.jdbc = jdbc;
+        this.financials = financials;
+    }
 
     public record Contract(UUID id, LocalDate end, String status) {}
     public record PlanSnapshot(UUID id, String name, String benefits, int duration, BigDecimal price) {}
+    public record GroupDiscount(UUID enrollmentId, BigDecimal percentage) {}
+    public GroupDiscount groupDiscount(UUID client, UUID plan, boolean lock) {
+        return jdbc.query("""
+            SELECT ge.id,gp.discount_percent FROM group_enrollments ge
+            JOIN group_promotions gp ON gp.id=ge.promotion_id
+            JOIN group_enrollment_members gm ON gm.group_enrollment_id=ge.id
+            JOIN clients c ON c.account_id=gm.account_id
+            JOIN accounts a ON a.id=c.account_id AND a.organization_id=ge.organization_id
+            WHERE c.id=? AND (gp.plan_id=? OR gp.plan_id IS NULL)
+              AND gp.organization_id=ge.organization_id AND gm.status='ACEPTADO' AND gm.accepted_consent
+              AND ge.status='COMPLETA' AND gp.status='ACTIVA'
+              AND ge.expires_at_utc>(NOW() AT TIME ZONE 'UTC')
+              AND (NOW() AT TIME ZONE 'America/Lima')::date BETWEEN gp.valid_from AND gp.valid_until
+              AND (SELECT COUNT(*) FROM group_enrollment_members accepted WHERE accepted.group_enrollment_id=ge.id
+                   AND accepted.status='ACEPTADO' AND accepted.accepted_consent)>=gp.min_participants
+              AND NOT EXISTS(SELECT 1 FROM group_promotion_redemptions used WHERE used.group_enrollment_id=ge.id AND used.client_id=c.id)
+            ORDER BY gp.priority DESC,gp.discount_percent DESC,ge.id LIMIT 1
+            """+(lock?" FOR SHARE OF ge,gp":""),(r,n)->new GroupDiscount(r.getObject(1,UUID.class),r.getBigDecimal(2)),client,plan)
+                .stream().findFirst().orElse(null);
+    }
+    public void redeemGroup(UUID enrollment, UUID client, UUID payment) {
+        jdbc.update("INSERT INTO group_promotion_redemptions(group_enrollment_id,client_id,payment_id) VALUES (?,?,?)",enrollment,client,payment);
+    }
     public record SavedOperation(String hash, String response) {}
 
     public UUID actor(String email) {
@@ -70,6 +97,22 @@ public class MembershipRepository {
         }
         return snapshot;
     }
+    public void requirePlanOwnership(UUID clientId, UUID planId) {
+        Boolean allowed = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM plans p JOIN clients c ON c.id=?
+                    LEFT JOIN accounts a ON a.id=c.account_id LEFT JOIN branches b ON b.id=c.branch_id
+                    WHERE p.id=? AND (
+                        p.organization_id=COALESCE(b.organization_id,a.organization_id,CAST(? AS uuid))
+                        OR (p.organization_id IS NULL AND EXISTS (
+                            SELECT 1 FROM memberships m JOIN plan_versions pv ON pv.id=m.plan_version_id
+                            WHERE m.client_id=c.id AND pv.plan_id=p.id AND m.status<>'CANCELADA'))
+                    )
+                )
+                """,Boolean.class,clientId,planId,com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID);
+        if (!Boolean.TRUE.equals(allowed)) throw new org.springframework.security.access.AccessDeniedException(
+                "El plan no pertenece a la empresa del socio. Revisa la atribución del catálogo.");
+    }
     public void createContract(UUID id, UUID client, UUID version, LocalDate start, LocalDate end) {
         jdbc.update("INSERT INTO memberships(id,client_id,plan_version_id,start_date,end_date,status) VALUES (?,?,?,?,?,'VIGENTE')",
                 id, client, version, start, end);
@@ -84,6 +127,7 @@ public class MembershipRepository {
     public void addPayment(MembershipSaleResponse sale, UUID actor) {
         jdbc.update("INSERT INTO payment_records(id,membership_id,period_id,amount_pen,currency,payment_method,external_reference,registered_by_account_id,payment_timestamp_utc) VALUES (?,?,?,?,'PEN',?,?,?,?)",
                 sale.paymentId(), sale.membershipId(), sale.periodId(), sale.amountPen(), sale.paymentMethod(), sale.reference(), actor, sale.paidAtUtc());
+        financials.record(sale.paymentId());
     }
     public void paymentNotes(UUID payment,String notes) { jdbc.update("UPDATE payment_records SET notes=? WHERE id=?",notes,payment); }
     public List<MembershipSaleResponse> history(UUID client) {

@@ -195,217 +195,120 @@ public class AttendanceProcessingService {
                 .update();
     }
 
-    @Transactional(readOnly = true)
-    public List<Map<String, Object>> getRecentFeed(int limit) {
-        int safeLimit = Math.clamp(limit, 1, 50);
-        return jdbc.sql("""
-                SELECT a.id, a.client_id, c.first_name, c.last_name, c.member_code,
-                       a.attendance_date, a.checked_at_utc, a.check_in_method, a.recorded_by,
-                       t.name AS terminal_name, 'APROBADO' AS status
-                FROM member_attendance a
-                JOIN clients c ON c.id = a.client_id
-                LEFT JOIN attendance_terminals t ON t.id = a.terminal_id
-                ORDER BY a.checked_at_utc DESC
-                LIMIT :lim
-                """)
-                .param("lim", safeLimit)
-                .query((rs, rowNum) -> {
-                    Map<String, Object> map = new HashMap<>();
-                    map.put("id", rs.getObject("id", UUID.class));
-                    map.put("clientId", rs.getObject("client_id", UUID.class));
-                    map.put("memberName", rs.getString("first_name") + " " + rs.getString("last_name"));
-                    map.put("memberCode", rs.getString("member_code"));
-                    map.put("attendanceDate", rs.getDate("attendance_date").toLocalDate().toString());
-                    map.put("checkedAtUtc", rs.getTimestamp("checked_at_utc").toInstant().toString());
-                    map.put("checkInMethod", rs.getString("check_in_method"));
-                    map.put("recordedBy", rs.getString("recorded_by"));
-                    map.put("terminalName", rs.getString("terminal_name") != null ? rs.getString("terminal_name") : "Mostrador General");
-                    map.put("status", "APROBADO");
-                    return map;
-                })
-                .list();
+    private static final String AGENDA_ROWS = """
+        WITH events AS (
+          SELECT a.id, a.client_id, a.attendance_date, a.checked_at_utc,
+                 a.check_in_method, a.recorded_by, a.terminal_id,
+                 'ATTENDANCE_RECORDED' AS status, 'Ingreso autorizado' AS details
+          FROM member_attendance a
+          UNION ALL
+          SELECT r.id, r.client_id, r.attendance_date, r.attempted_at_utc,
+                 'RECHAZO', r.recorded_by, r.terminal_id,
+                 r.rejection_reason, COALESCE(r.details, '')
+          FROM attendance_rejection_logs r
+        ), scoped AS (
+          SELECT e.*, c.first_name, c.last_name, c.member_code, doc.document_number,
+                 COALESCE(t.name, 'Mostrador General') AS terminal_name
+          FROM events e
+          LEFT JOIN clients c ON c.id=e.client_id
+          LEFT JOIN attendance_terminals t ON t.id=e.terminal_id
+          LEFT JOIN accounts account ON account.id=c.account_id
+          JOIN branches b ON b.id=COALESCE(t.venue_id,c.branch_id,account.primary_branch_id,CAST(:legacyBranch AS uuid))
+          LEFT JOIN LATERAL (
+              SELECT d.document_number FROM documents d WHERE d.client_id=c.id
+              ORDER BY d.is_primary DESC,d.created_at DESC LIMIT 1
+          ) doc ON TRUE
+          WHERE b.organization_id=:organization
+            AND (account.id IS NULL OR account.organization_id=:organization)
+            AND (CAST(:branch AS uuid) IS NULL OR b.id=:branch)
+            AND (CAST(:terminal AS uuid) IS NULL OR e.terminal_id=:terminal)
+            AND (lower(COALESCE(c.first_name,'')) LIKE :q OR lower(COALESCE(c.last_name,'')) LIKE :q
+                 OR lower(COALESCE(c.member_code,'')) LIKE :q OR COALESCE(doc.document_number,'') LIKE :q)
+            AND (:method='TODOS' OR e.check_in_method=:method)
+            AND (:status='TODOS' OR e.status=:status
+                 OR (:status='APROBADO' AND e.status='ATTENDANCE_RECORDED')
+                 OR (:status='RECHAZADO' AND e.status<>'ATTENDANCE_RECORDED'))
+            -- Unattributed rejections are never assigned to the legacy gym by inference.
+            AND (c.id IS NOT NULL OR t.id IS NOT NULL)
+        )
+        """;
+
+    private JdbcClient.StatementSpec agendaQuery(String suffix,
+            com.gymvip.security.TenantScopeResolver.OperationalScope selected,
+            UUID terminal, String query, String method, String status) {
+        return jdbc.sql(AGENDA_ROWS + suffix)
+                .param("organization", selected.organizationId()).param("branch", selected.branchId())
+                .param("legacyBranch", com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID)
+                .param("terminal", terminal)
+                .param("q", query == null || query.isBlank() ? "%" : "%" + query.trim().toLowerCase(Locale.ROOT) + "%")
+                .param("method", method == null ? "TODOS" : method)
+                .param("status", status == null ? "TODOS" : status);
     }
 
     @Transactional(readOnly = true)
-    public AgendaPageResponse queryAttendanceAgenda(
-            LocalDate from,
-            LocalDate to,
-            String query,
-            String method,
-            String statusFilter,
-            int page,
-            int size
-    ) {
-        int safePage = Math.max(0, page);
-        int safeSize = Math.clamp(size, 1, 100);
-        int offset = safePage * safeSize;
-
-        ZoneId limaZone = ZoneId.of("America/Lima");
-        LocalDate today = LocalDate.now(clock.withZone(limaZone));
-        LocalDate defaultFrom = from != null ? from : today.minusDays(7);
-        LocalDate defaultTo = to != null ? to : today;
-
-        String queryParam = query != null ? "%" + query.trim().toLowerCase() + "%" : "%";
-
-        // Query aprobados
-        boolean includeAprobados = statusFilter == null || "TODOS".equalsIgnoreCase(statusFilter)
-                || "APROBADO".equalsIgnoreCase(statusFilter) || "ATTENDANCE_RECORDED".equalsIgnoreCase(statusFilter);
-        boolean includeRechazados = statusFilter == null || "TODOS".equalsIgnoreCase(statusFilter)
-                || "RECHAZADO".equalsIgnoreCase(statusFilter) || "ALREADY_REGISTERED".equalsIgnoreCase(statusFilter)
-                || "COVERAGE_EXPIRED".equalsIgnoreCase(statusFilter);
-
-        List<AgendaItemDto> items = new ArrayList<>();
-
-        if (includeAprobados) {
-            String methodFilter = (method != null && !"TODOS".equalsIgnoreCase(method)) ? method : "%";
-            var aprobados = jdbc.sql("""
-                    SELECT a.id, a.client_id, c.first_name, c.last_name, c.member_code, doc.document_number,
-                           a.attendance_date, a.checked_at_utc, a.check_in_method, a.recorded_by,
-                           a.terminal_id, t.name AS terminal_name, 'ATTENDANCE_RECORDED' AS status, 'Ingreso autorizado' AS details
-                    FROM member_attendance a
-                    JOIN clients c ON c.id = a.client_id
-                    LEFT JOIN LATERAL (
-                        SELECT d.document_number FROM documents d
-                        WHERE d.client_id = c.id
-                        ORDER BY d.is_primary DESC, d.created_at DESC LIMIT 1
-                    ) doc ON TRUE
-                    LEFT JOIN attendance_terminals t ON t.id = a.terminal_id
-                    WHERE a.attendance_date BETWEEN :from AND :to
-                      AND (lower(c.first_name) LIKE :q OR lower(c.last_name) LIKE :q OR lower(c.member_code) LIKE :q OR lower(coalesce(doc.document_number, '')) LIKE :q)
-                      AND (CAST(:method AS varchar) = '%' OR a.check_in_method = :method)
-                    ORDER BY a.checked_at_utc DESC
-                    LIMIT :lim OFFSET :off
-                    """)
-                    .param("from", defaultFrom)
-                    .param("to", defaultTo)
-                    .param("q", queryParam)
-                    .param("method", methodFilter)
-                    .param("lim", safeSize)
-                    .param("off", offset)
-                    .query((rs, rowNum) -> new AgendaItemDto(
-                            rs.getObject("id", UUID.class),
-                            rs.getObject("client_id", UUID.class),
-                            rs.getString("member_code"),
-                            rs.getString("first_name") + " " + rs.getString("last_name"),
-                            maskDni(rs.getString("document_number")),
-                            rs.getDate("attendance_date").toLocalDate(),
-                            rs.getTimestamp("checked_at_utc").toInstant(),
-                            rs.getString("check_in_method"),
-                            rs.getString("recorded_by"),
-                            rs.getObject("terminal_id", UUID.class),
-                            rs.getString("terminal_name") != null ? rs.getString("terminal_name") : "Mostrador General",
-                            rs.getString("status"),
-                            rs.getString("details")
-                    ))
-                    .list();
-            items.addAll(aprobados);
-        }
-
-        if (includeRechazados && items.size() < safeSize) {
-            int remaining = safeSize - items.size();
-            var rechazados = jdbc.sql("""
-                    SELECT r.id, r.client_id, c.first_name, c.last_name, c.member_code, doc.document_number,
-                           r.attendance_date, r.attempted_at_utc AS checked_at_utc,
-                           'RECHAZO' AS check_in_method, r.recorded_by, r.terminal_id,
-                           t.name AS terminal_name,
-                           CASE
-                               WHEN r.rejection_reason = 'ALREADY_REGISTERED' THEN 'ALREADY_REGISTERED'
-                               WHEN r.rejection_reason = 'COVERAGE_EXPIRED' THEN 'COVERAGE_EXPIRED'
-                               ELSE 'RECHAZADO'
-                           END AS status,
-                           concat(r.rejection_reason, ': ', coalesce(r.details, '')) AS details
-                    FROM attendance_rejection_logs r
-                    LEFT JOIN clients c ON c.id = r.client_id
-                    LEFT JOIN LATERAL (
-                        SELECT d.document_number FROM documents d
-                        WHERE d.client_id = c.id
-                        ORDER BY d.is_primary DESC, d.created_at DESC LIMIT 1
-                    ) doc ON TRUE
-                    LEFT JOIN attendance_terminals t ON t.id = r.terminal_id
-                    WHERE r.attendance_date BETWEEN :from AND :to
-                      AND (CAST(:q AS varchar) = '%' OR lower(coalesce(c.first_name, '')) LIKE :q OR lower(coalesce(c.last_name, '')) LIKE :q OR lower(coalesce(c.member_code, '')) LIKE :q OR lower(coalesce(doc.document_number, '')) LIKE :q)
-                    ORDER BY r.attempted_at_utc DESC
-                    LIMIT :lim
-                    """)
-                    .param("from", defaultFrom)
-                    .param("to", defaultTo)
-                    .param("q", queryParam)
-                    .param("lim", remaining)
-                    .query((rs, rowNum) -> new AgendaItemDto(
-                            rs.getObject("id", UUID.class),
-                            rs.getObject("client_id", UUID.class),
-                            rs.getString("member_code") != null ? rs.getString("member_code") : "NO_IDENTIFICADO",
-                            rs.getString("first_name") != null ? (rs.getString("first_name") + " " + rs.getString("last_name")) : "Desconocido",
-                            maskDni(rs.getString("document_number")),
-                            rs.getDate("attendance_date").toLocalDate(),
-                            rs.getTimestamp("checked_at_utc").toInstant(),
-                            "INTENTO_FALLIDO",
-                            rs.getString("recorded_by"),
-                            rs.getObject("terminal_id", UUID.class),
-                            rs.getString("terminal_name") != null ? rs.getString("terminal_name") : "Terminal",
-                            rs.getString("status"),
-                            rs.getString("details")
-                    ))
-                    .list();
-            items.addAll(rechazados);
-        }
-
-        // Estadísticas de dashboard
-        long totalIngresosHoy = jdbc.sql("SELECT count(*) FROM member_attendance WHERE attendance_date = :today")
-                .param("today", today)
-                .query(Long.class)
-                .single();
-
-        long totalRechazosHoy = jdbc.sql("SELECT count(*) FROM attendance_rejection_logs WHERE attendance_date = :today")
-                .param("today", today)
-                .query(Long.class)
-                .single();
-
-        LocalDate firstDayOfMonth = today.withDayOfMonth(1);
-        long totalIngresosMes = jdbc.sql("SELECT count(*) FROM member_attendance WHERE attendance_date BETWEEN :firstDay AND :today")
-                .param("firstDay", firstDayOfMonth)
-                .param("today", today)
-                .query(Long.class)
-                .single();
-
-        long totalElements = jdbc.sql("SELECT count(*) FROM member_attendance WHERE attendance_date BETWEEN :from AND :to")
-                .param("from", defaultFrom)
-                .param("to", defaultTo)
-                .query(Long.class)
-                .single();
-
-        int totalPages = (int) Math.ceil((double) totalElements / safeSize);
-
-        return new AgendaPageResponse(
-                items,
-                safePage,
-                safeSize,
-                totalElements,
-                totalPages,
-                new AgendaStats(totalIngresosHoy, totalRechazosHoy, totalIngresosMes)
-        );
+    public List<Map<String,Object>> getRecentFeed(int limit,
+            com.gymvip.security.TenantScopeResolver.OperationalScope selected, UUID terminal) {
+        return agendaQuery("SELECT * FROM scoped WHERE status='ATTENDANCE_RECORDED' ORDER BY checked_at_utc DESC,id LIMIT :lim",
+                selected, terminal, null, null, null).param("lim", Math.clamp(limit,1,50))
+                .query((rs,n) -> {
+                    Map<String,Object> row = new HashMap<>();
+                    row.put("id",rs.getObject("id",UUID.class));
+                    row.put("clientId",rs.getObject("client_id",UUID.class));
+                    row.put("memberName",rs.getString("first_name") + " " + rs.getString("last_name"));
+                    row.put("memberCode",rs.getString("member_code"));
+                    row.put("checkedAtUtc",rs.getTimestamp("checked_at_utc").toInstant().toString());
+                    row.put("attendanceDate",rs.getDate("attendance_date").toLocalDate().toString());
+                    row.put("checkInMethod",rs.getString("check_in_method"));
+                    row.put("recordedBy",rs.getString("recorded_by"));
+                    row.put("terminalName",rs.getString("terminal_name"));
+                    row.put("status","APROBADO");
+                    return row;
+                }).list();
     }
 
     @Transactional(readOnly = true)
-    public String exportAttendanceCsv(LocalDate from, LocalDate to, String query, String method, String status) {
-        var page = queryAttendanceAgenda(from, to, query, method, status, 0, 500);
-        StringWriter writer = new StringWriter();
-        writer.write("Fecha,Hora_UTC,Socio,Codigo_Socio,DNI_Enmascarado,Metodo,Terminal,Estado,Detalles\n");
+    public AgendaPageResponse queryAttendanceAgenda(LocalDate from, LocalDate to, String query,
+            String method, String status, int page, int size,
+            com.gymvip.security.TenantScopeResolver.OperationalScope selected) {
+        int safePage=Math.max(0,page), safeSize=Math.clamp(size,1,100);
+        LocalDate today=LocalDate.now(clock.withZone(ZoneId.of("America/Lima")));
+        LocalDate start=from==null ? today.minusDays(7) : from, end=to==null ? today : to;
+        if (end.isBefore(start)) throw new IllegalArgumentException("El fin no puede ser anterior al inicio.");
+        var items=agendaQuery("SELECT * FROM scoped WHERE attendance_date BETWEEN :from AND :to ORDER BY checked_at_utc DESC,id LIMIT :lim OFFSET :off",
+                selected,null,query,method,status).param("from",start).param("to",end)
+                .param("lim",safeSize).param("off",(long)safePage*safeSize)
+                .query((rs,n) -> new AgendaItemDto(rs.getObject("id",UUID.class),rs.getObject("client_id",UUID.class),
+                    rs.getString("member_code"),rs.getString("first_name") == null ? "Desconocido" : rs.getString("first_name")+" "+rs.getString("last_name"),
+                    maskDni(rs.getString("document_number")),rs.getDate("attendance_date").toLocalDate(),rs.getTimestamp("checked_at_utc").toInstant(),
+                    rs.getString("check_in_method"),rs.getString("recorded_by"),rs.getObject("terminal_id",UUID.class),
+                    rs.getString("terminal_name"),rs.getString("status"),rs.getString("details"))).list();
+        long total=agendaQuery("SELECT count(*) FROM scoped WHERE attendance_date BETWEEN :from AND :to",selected,null,query,method,status)
+                .param("from",start).param("to",end).query(Long.class).single();
+        var stats=agendaQuery("""
+                SELECT count(*) FILTER (WHERE attendance_date=:today AND status='ATTENDANCE_RECORDED') AS approved,
+                       count(*) FILTER (WHERE attendance_date=:today AND status<>'ATTENDANCE_RECORDED') AS rejected,
+                       count(*) FILTER (WHERE attendance_date BETWEEN :month AND :today AND status='ATTENDANCE_RECORDED') AS monthly
+                FROM scoped
+                """,selected,null,query,method,status).param("today",today).param("month",today.withDayOfMonth(1))
+                .query((rs,n)->new AgendaStats(rs.getLong("approved"),rs.getLong("rejected"),rs.getLong("monthly"))).single();
+        return new AgendaPageResponse(items,safePage,safeSize,total,(int)Math.ceil((double)total/safeSize),stats);
+    }
 
-        for (var item : page.content()) {
-            writer.write(String.format("\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"\n",
-                    sanitizeCsv(item.attendanceDate().toString()),
-                    sanitizeCsv(item.checkedAtUtc() != null ? item.checkedAtUtc().toString() : ""),
-                    sanitizeCsv(item.memberName()),
-                    sanitizeCsv(item.memberCode()),
-                    sanitizeCsv(item.documentNumber() != null ? item.documentNumber() : ""),
-                    sanitizeCsv(item.checkInMethod()),
-                    sanitizeCsv(item.terminalName()),
-                    sanitizeCsv(item.status()),
-                    sanitizeCsv(item.details())
-            ));
-        }
-
+    @Transactional(readOnly = true)
+    public String exportAttendanceCsv(LocalDate from,LocalDate to,String query,String method,String status,
+            com.gymvip.security.TenantScopeResolver.OperationalScope selected) {
+        StringWriter writer=new StringWriter();
+        writer.write("Fecha,Hora_Lima,Socio,Codigo_Socio,DNI_Enmascarado,Metodo,Terminal,Estado,Detalles\n");
+        int page=0;
+        AgendaPageResponse result;
+        do {
+            result=queryAttendanceAgenda(from,to,query,method,status,page++,100,selected);
+            for (var item:result.content()) {
+                String[] values={item.attendanceDate().toString(),item.checkedAtUtc().atZone(ZoneId.of("America/Lima")).toLocalTime().toString(),
+                    item.memberName(),item.memberCode(),item.documentNumber(),item.checkInMethod(),item.terminalName(),item.status(),item.details()};
+                writer.write(Arrays.stream(values).map(v->"\""+sanitizeCsv(v==null ? "" : v)+"\"").collect(java.util.stream.Collectors.joining(","))+"\n");
+            }
+        } while(page<result.totalPages());
         return writer.toString();
     }
 

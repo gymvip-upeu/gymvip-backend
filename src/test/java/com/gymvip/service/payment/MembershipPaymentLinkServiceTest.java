@@ -22,7 +22,8 @@ class MembershipPaymentLinkServiceTest {
     private final TransactionTemplate transactions = mock(TransactionTemplate.class);
     private final ObjectMapper mapper = new ObjectMapper();
     private final MembershipPaymentLinkService service = new MembershipPaymentLinkService(
-            jdbc, memberships, culqi, mapper, Clock.systemUTC(), transactions);
+            jdbc, memberships, culqi, mapper, Clock.systemUTC(), transactions,
+            mock(com.gymvip.features.payments.application.MembershipFinancialService.class));
 
     @Test void unconfiguredProviderNeverCreatesAPendingLink() {
         assertThrows(IllegalStateException.class, () -> service.create(null, "staff@gymvip.pe"));

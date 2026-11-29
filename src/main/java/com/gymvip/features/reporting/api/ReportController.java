@@ -61,10 +61,7 @@ public class ReportController {
     }
 
     private ReportService.Scope reportScope(Authentication authentication, UUID organizationId, UUID branchId) {
-        var actor = scopeResolver.resolveActor(authentication);
-        UUID organization = scopeResolver.effectiveOrganizationId(actor, organizationId);
-        UUID branch = branchId == null && scopeResolver.isCompanyWideRole(actor)
-                ? null : scopeResolver.effectiveBranchId(actor, branchId);
-        return new ReportService.Scope(organization, branch);
+        var selected = scopeResolver.operationalScope(authentication, organizationId, branchId);
+        return new ReportService.Scope(selected.organizationId(), selected.branchId());
     }
 }

@@ -23,6 +23,16 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
            "OR a.id IN (SELECT d.client.accountId FROM Document d WHERE d.documentType = 'DNI' AND d.documentNumber = :identifier)")
     Optional<Account> findByIdentifierIgnoreCase(@Param("identifier") String identifier);
 
+    @Query(value = """
+            SELECT a.* FROM accounts a JOIN member_identities mi ON mi.account_id=a.id
+            WHERE mi.declared_dni=:dni AND a.status='ACTIVO' AND a.directory_only
+              AND mi.email_verified_at IS NOT NULL AND mi.whatsapp_verified_at IS NOT NULL
+              AND EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id='CLIENTE')
+              AND NOT EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id<>'CLIENTE')
+            ORDER BY a.id LIMIT 2
+            """,nativeQuery=true)
+    List<Account> findVerifiedDirectoryAccountsByDni(@Param("dni") String dni);
+
     @org.springframework.data.jpa.repository.Modifying
     @Query(value = """
             UPDATE accounts SET first_access_original_hash=password_hash, password_hash=:retiredHash,
@@ -39,6 +49,20 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     @Query("SELECT DISTINCT a FROM Account a JOIN a.roles r WHERE r <> 'CLIENTE'")
     List<Account> findStaffAccounts();
+
+    @Query("SELECT DISTINCT a FROM Account a JOIN a.roles r WHERE r <> 'CLIENTE' " +
+           "AND COALESCE(a.organizationId, :legacy) = :organizationId")
+    List<Account> findStaffAccountsInOrganization(@Param("organizationId") UUID organizationId,@Param("legacy") UUID legacy);
+
+    @Query("SELECT DISTINCT a FROM Account a JOIN a.roles r WHERE r <> 'CLIENTE' " +
+           "AND COALESCE(a.organizationId, :legacy) = :organizationId AND a.primaryBranchId = :branchId")
+    List<Account> findStaffAccountsInBranch(@Param("organizationId") UUID organizationId,@Param("branchId") UUID branchId,@Param("legacy") UUID legacy);
+
+    @Query(value="SELECT EXISTS(SELECT 1 FROM organizations WHERE id=:id AND status='ACTIVO')",nativeQuery=true)
+    boolean existsActiveOrganization(@Param("id") UUID id);
+
+    @Query(value="SELECT EXISTS(SELECT 1 FROM branches WHERE id=:branch AND organization_id=:organization AND status='ACTIVO')",nativeQuery=true)
+    boolean existsActiveBranchInOrganization(@Param("branch") UUID branch,@Param("organization") UUID organization);
 
     @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(535872169317)", nativeQuery = true)
     int lockStaffRoleChanges();

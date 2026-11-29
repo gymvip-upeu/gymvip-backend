@@ -55,11 +55,14 @@ class OperationalRolePolicyTest {
     }
 
     @Test
-    void platformSupportCanDiagnoseButCannotReadCompanyOperations() {
-        var roles = Set.of("SOPORTE_PLATAFORMA");
-        assertTrue(PermissionCatalog.hasPermission(roles, "integrations.read"));
-        for (var permission : Set.of("platform.manage", "employees.read", "reports.read", "incidents.read", "payments.read", "integrations.test")) {
-            assertFalse(PermissionCatalog.hasPermission(roles, permission));
+    void onlySuperAdminCanReadOrTestTechnicalIntegrations() {
+        for (var role : PermissionCatalog.allRoleDefinitions()) {
+            boolean superAdmin = role.code().equals("SUPER_ADMIN");
+            assertEquals(superAdmin, PermissionCatalog.hasPermission(Set.of(role.code()), "integrations.read"), role.code());
+            assertEquals(superAdmin, PermissionCatalog.hasPermission(Set.of(role.code()), "integrations.test"), role.code());
+        }
+        for (String role : Set.of("ADMIN", "GERENTE", "AUDITOR")) {
+            assertFalse(PermissionCatalog.hasPermission(Set.of(role), "integrations.read"), role);
         }
     }
 
