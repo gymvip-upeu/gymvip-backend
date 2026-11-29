@@ -33,7 +33,6 @@ public class MembershipFinancialService {
         }
         BigDecimal commission=rate==null?null:charged.multiply(rate).setScale(2,RoundingMode.HALF_UP);
         BigDecimal net=commission==null || gatewayFee==null?null:charged.subtract(commission).subtract(gatewayFee);
-        if (net!=null && net.signum()<0) throw new IllegalArgumentException("Los costes superan el importe cobrado.");
         return new Breakdown(listed,charged,listed.subtract(charged),rate,commission,gatewayFee,net);
     }
     @Transactional
@@ -130,12 +129,13 @@ public class MembershipFinancialService {
     public static void validateVerifiedCharge(String reference,BigDecimal amount,com.fasterxml.jackson.databind.JsonNode charge) {
         if (charge==null || reference==null || !reference.equals(charge.path("id").asText()) ||
                 !"PEN".equals(charge.path("currency_code").asText(charge.path("currency").asText())) ||
-                charge.path("amount").asLong(-1)!=amount.movePointRight(2).longValueExact()) {
+                !charge.path("amount").isIntegralNumber() || charge.path("amount").asLong(-1)!=amount.movePointRight(2).longValueExact()) {
             throw new ConflictException("El cargo no coincide con el pago registrado.");
         }
     }
     @Transactional
     public void captureVerifiedCharge(UUID payment,com.fasterxml.jackson.databind.JsonNode charge) {
+        record(payment);
         var row=jdbc.queryForList("SELECT * FROM membership_financials WHERE payment_id=? FOR UPDATE",payment)
                 .stream().findFirst().orElseThrow(()->new ResourceNotFoundException("Pago no encontrado."));
         String reference=jdbc.queryForObject("SELECT external_reference FROM payment_records WHERE id=?",String.class,payment);
@@ -143,11 +143,11 @@ public class MembershipFinancialService {
         if (row.get("gateway_fee_pen")!=null || !charge.path("fee_details").isArray() || charge.path("fee_details").isEmpty()) return;
         long cents=0;
         for (var fee:charge.path("fee_details")) {
-            if (!"PEN".equals(fee.path("currency_code").asText()) || !fee.path("total_amount").canConvertToLong() ||
+            if (!"PEN".equals(fee.path("currency_code").asText()) || (!fee.path("total_amount").isIntegralNumber() || !fee.path("total_amount").canConvertToLong()) ||
                     fee.path("total_amount").asLong()<0) return;
             cents=Math.addExact(cents,fee.path("total_amount").asLong());
         }
-        if (!charge.path("net_amount").canConvertToLong() ||
+        if (!charge.path("net_amount").isIntegralNumber() || !charge.path("net_amount").canConvertToLong() || charge.path("net_amount").asLong()<0 || cents>charge.path("amount").asLong() ||
                 charge.path("amount").asLong()-charge.path("net_amount").asLong()!=cents) return;
         BigDecimal total=BigDecimal.valueOf(cents,2);
         var result=calculate((BigDecimal)row.get("listed_amount_pen"),(BigDecimal)row.get("paid_amount_pen"),
@@ -180,6 +180,7 @@ public class MembershipFinancialService {
             throw new ConflictException("La devolución requiere conciliación del medio de pago.");
         if ("CULQI".equals(row.get("payment_method"))) {
             var charge=verifiedCharge(payment,row);
+            if (!charge.path("amount_refunded").isIntegralNumber()) throw new ConflictException("Culqi todavía no confirma el importe de devolución.");
             BigDecimal confirmed=BigDecimal.valueOf(charge.path("amount_refunded").asLong(-1),2);
             BigDecimal cumulative=((BigDecimal)row.get("refunded_amount_pen")).add(amount);
             if (confirmed.compareTo(cumulative)<0) throw new ConflictException("Culqi todavía no confirma esa devolución.");

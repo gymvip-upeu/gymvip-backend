@@ -139,6 +139,16 @@ public class SaasPlatformRepository {
         UUID planId = (UUID) plan.get("id");
         int effBranches = maxBranches != null && maxBranches > 0 ? maxBranches : ((Number) plan.get("max_branches")).intValue();
         int effUsers = maxUsers != null && maxUsers > 0 ? maxUsers : ((Number) plan.get("max_users")).intValue();
+        var current=jdbc.queryForList("SELECT max_branches,max_users FROM saas_licenses WHERE organization_id=? FOR UPDATE",organizationId);
+        if (!current.isEmpty()) {
+            int acceptedBranches=((Number)current.getFirst().get("max_branches")).intValue();
+            int acceptedUsers=((Number)current.getFirst().get("max_users")).intValue();
+            if (maxBranches!=null && maxBranches!=acceptedBranches || maxUsers!=null && maxUsers!=acceptedUsers) {
+                throw new ConflictException("Los límites existentes requieren un reajuste comercial aceptado por la empresa.");
+            }
+            effBranches=acceptedBranches;
+            effUsers=acceptedUsers;
+        }
         LocalDate effExpires = expiresAt != null ? expiresAt : LocalDate.now().plusDays("TRIAL".equals(normStatus) ? 14 : 30);
 
         jdbc.update(
@@ -190,7 +200,8 @@ public class SaasPlatformRepository {
         StringBuilder sql = new StringBuilder(
                 "SELECT c.id, c.organization_id, o.name AS organization_name, c.operation_type, c.source_operation_id, c.source_reference, " +
                         "c.payment_status, c.gross_amount_pen, c.gateway_fee_pen, c.platform_commission_pen, c.gym_net_amount_pen, " +
-                        "c.ledger_status, c.settled_period, c.notes, c.created_at_utc, c.updated_at_utc " +
+                        "c.ledger_status, c.settled_period, c.notes, c.created_at_utc, c.updated_at_utc, " +
+                        "GREATEST(0,c.platform_commission_pen-COALESCE((SELECT SUM(r.platform_commission_pen) FROM commission_ledger r WHERE r.operation_type='MEMBERSHIP_REFUND' AND r.source_reference=c.source_operation_id::text),0)) AS collectible_amount_pen " +
                         "FROM commission_ledger c JOIN organizations o ON o.id = c.organization_id WHERE 1=1 "
         );
         if (organizationId != null) {
@@ -209,61 +220,17 @@ public class SaasPlatformRepository {
     public Map<String, Object> recordSettledCommission(UUID organizationId, String operationType, UUID sourceOperationId,
                                                        String sourceReference, String paymentStatus,
                                                        BigDecimal grossAmountPen, String settledPeriod, String notes) {
-        String op = operationType != null ? operationType.trim().toUpperCase(Locale.ROOT) : "MEMBERSHIP";
-        List<Map<String, Object>> existing = jdbc.queryForList(
-                "SELECT id FROM commission_ledger WHERE operation_type = ? AND source_operation_id = ?",
-                op, sourceOperationId
-        );
-        if (!existing.isEmpty()) {
-            return camelizeMap(jdbc.queryForMap(
-                    "SELECT id, organization_id, operation_type, source_operation_id, source_reference, payment_status, gross_amount_pen, gateway_fee_pen, platform_commission_pen, gym_net_amount_pen, ledger_status, settled_period, notes FROM commission_ledger WHERE id = ?",
-                    existing.get(0).get("id")
-            ));
-        }
-
-        List<Map<String, Object>> rules = jdbc.queryForList(
-                "SELECT id, commission_type, percentage_rate, fixed_fee_pen, gateway_passthrough_pct " +
-                        "FROM commission_rules WHERE is_active = TRUE AND UPPER(operation_type) = UPPER(?) " +
-                        "AND (organization_id = ? OR organization_id IS NULL) " +
-                        "ORDER BY CASE WHEN organization_id IS NOT NULL THEN 0 ELSE 1 END, created_at DESC LIMIT 1",
-                op, organizationId
-        );
-        UUID ruleId = null;
-        String commType = "PERCENTAGE";
-        BigDecimal rate = new BigDecimal("0.0300");
-        BigDecimal fixed = BigDecimal.ZERO;
-        BigDecimal gwPct = new BigDecimal("0.0344");
-        if (!rules.isEmpty()) {
-            Map<String, Object> r = rules.get(0);
-            ruleId = (UUID) r.get("id");
-            commType = String.valueOf(r.get("commission_type"));
-            rate = new BigDecimal(String.valueOf(r.get("percentage_rate")));
-            fixed = new BigDecimal(String.valueOf(r.get("fixed_fee_pen")));
-            gwPct = new BigDecimal(String.valueOf(r.get("gateway_passthrough_pct")));
-        }
-
-        SaasCalculations.CommissionBreakdown breakdown = SaasCalculations.calculateCommission(
-                grossAmountPen, paymentStatus, commType, rate, fixed, gwPct
-        );
-
-        UUID id = UUID.randomUUID();
-        String period = settledPeriod != null && !settledPeriod.isBlank() ? settledPeriod : YearMonth.now().toString();
-        jdbc.update(
-                "INSERT INTO commission_ledger (id, organization_id, operation_type, source_operation_id, source_reference, payment_status, gross_amount_pen, gateway_fee_pen, platform_commission_pen, gym_net_amount_pen, applied_rule_id, ledger_status, settled_period, notes) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CALCULADA', ?, ?)",
-                id, organizationId, op, sourceOperationId, sourceReference, paymentStatus.trim().toUpperCase(Locale.ROOT),
-                breakdown.grossAmountPen(), breakdown.gatewayFeePen(), breakdown.platformCommissionPen(), breakdown.gymNetAmountPen(),
-                ruleId, period, notes
-        );
-        return camelizeMap(jdbc.queryForMap(
-                "SELECT id, organization_id, operation_type, source_operation_id, source_reference, payment_status, gross_amount_pen, gateway_fee_pen, platform_commission_pen, gym_net_amount_pen, ledger_status, settled_period, notes FROM commission_ledger WHERE id = ?",
-                id
-        ));
+        throw new ConflictException("El libro se genera únicamente desde operaciones verificadas. Usa el simulador para estimaciones sin registro financiero.");
     }
 
     @Transactional
     public Map<String, Object> updateCommissionLedgerStatus(UUID id, String newStatus, String notes) {
         String norm = normalizeInSet(newStatus, VALID_LEDGER_STATUSES, "Estado de liquidación inválido: " + newStatus);
+        if ("COBRADA".equals(norm)) {
+            throw new ConflictException("Registra el cobro con importe, referencia y fecha en el flujo de conciliación.");
+        }
+        boolean collected=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM commission_collection_evidence WHERE ledger_id=?)",Boolean.class,id));
+        if (collected) throw new ConflictException("Una comisión cobrada conserva su evidencia y no admite reetiquetado.");
         boolean verifiedMembership = Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM commission_ledger l JOIN membership_financials f ON f.payment_id=l.source_operation_id
                 WHERE l.id=? AND l.operation_type='MEMBERSHIP')
@@ -308,7 +275,7 @@ public class SaasPlatformRepository {
                 id, tracking, businessName.trim(), commercialName, ruc.trim(), city.trim(), district.trim(),
                 address, contactName.trim(), contactEmail.trim().toLowerCase(Locale.ROOT), contactPhone.trim(),
                 Math.max(1, branchesCount), Math.max(1, estimatedMembers), normPlan, message,
-                legalVersion != null && !legalVersion.isBlank() ? legalVersion : "v2.0-2026"
+                legalVersion != null && !legalVersion.isBlank() ? legalVersion : "v2.1-2026-11-29"
         );
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);
