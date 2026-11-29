@@ -129,11 +129,11 @@ public final class PermissionCatalog {
     private static final Set<String> CORP_ADMIN_PERMS = union(MANAGER_BRANCH_PERMS, Set.of(
             "members.import", "plans.manage", "payments.refund", "employees.create",
             "employees.assign_role", "employees.inactivate", "branches.manage",
-            "integrations.read", "integrations.test", "security.roles.manage", "training.exercises.publish"
+            "security.roles.manage", "training.exercises.publish"
     ));
 
     private static final Set<String> SUPER_ADMIN_PERMS = union(CORP_ADMIN_PERMS, Set.of(
-            "platform.manage", "security.permissions.manage"
+            "platform.manage", "security.permissions.manage", "integrations.read", "integrations.test"
     ));
 
     private static final Set<String> CLIENT_PERMS = Set.of(
@@ -153,15 +153,15 @@ public final class PermissionCatalog {
                 "Responsable global del producto SaaS GYM VIP, empresas contratantes, políticas de seguridad e infraestructura.",
                 true, true, SUPER_ADMIN_PERMS);
         register("SOPORTE_PLATAFORMA", "Soporte de Plataforma", "PLATFORM",
-                "Consulta el estado de la infraestructura y de las integraciones sin acceso a datos de empresas.",
-                true, true, Set.of("integrations.read", "preferences.manage"));
+                "Atiende consultas de servicio autorizadas sin acceso al diagnóstico técnico de plataforma.",
+                true, true, Set.of("preferences.manage"));
 
         register("ADMIN_EMPRESA", "Administrador de Empresa", "ORGANIZATION",
                 "Administrador general de la empresa o cadena de gimnasios contratante.",
                 true, true, CORP_ADMIN_PERMS);
         register("GERENTE_GENERAL", "Gerente General", "ORGANIZATION",
                 "Dirección ejecutiva y financiera multi-sede.",
-                false, true, union(MANAGER_BRANCH_PERMS, Set.of("plans.manage", "employees.create", "employees.assign_role", "employees.inactivate", "branches.manage", "integrations.read", "training.exercises.publish")));
+                false, true, union(MANAGER_BRANCH_PERMS, Set.of("plans.manage", "employees.create", "employees.assign_role", "employees.inactivate", "branches.manage", "training.exercises.publish")));
         register("AUDITOR_EMPRESA", "Auditor Empresarial", "ORGANIZATION",
                 "Consulta de operaciones y finanzas y cierre motivado de incidencias.",
                 false, true, AUDITOR_PERMS);
@@ -210,7 +210,7 @@ public final class PermissionCatalog {
                 true, true, CORP_ADMIN_PERMS);
         register("GERENTE", "Gerente (Legacy)", "ORGANIZATION",
                 "Rol gerencial heredado equivalente a GERENTE_GENERAL.",
-                false, true, union(MANAGER_BRANCH_PERMS, Set.of("plans.manage", "employees.create", "employees.assign_role", "employees.inactivate", "branches.manage", "integrations.read", "training.exercises.publish")));
+                false, true, union(MANAGER_BRANCH_PERMS, Set.of("plans.manage", "employees.create", "employees.assign_role", "employees.inactivate", "branches.manage", "training.exercises.publish")));
         register("AUDITOR", "Auditor (Legacy)", "ORGANIZATION",
                 "Rol auditor heredado equivalente a AUDITOR_EMPRESA.",
                 false, true, AUDITOR_PERMS);

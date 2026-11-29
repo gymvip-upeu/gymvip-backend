@@ -87,6 +87,7 @@ public class HealthController {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body);
     }
 
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('SUPER_ADMIN')")
     @GetMapping({"/api/v1/system/status", "/system/status"})
     public ResponseEntity<Map<String, Object>> systemStatus() {
         Map<String, Object> body = new LinkedHashMap<>();

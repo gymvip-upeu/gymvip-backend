@@ -33,14 +33,17 @@ public class MembershipPaymentLinkService {
     private final ObjectMapper mapper;
     private final Clock clock;
     private final TransactionTemplate transactions;
+    private final com.gymvip.features.payments.application.MembershipFinancialService financials;
 
     public boolean available() { return culqi.configured(); }
     public String mode() { return culqi.mode(); }
 
     public MembershipPaymentLinkService(JdbcTemplate jdbc, MembershipServiceImpl memberships,
-                                        CulqiClient culqi, ObjectMapper mapper, Clock clock, TransactionTemplate transactions) {
+                                        CulqiClient culqi, ObjectMapper mapper, Clock clock, TransactionTemplate transactions,
+                                        com.gymvip.features.payments.application.MembershipFinancialService financials) {
         this.jdbc = jdbc; this.memberships = memberships; this.culqi = culqi; this.mapper = mapper; this.clock = clock;
         this.transactions = transactions;
+        this.financials = financials;
     }
 
     @Transactional
@@ -130,7 +133,12 @@ public class MembershipPaymentLinkService {
         Pending pending = matching.getFirst();
         if (!"PEN".equals(charge.path("currency_code").asText()) ||
                 charge.path("amount").asInt(-1) != pending.amountPen().movePointRight(2).intValueExact()) return;
-        transactions.executeWithoutResult(ignored -> finalizeVerified(pending.id(), chargeId));
+        JsonNode verifiedCharge=charge;
+        transactions.executeWithoutResult(ignored -> {
+            finalizeVerified(pending.id(), chargeId);
+            UUID payment=jdbc.queryForObject("SELECT sale_payment_id FROM membership_payment_links WHERE id=?",UUID.class,pending.id());
+            if (payment!=null) financials.captureVerifiedCharge(payment,verifiedCharge);
+        });
     }
 
     public void finalizeVerified(UUID id, String chargeId) {

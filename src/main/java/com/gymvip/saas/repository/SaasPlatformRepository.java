@@ -66,10 +66,10 @@ public class SaasPlatformRepository {
 
         Map<String, Object> commissionSummary = jdbc.queryForMap(
                 "SELECT " +
-                        "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN gross_amount_pen ELSE 0 END), 0) AS gyms_gross_volume_pen, " +
-                        "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN gateway_fee_pen ELSE 0 END), 0) AS gateway_fees_pen, " +
-                        "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN platform_commission_pen ELSE 0 END), 0) AS platform_commissions_pen, " +
-                        "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN gym_net_amount_pen ELSE 0 END), 0) AS gyms_net_volume_pen " +
+                        "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN gross_amount_pen WHEN operation_type='MEMBERSHIP_REFUND' AND ledger_status='REEMBOLSADA' THEN -gross_amount_pen ELSE 0 END), 0) AS gyms_gross_volume_pen, " +
+                        "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN gateway_fee_pen WHEN operation_type='MEMBERSHIP_REFUND' AND ledger_status='REEMBOLSADA' THEN -gateway_fee_pen ELSE 0 END), 0) AS gateway_fees_pen, " +
+                        "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN platform_commission_pen WHEN operation_type='MEMBERSHIP_REFUND' AND ledger_status='REEMBOLSADA' THEN -platform_commission_pen ELSE 0 END), 0) AS platform_commissions_pen, " +
+                        "COALESCE(SUM(CASE WHEN ledger_status IN ('CALCULADA','FACTURADA','COBRADA') THEN gym_net_amount_pen WHEN operation_type='MEMBERSHIP_REFUND' AND ledger_status='REEMBOLSADA' THEN -gym_net_amount_pen ELSE 0 END), 0) AS gyms_net_volume_pen " +
                         "FROM commission_ledger"
         );
 
@@ -264,6 +264,17 @@ public class SaasPlatformRepository {
     @Transactional
     public Map<String, Object> updateCommissionLedgerStatus(UUID id, String newStatus, String notes) {
         String norm = normalizeInSet(newStatus, VALID_LEDGER_STATUSES, "Estado de liquidación inválido: " + newStatus);
+        boolean verifiedMembership = Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM commission_ledger l JOIN membership_financials f ON f.payment_id=l.source_operation_id
+                WHERE l.id=? AND l.operation_type='MEMBERSHIP')
+            """,Boolean.class,id));
+        if (verifiedMembership && Set.of("ANULADA","REEMBOLSADA").contains(norm)) {
+            throw new ConflictException("Registra una devolución verificada para generar su contrapartida.");
+        }
+        boolean reversal = Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM commission_ledger WHERE id=? AND operation_type='MEMBERSHIP_REFUND')",Boolean.class,id));
+        if (reversal) throw new ConflictException("Una contrapartida de devolución no admite reetiquetado.");
+
         jdbc.update(
                 "UPDATE commission_ledger SET ledger_status = ?, notes = COALESCE(?, notes), updated_at_utc = NOW() WHERE id = ?",
                 norm, notes, id

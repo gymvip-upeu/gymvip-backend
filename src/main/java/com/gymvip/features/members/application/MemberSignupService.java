@@ -23,7 +23,7 @@ import java.util.UUID;
 
 @Service
 public class MemberSignupService {
-    private static final String TERMS_VERSION = "v1.0";
+    private static final String TERMS_VERSION = "v2.1-2026-11-29";
     private static final int EXPIRATION_MINUTES = 10;
     private static final int MAX_ATTEMPTS = 5;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -60,6 +60,10 @@ public class MemberSignupService {
                 || request.birthDate().isBefore(today.minusYears(120))) {
             throw new IllegalArgumentException("Confirma los términos y registra una fecha de nacimiento válida de una persona mayor de edad.");
         }
+        String acceptedVersion=request.termsVersion()==null?"v1.0":request.termsVersion();
+        if (!java.util.Set.of("v1.0",TERMS_VERSION).contains(acceptedVersion)) {
+            throw new IllegalArgumentException("Revisa la versión vigente de los términos.");
+        }
         String email = request.email().strip().toLowerCase(Locale.ROOT);
         if (email.endsWith(".local") || email.endsWith(".invalid")) {
             throw new IllegalArgumentException("Usa un correo al que tengas acceso.");
@@ -89,10 +93,10 @@ public class MemberSignupService {
             if (hourly >= 3 || connection >= 40) throw new TooManyRequestsException("Intenta el registro más tarde.", 3600);
             jdbc.update("""
                 INSERT INTO member_signup_challenges
-                    (id,email,phone,ip_key,first_name,last_name,dni,birth_date,email_hash,whatsapp_hash,expires_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,NOW()+ (? * INTERVAL '1 minute'))
+                    (id,email,phone,ip_key,first_name,last_name,dni,birth_date,email_hash,whatsapp_hash,expires_at,terms_version)
+                VALUES (?,?,?,?,?,?,?,?,?,?,NOW()+ (? * INTERVAL '1 minute'),?)
                 """, id, email, request.phone(), ipKey, request.firstName().strip(), request.lastName().strip(),
-                    request.dni(), request.birthDate(), passwords.encode(emailCode), passwords.encode(phoneCode), EXPIRATION_MINUTES);
+                    request.dni(), request.birthDate(), passwords.encode(emailCode), passwords.encode(phoneCode), EXPIRATION_MINUTES,acceptedVersion);
         });
 
         boolean emailSent = comms.sendAccountSecurityEmail(email, "Verifica tu correo en GYM VIP", "member_signup_code",
@@ -169,7 +173,7 @@ public class MemberSignupService {
             jdbc.update("""
                 INSERT INTO member_identities(account_id,declared_dni,birth_date,email_verified_at,whatsapp_verified_at,terms_version,consented_at)
                 VALUES (?,?,?,NOW(),NOW(),?,?)
-                """, accountId, row.get("dni"), row.get("birth_date"), TERMS_VERSION, row.get("created_at"));
+                """, accountId, row.get("dni"), row.get("birth_date"), row.get("terms_version"), row.get("created_at"));
         } else {
             var current = account.getFirst();
             if (!Boolean.TRUE.equals(current.get("directory_only")) || !Boolean.TRUE.equals(current.get("must_change_password"))
