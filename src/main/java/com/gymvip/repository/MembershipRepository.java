@@ -97,6 +97,22 @@ public class MembershipRepository {
         }
         return snapshot;
     }
+    public void requirePlanOwnership(UUID clientId, UUID planId) {
+        Boolean allowed = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM plans p JOIN clients c ON c.id=?
+                    LEFT JOIN accounts a ON a.id=c.account_id LEFT JOIN branches b ON b.id=c.branch_id
+                    WHERE p.id=? AND (
+                        p.organization_id=COALESCE(b.organization_id,a.organization_id,CAST(? AS uuid))
+                        OR (p.organization_id IS NULL AND EXISTS (
+                            SELECT 1 FROM memberships m JOIN plan_versions pv ON pv.id=m.plan_version_id
+                            WHERE m.client_id=c.id AND pv.plan_id=p.id AND m.status<>'CANCELADA'))
+                    )
+                )
+                """,Boolean.class,clientId,planId,com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID);
+        if (!Boolean.TRUE.equals(allowed)) throw new org.springframework.security.access.AccessDeniedException(
+                "El plan no pertenece a la empresa del socio. Revisa la atribución del catálogo.");
+    }
     public void createContract(UUID id, UUID client, UUID version, LocalDate start, LocalDate end) {
         jdbc.update("INSERT INTO memberships(id,client_id,plan_version_id,start_date,end_date,status) VALUES (?,?,?,?,?,'VIGENTE')",
                 id, client, version, start, end);

@@ -142,6 +142,8 @@ public class MembershipPaymentLinkService {
     }
 
     public void finalizeVerified(UUID id, String chargeId) {
+        // Same lock order as first-purchase creation/recovery: account before payment link.
+        jdbc.queryForList("SELECT a.id FROM accounts a JOIN directory_membership_intents i ON i.account_id=a.id WHERE i.payment_link_id=? FOR UPDATE OF a",id);
         Pending pending = jdbc.query("""
             SELECT id,client_id,plan_id,operation,amount_pen,provider_link_id,created_by_email,status,expires_at_utc
             FROM membership_payment_links WHERE id=? FOR UPDATE
@@ -150,9 +152,19 @@ public class MembershipPaymentLinkService {
                 r.getString(7),r.getString(8),r.getTimestamp(9).toInstant()), id).stream().findFirst()
                 .orElseThrow(()->new ResourceNotFoundException("Enlace no encontrado."));
         if ("PAID".equals(pending.status())) return;
-        if (!"PENDING".equals(pending.status()) && !"REVIEW".equals(pending.status())) return;
-        var quote = memberships.quote(new MembershipQuoteRequest(pending.clientId(), pending.planId(), pending.operation()));
-        if (quote.pricePen().compareTo(pending.amountPen()) != 0) {
+        if (!"PENDING".equals(pending.status()) && !"REVIEW".equals(pending.status())) {
+            jdbc.update("UPDATE membership_payment_links SET status='REVIEW',provider_transaction_id=?,updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",chargeId,id);
+            return;
+        }
+        com.gymvip.features.memberships.dto.MembershipQuoteResponse quote;
+        try {
+            quote=memberships.quote(new MembershipQuoteRequest(pending.clientId(),pending.planId(),pending.operation()));
+        } catch (com.gymvip.exception.InvalidPlanException | com.gymvip.exception.ConflictException | com.gymvip.exception.ResourceNotFoundException | org.springframework.security.access.AccessDeniedException changedContract) {
+            jdbc.update("UPDATE membership_payment_links SET status='REVIEW',provider_transaction_id=?,updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",chargeId,id);
+            return;
+        }
+        var acceptedVersions=jdbc.queryForList("SELECT plan_version_id FROM directory_membership_intents WHERE payment_link_id=?",UUID.class,id);
+        if ((!acceptedVersions.isEmpty() && !acceptedVersions.getFirst().equals(quote.planVersionId())) || quote.pricePen().compareTo(pending.amountPen()) != 0) {
             jdbc.update("UPDATE membership_payment_links SET status='REVIEW', provider_transaction_id=?,updated_at_utc=CURRENT_TIMESTAMP WHERE id=?", chargeId, id);
             return;
         }
@@ -162,6 +174,11 @@ public class MembershipPaymentLinkService {
         jdbc.update("""
             UPDATE membership_payment_links SET status='PAID',provider_transaction_id=?,sale_payment_id=?,updated_at_utc=CURRENT_TIMESTAMP WHERE id=?
         """, chargeId, sale.paymentId(), id);
+        jdbc.update("""
+            UPDATE accounts SET directory_only=FALSE,updated_at=CURRENT_TIMESTAMP
+            WHERE id IN (SELECT account_id FROM directory_membership_intents WHERE payment_link_id=?)
+            """,id);
+        jdbc.update("UPDATE directory_membership_intents SET activated_at=COALESCE(activated_at,NOW()) WHERE payment_link_id=?",id);
     }
 
     private String firstNonBlank(String... values) {

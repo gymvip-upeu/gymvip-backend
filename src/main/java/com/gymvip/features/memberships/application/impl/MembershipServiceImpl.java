@@ -46,6 +46,7 @@ public class MembershipServiceImpl implements MembershipService {
     private MembershipQuoteResponse buildQuote(MembershipQuoteRequest request, boolean lock) {
         if (!"ACTIVO".equals(repository.clientStatus(request.clientId(), lock)))
             throw new IllegalArgumentException("El cliente está inactivo.");
+        repository.requirePlanOwnership(request.clientId(),request.planId());
         var contract = repository.contract(request.clientId()).orElse(null);
         if (request.operation() == MembershipQuoteRequest.Operation.ENROLL && contract != null && !"CANCELADA".equals(contract.status()))
             throw new ConflictException("El cliente ya tiene contrato. Utilice renovar.");
