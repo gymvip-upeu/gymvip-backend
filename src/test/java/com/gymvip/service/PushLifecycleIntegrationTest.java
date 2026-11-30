@@ -54,7 +54,27 @@ class PushLifecycleIntegrationTest {
     private void process(FirebaseMessaging messaging) {
         ObjectProvider<FirebaseMessaging> provider=mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(messaging);
-        new TransactionTemplate(transactions).executeWithoutResult(status->new PushOutboxWorker(jdbc,provider,true).process());
+        new TransactionTemplate(transactions).executeWithoutResult(status->new PushOutboxWorker(jdbc,provider,true,transactions).process());
+    }
+    @Test void providerCallIsOutsideTransactionAndClaimIsVisibleToAnotherWorker() throws Exception {
+        var a=member();String device="qa-outside-transaction";
+        workspace.registerDeviceToken(a.client(),token(device),a.session());UUID job=queue(a,device);
+        var messaging=mock(FirebaseMessaging.class);
+        when(messaging.send(any())).thenAnswer(call->{
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            assertEquals("PROCESSING",jdbc.queryForObject("SELECT status FROM notification_outbox WHERE id=?",String.class,job));
+            var other=mock(FirebaseMessaging.class);process(other);verifyNoInteractions(other);
+            return "projects/qa/messages/claim";
+        });
+        process(messaging);verify(messaging,times(1)).send(any());
+        assertEquals("ACCEPTED",jdbc.queryForObject("SELECT status FROM notification_outbox WHERE id=?",String.class,job));
+    }
+    @Test void expiredProcessingClaimBecomesUnknownWithoutResending() {
+        var a=member();String device="qa-stale-claim";
+        workspace.registerDeviceToken(a.client(),token(device),a.session());UUID job=queue(a,device);
+        jdbc.update("UPDATE notification_outbox SET status='PROCESSING',push_claim_id=?,push_claimed_at_utc=CURRENT_TIMESTAMP-INTERVAL '11 minutes' WHERE id=?",UUID.randomUUID(),job);
+        var messaging=mock(FirebaseMessaging.class);process(messaging);verifyNoInteractions(messaging);
+        assertEquals("UNKNOWN",jdbc.queryForObject("SELECT status FROM notification_outbox WHERE id=?",String.class,job));
     }
     @Test void registrationIsIdempotentAndRejectsAnotherMembersSession() {
         var a=member(); var b=member(); var token=token("qa-registration");
