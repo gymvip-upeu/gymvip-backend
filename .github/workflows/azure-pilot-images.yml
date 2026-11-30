@@ -1,0 +1,55 @@
+name: Azure pilot images
+on:
+  push:
+    branches: [ACOSTA-MEJORAS-Y-ACTUALIZACIONES]
+    paths: ['.github/workflows/azure-pilot-images.yml']
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: azure-pilot-images
+  cancel-in-progress: false
+jobs:
+  build-approved-revisions:
+    if: github.repository == 'gymvip-upeu/gymvip-backend'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      REGISTRY: ${{ vars.AZURE_PILOT_REGISTRY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 22e860f75262c6be4f08d8385d524d86bb8e441b
+          path: gymvip-backend
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: gymvip-upeu/gymvip-ms-comunicaciones
+          ref: 56994012f323597cd3346056c90479f5541eb38b
+          path: gymvip-comunicaciones
+          persist-credentials: false
+      - name: Validate registry destination
+        shell: bash
+        run: |
+          test -n "$REGISTRY"
+          [[ "$REGISTRY" =~ ^gymvippilot[a-f0-9]{7}\.azurecr\.io$ ]]
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_PILOT_BUILD_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_PILOT_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_PILOT_SUBSCRIPTION_ID }}
+      - name: Authenticate registry with federated identity
+        shell: bash
+        run: |
+          az acr login --name "${REGISTRY%%.azurecr.io}"
+      - name: Build and publish approved sources
+        shell: bash
+        run: |
+          docker build --pull --label org.opencontainers.image.revision=22e860f75262c6be4f08d8385d524d86bb8e441b -t "$REGISTRY/gymvip-backend:22e860f" gymvip-backend
+          docker push "$REGISTRY/gymvip-backend:22e860f"
+          docker build --pull --label org.opencontainers.image.revision=56994012f323597cd3346056c90479f5541eb38b -t "$REGISTRY/gymvip-comunicaciones:5699401" gymvip-comunicaciones
+          docker push "$REGISTRY/gymvip-comunicaciones:5699401"
+      - name: Remove registry login
+        if: always()
+        shell: bash
+        run: docker logout "$REGISTRY" || true

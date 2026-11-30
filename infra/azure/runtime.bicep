@@ -8,6 +8,8 @@ param registryServer string
 param identityId string
 param publicConfig object
 param secretUrls object
+param externalIngress bool = true
+param ipSecurityRestrictions array = []
 @minValue(0)
 @maxValue(3)
 param minReplicas int = 0
@@ -33,10 +35,11 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
       activeRevisionsMode: 'Single'
       ingress: {
         // In an internal workload environment, this ingress is reachable only within the VNet.
-        external: true
+        external: externalIngress
         targetPort: port
         transport: 'http'
         allowInsecure: false
+        ipSecurityRestrictions: ipSecurityRestrictions
       }
       registries: [{ server: registryServer, identity: identityId }]
       secrets: [for entry in secretNames: {
