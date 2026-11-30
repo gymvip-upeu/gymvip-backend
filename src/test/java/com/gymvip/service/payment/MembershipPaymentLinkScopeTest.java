@@ -33,7 +33,7 @@ class MembershipPaymentLinkScopeTest {
         UUID id = UUID.randomUUID();
         assertThrows(ResourceNotFoundException.class, () -> service.status(id, scope));
         verify(jdbc).queryForList(anyString(), eq(UUID.class), eq(TenantScopeResolver.DEFAULT_BRANCH_ID),
-                eq(id), eq(scope.organizationId()), eq(scope.branchId()), eq(scope.branchId()));
+                eq(id), eq(scope.organizationId()), eq(scope.branchId()), eq(scope.branchId()), eq(TenantScopeResolver.DEFAULT_ORG_ID));
         verify(jdbc, never()).update(anyString(), any(Object[].class));
         verifyNoInteractions(culqi, memberships);
     }

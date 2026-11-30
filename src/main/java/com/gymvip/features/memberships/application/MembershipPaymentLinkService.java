@@ -119,8 +119,10 @@ public class MembershipPaymentLinkService {
             LEFT JOIN accounts a ON a.id=c.account_id
             JOIN branches b ON b.id=COALESCE(i.branch_id,c.branch_id,a.primary_branch_id,?::uuid)
             WHERE l.id=? AND b.organization_id=? AND (?::uuid IS NULL OR b.id=?::uuid)
+              AND (i.id IS NOT NULL OR a.id IS NULL OR COALESCE(a.organization_id,?::uuid)=b.organization_id)
             """, UUID.class, com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID,
-                id, scope.organizationId(), scope.branchId(), scope.branchId())
+                id, scope.organizationId(), scope.branchId(), scope.branchId(),
+                com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID)
                 .stream().findFirst().orElseThrow(()->new ResourceNotFoundException("Enlace no encontrado."));
         return status(id);
     }

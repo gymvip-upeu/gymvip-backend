@@ -220,7 +220,11 @@ class DirectoryPurchaseAndCollectionIntegrationTest {
         links.processEvent("evt_ci_cancelled_repeat_123");
         assertEquals("REVIEW",directory.current(member).status());
         assertFalse(directory.current(member).membershipActivated());
-        assertThrows(ConflictException.class,()->directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true)));
+        var recovered=directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true));
+        assertEquals(intent.id(),recovered.id());
+        assertEquals("REVIEW",recovered.status());
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM directory_membership_intents WHERE account_id=(SELECT id FROM accounts WHERE email=?)",Integer.class,member));
+        verify(provider,times(1)).createLink(any(),any(),any(),any());
         assertTrue(jdbc.queryForObject("SELECT directory_only FROM accounts WHERE email=?",Boolean.class,member));
     }
 

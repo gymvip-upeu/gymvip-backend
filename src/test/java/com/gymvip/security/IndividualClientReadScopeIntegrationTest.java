@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -124,7 +125,7 @@ class IndividualClientReadScopeIntegrationTest {
                     .with(user(actor).roles(role))).andExpect(status().isNotFound());
             mvc.perform(get("/api/v1/memberships/payment-links/" + ownLink).with(user(actor).roles(role))).andExpect(status().isOk());
         }
-        org.junit.jupiter.api.Assertions.assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM membership_payment_links WHERE id=?", String.class, foreignLink));
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM membership_payment_links WHERE id=?", String.class, foreignLink));
         String platform = account(company, first, "SUPER_ADMIN");
         mvc.perform(get("/api/v1/memberships/payment-links/" + foreignLink).with(user(platform).roles("SUPER_ADMIN"))).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/memberships/payment-links/" + foreignLink).param("organizationId", other.toString())
@@ -157,6 +158,19 @@ class IndividualClientReadScopeIntegrationTest {
         mvc.perform(get("/api/v1/memberships/payment-links/" + link).with(user(legacy).roles("RECEPCION"))).andExpect(status().isOk());
     }
 
+    @Test void foreignAccountWithoutAnyBranchCannotFallBackIntoTheDefaultCompany() throws Exception {
+        UUID org = TenantScopeResolver.DEFAULT_ORG_ID, branch = TenantScopeResolver.DEFAULT_BRANCH_ID;
+        jdbc.update("INSERT INTO organizations(id,code,name) VALUES (?,?,?) ON CONFLICT (id) DO NOTHING", org, org.toString(), "Legacy scope company");
+        jdbc.update("INSERT INTO branches(id,organization_id,code,name) VALUES (?,?,?,?) ON CONFLICT (id) DO NOTHING", branch, org, branch.toString(), "Legacy scope branch");
+        String member = account(other, null, "CLIENTE");
+        UUID memberId = jdbc.queryForObject("SELECT id FROM accounts WHERE email=?", UUID.class, member);
+        Client noBranch = client(null); noBranch.setAccountId(memberId); clients.saveAndFlush(noBranch);
+        UUID link = paymentLink(noBranch);
+        String legacy = account(org, branch, "RECEPCION");
+        mvc.perform(get("/api/v1/memberships/payment-links/" + link).with(user(legacy).roles("RECEPCION"))).andExpect(status().isNotFound());
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM membership_payment_links WHERE id=?", String.class, link));
+    }
+
     @Test void directoryPaymentRemainsInTheOriginalCompanyAfterClientMoves() throws Exception {
         UUID link = paymentLink(local), plan = UUID.randomUUID(), version = UUID.randomUUID();
         String member = account(other, foreign, "CLIENTE");
@@ -171,7 +185,7 @@ class IndividualClientReadScopeIntegrationTest {
         local.setBranchId(foreign); local.setAccountId(memberId); clients.saveAndFlush(local);
         String original = account(company, first, "ADMIN_EMPRESA"), moved = account(other, foreign, "ADMIN_EMPRESA");
         mvc.perform(get("/api/v1/memberships/payment-links/" + link).with(user(moved).roles("ADMIN_EMPRESA"))).andExpect(status().isNotFound());
-        org.junit.jupiter.api.Assertions.assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM membership_payment_links WHERE id=?", String.class, link));
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM membership_payment_links WHERE id=?", String.class, link));
         mvc.perform(get("/api/v1/memberships/payment-links/" + link).with(user(original).roles("ADMIN_EMPRESA"))).andExpect(status().isOk());
     }
 
