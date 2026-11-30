@@ -111,6 +111,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/preferences", "/api/v1/preferences/**").authenticated()
                         .requestMatchers("/api/v1/rbac", "/api/v1/rbac/**").authenticated()
                         .requestMatchers("/api/v1/security/mfa/**").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/security/accounts/*/recovery", "/api/v1/security/members/*/recovery").authenticated()
                         .requestMatchers("/api/v1/security/privileged/**").hasRole("SUPER_ADMIN")
                         .requestMatchers("/api/v1/training/**").authenticated()
                         .requestMatchers("/api/v1/supplements/stock", "/api/v1/supplements/stock/**", "/api/v1/supplements/*/stock/**").authenticated()

@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SupportTicketIsolationIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired SupportTicketService tickets;
+    @Autowired com.gymvip.features.support.application.SupportNoticeService notices;
 
     @Test
     void companiesAndBranchesCannotReadOrRespondToForeignTickets() {
@@ -80,6 +81,35 @@ class SupportTicketIsolationIntegrationTest {
         tickets.reply(manager, ticket, message, "Adjunto más información del problema.");
         assertThrows(ConflictException.class,
                 () -> tickets.reply(manager, ticket, message, "Este contenido cambió en el reintento."));
+    }
+
+    @Test
+    void editingAndLogicalDeletionPreserveAuditAndDenyOtherReporters() {
+        UUID company=company(), branch=branch(company);
+        String owner=account(company,branch,"RECEPCION"), colleague=account(company,branch,"RECEPCION");
+        String platform=account(company,branch,"SUPER_ADMIN");
+        UUID id=(UUID)tickets.create(owner,UUID.randomUUID(),"Error de agenda","No se muestra la agenda de la sede.").get("id");
+        assertThrows(AccessDeniedException.class,()->tickets.update(colleague,id,"Nuevo asunto","Descripción suficientemente extensa."));
+        assertEquals("Asunto corregido",tickets.update(owner,id,"Asunto corregido","Descripción suficientemente extensa.").get("subject"));
+        tickets.reply(owner,id,UUID.randomUUID(),"Información que debe conservarse.");
+        tickets.delete(platform,id,"Solicitud duplicada confirmada");
+        assertEquals(0,notices.unreadCount(owner));
+        assertTrue(notices.list(owner).isEmpty());
+        assertTrue(tickets.list(owner).isEmpty());
+        assertThrows(com.gymvip.exception.ResourceNotFoundException.class,()->tickets.detail(platform,id));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM platform_support_tickets WHERE id=? AND deleted_at IS NOT NULL",Integer.class,id));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM platform_support_messages WHERE ticket_id=?",Integer.class,id));
+    }
+
+    @Test
+    void platformCreationRequiresExplicitCompanyAndCannotCrossBranches() {
+        UUID org=company(), branch=branch(org), foreign=company();String platform=account(org,branch,"SUPER_ADMIN");
+        assertThrows(IllegalArgumentException.class,()->tickets.create(platform,UUID.randomUUID(),"Problema general","Descripción suficientemente extensa."));
+        assertThrows(AccessDeniedException.class,()->tickets.create(platform,UUID.randomUUID(),"Problema general","Descripción suficientemente extensa.",foreign,branch));
+        UUID request=UUID.randomUUID();
+        assertEquals(org,tickets.create(platform,request,"Problema general","Descripción suficientemente extensa.",org,branch).get("organizationId"));
+        UUID foreignBranch=branch(foreign);
+        assertThrows(ConflictException.class,()->tickets.create(platform,request,"Problema general","Descripción suficientemente extensa.",foreign,foreignBranch));
     }
 
     private UUID company() {

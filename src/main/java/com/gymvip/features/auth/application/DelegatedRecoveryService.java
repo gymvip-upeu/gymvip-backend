@@ -41,7 +41,7 @@ public class DelegatedRecoveryService {
                 WHERE c.account_id=? AND c.status='ACTIVO' AND b.organization_id=? AND (?::uuid IS NULL OR b.id=?))
                 """,Boolean.class,id,selected.organizationId(),selected.branchId(),selected.branchId()))) throw StaffAccessPolicy.denied();
         } else if(!selected.organizationId().equals(StaffAccessPolicy.organization(target))
-                || selected.branchId()!=null && !selected.branchId().equals(target.getPrimaryBranchId())) throw StaffAccessPolicy.denied();
+                || selected.branchId()!=null && !selected.branchId().equals(scopes.effectiveBranchId(target,null))) throw StaffAccessPolicy.denied();
         recovery.requestOwnReset(target.getEmail(),"delegated-"+actor.getId());
         audit.recordEvent(actorEmail,"DELEGATED_ACCESS_RECOVERY","Account",id.toString(),"Enlace de recuperación solicitado. Motivo: "+reason.strip());
         return new PasswordResetResponse("Enviamos un enlace de un solo uso al correo de la persona. Su contraseña actual no se muestra ni se comparte.");

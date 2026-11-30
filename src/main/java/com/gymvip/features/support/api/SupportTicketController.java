@@ -26,7 +26,9 @@ public class SupportTicketController {
     }
 
     public record CreateRequest(@NotNull UUID requestId, @NotBlank @Size(min = 4, max = 140) String subject,
-                                @NotBlank @Size(min = 12, max = 4000) String description) {}
+                                @NotBlank @Size(min = 12, max = 4000) String description, UUID organizationId, UUID branchId) {
+        public CreateRequest(UUID requestId,String subject,String description){this(requestId,subject,description,null,null);}
+    }
     public record MessageRequest(@NotNull UUID requestId,
                                  @NotBlank @Size(min = 2, max = 4000) String message) {}
     public record StatusRequest(@NotNull @Pattern(regexp = "IN_PROGRESS|RESOLVED") String status,
@@ -40,9 +42,16 @@ public class SupportTicketController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> create(Authentication auth, @Valid @RequestBody CreateRequest request) {
-        return tickets.create(auth.getName(), request.requestId(), request.subject(), request.description());
+        return tickets.create(auth.getName(), request.requestId(), request.subject(), request.description(),request.organizationId(),request.branchId());
     }
 
+    public record UpdateRequest(@NotBlank @Size(min=4,max=140) String subject,@NotBlank @Size(min=12,max=4000) String description) {}
+    public record DeleteRequest(@NotBlank @Size(min=8,max=800) String reason) {}
+    @PutMapping("/{id}")
+    public Map<String,Object> update(Authentication auth,@PathVariable UUID id,@Valid @RequestBody UpdateRequest request){return tickets.update(auth.getName(),id,request.subject(),request.description());}
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(Authentication auth,@PathVariable UUID id,@Valid @RequestBody DeleteRequest request){tickets.delete(auth.getName(),id,request.reason());}
     @GetMapping("/{id}")
     public Map<String, Object> detail(Authentication auth, @PathVariable UUID id) {
         return tickets.detail(auth.getName(), id);

@@ -99,7 +99,7 @@ public class SupportNoticeService {
         }
         Long count = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM platform_support_tickets t
-                WHERE NOT EXISTS (SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=?
+                WHERE t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=?
                     AND r.item_id=CONCAT('support:',t.id,':',(EXTRACT(EPOCH FROM t.updated_at)*1000000)::bigint))
                 """ + " AND (" + visible + ")", Long.class, parameters.toArray());
         return count == null ? 0 : count;
