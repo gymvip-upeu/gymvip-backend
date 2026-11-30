@@ -8,6 +8,12 @@ param registryServer string
 param identityId string
 param publicConfig object
 param secretUrls object
+@minValue(0)
+@maxValue(3)
+param minReplicas int = 0
+@minValue(1)
+@maxValue(3)
+param maxReplicas int = 3
 
 var secretNames = items(secretUrls)
 var environmentValues = [for entry in items(publicConfig): { name: entry.key, value: entry.value }]
@@ -46,6 +52,11 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         resources: { cpu: json('0.5'), memory: '1Gi' }
         env: concat(environmentValues, environmentSecrets)
         probes: [{
+          type: 'Startup'
+          tcpSocket: { port: port }
+          periodSeconds: 5
+          failureThreshold: 60
+        }, {
           type: 'Readiness'
           httpGet: { path: healthPath, port: port, scheme: 'HTTP' }
           periodSeconds: 15
@@ -53,7 +64,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
           failureThreshold: 3
         }]
       }]
-      scale: { minReplicas: 1, maxReplicas: 3 }
+      scale: { minReplicas: minReplicas, maxReplicas: maxReplicas }
     }
   }
 }

@@ -23,3 +23,59 @@ La infraestructura se aplica por ambiente. El workflow manual en `develop` ejecu
 Registrar la revisión activa de cada Container App, artefactos de ambos sitios, versión APK y evidencia de restauración antes del corte. En caso de fallo revertir tráfico y artefactos a las versiones aprobadas. Tratar una migración ya aplicada como cambio de datos y ensayar cualquier restauración en una copia antes de modificar producción. Documentar el punto de recuperación y la ventana estimada con el volumen real.
 
 La preparación local no aprovisiona recursos ni acredita la configuración de red, el presupuesto o la entrega de proveedores.
+
+## Preparación validada el 30/11/2026 — sin despliegue
+
+Autorización vigente: preparar únicamente. No ejecutar `azure-runtime.yml`, `az deployment group create`, aprovisionamiento de red/base/VM/gateway, publicación de imágenes ni cambio de DNS. Tampoco activar cobros reales. La compilación Bicep y el script siguiente trabajan solo con archivos locales y no acreditan presupuesto, recursos ni permisos existentes.
+
+```powershell
+# 1 caso sintético válido y 6 casos rechazados; no requiere sesión Azure.
+./infra/azure/Test-AzureReadiness.Tests.ps1
+# Añade compilación local de cuatro plantillas; requiere Azure CLI + Bicep instalados.
+./infra/azure/Test-AzureReadiness.Tests.ps1 -Compile
+# Validar un archivo ARM propio, sin secretos literales.
+./infra/azure/Test-AzureReadiness.ps1 -ParametersPath <archivo-local.parameters.json> -Compile
+```
+
+El preflight exige imágenes del registro elegido por digest `@sha256:...`, referencias HTTPS de Key Vault, token interno común, orígenes HTTPS exactos y configuración coherente de canales. No consulta ni crea recursos. El ejemplo de las pruebas usa recursos ficticios y no sirve para desplegar. Los archivos generados quedan en `target/`, excluido de Git.
+
+`main.bicep` permite `commsMode`, `emailMode`, `emailProvider`, `emailFrom`, `staticSku`, `publicAllowedOrigins` y `minReplicas`. Defaults: canales en simulación y Culqi live desactivado. Staging usa Static Web Apps Free y cero réplicas mínimas; producción Standard y una réplica mínima para ambos servicios. Se añade una sonda de inicio con hasta cinco minutos para el arranque Java. La readiness sigue validando salud después de abrir el puerto. Cero réplicas detiene procesos programados/outbox en inactividad: no garantiza envíos hasta que se reactive el servicio. No se presenta esta arquitectura como gratuita: PostgreSQL, gateway, ACR, almacenamiento, VM de observabilidad, tráfico y réplicas pueden generar cargos aunque no haya usuarios.
+
+### Parámetros y secretos previos al futuro despliegue
+
+| Servicio | Configuración privada o de ejecución | Comprobación necesaria |
+|---|---|---|
+| Backend | Referencias `DB_JDBC_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `COMMS_SERVICE_TOKEN`; `APP_COMMS_URL` HTTPS interno | Readiness UP, revisión correcta, migraciones y aislamiento empresarial |
+| Comunicaciones | Referencias `COMMS_DB_URL`, `COMMS_DB_USERNAME`, `COMMS_DB_PASSWORD`, mismo `COMMS_SERVICE_TOKEN` | Base separada y petición autenticada desde backend; rechazo sin token |
+| Web | `VITE_API_BASE_URL` HTTPS público; opcional DSN público y enlaces de operadores | Ninguna clave privada en `VITE_*`; CORS exacto del portal |
+| Público | `PUBLIC_API_BASE_URL`, `PUBLIC_SITE_URL`, `PUBLIC_ADMIN_URL` y metadatos APK aprobados | Directorio, solicitud B2B y descarga desde el dominio definitivo |
+| Android | URL de API pública de la compilación y proyecto Firebase coincidente | Permisos, sesión y entrega en dispositivo físico |
+
+Antes del corte faltan la verificación del entorno interno/VNet, rol AcrPull de la identidad, acceso de lectura a secretos, conectividad privada PostgreSQL, gateway público con TLS/DNS y protección de `/actuator/**`. El webhook público debe alcanzar su ruta específica. No exponer el servicio completo de comunicaciones ni su token interno. Preparar respaldo y restauración, presupuesto y alertas de gasto; migrar producción requiere una autorización posterior.
+
+### Activación de APIs y mensajería, también aplicable al Render actual
+
+Configurar variables privadas desde el panel del servicio o Key Vault, nunca en Git ni en la SPA. Reiniciar/desplegar el servicio que recibe el cambio y verificar la revisión antes de probar. Los estados «configurado», «salud UP» y «entregado/cobrado» son evidencias distintas.
+
+1. **Puente de comunicaciones.** Backend: `APP_COMMS_URL` (o `COMMS_SERVICE_URL`) y `COMMS_SERVICE_TOKEN`. Comunicaciones: el mismo token y su propia base. Una URL de backend no sustituye a la URL del microservicio. Comprobar primero conectividad autenticada y outbox; luego cada proveedor. No desactivar autenticación para arreglar un 401.
+2. **Correo Resend.** Verificar dominio propio y registros DNS requeridos en Resend; habilitar en comunicaciones `EMAIL_MODE=production`, `EMAIL_PROVIDER=resend`, `EMAIL_FROM` del dominio aprobado y `RESEND_API_KEY`. En Azure esos modos/remitente son parámetros y la clave es una referencia en `commsSecretUrls`. Probar con un destinatario propio autorizado la recuperación y el cambio de correo, confirmar recepción/código y que un fallo no sustituye el correo existente. Documentación: https://resend.com/docs/dashboard/domains/introduction.
+3. **WhatsApp Meta.** Cuenta empresarial y número habilitados, `WHATSAPP_PROVIDER=meta`, `WHATSAPP_ENABLED=true`, `COMMS_MODE=production`, `WHATSAPP_PHONE_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`; según configuración `WHATSAPP_WABA_ID`, `WHATSAPP_SIGNUP_TEMPLATE`, `WHATSAPP_SIGNUP_LANGUAGE`. Configurar callback HTTPS de comunicaciones y plantillas aprobadas para altas. Verificar el número autorizado de prueba y el estado de entrega; un HTTP aceptado no prueba recepción. No cambiar `WHATSAPP_API_VERSION` sin probar compatibilidad de la versión soportada. Guía oficial: https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started.
+4. **Alta de clientes.** Solo activar `MEMBER_SIGNUP_ENABLED=true` en backend después de comprobar los canales requeridos para códigos. Contrastar `GET /api/v1/public/member-signups/availability`, luego un alta de prueba con correo/teléfono propios autorizados. La app distingue disponibilidad desconocida de registro deshabilitado; activar la bandera sin entrega funcional no completa el registro.
+5. **FCM.** Backend: `FIREBASE_PROJECT_ID` y `FIREBASE_SERVICE_ACCOUNT_BASE64` privados; Android: configuración del mismo proyecto Firebase. Solicitar permiso de notificaciones en el sistema, registrar token del dispositivo y probar envío/recepción con sesión del rol adecuado. No enviar credenciales de Firebase al portal. Una campana de bandeja no prueba entrega push. Referencia: https://firebase.google.com/docs/cloud-messaging/android/get-started.
+6. **ApiPeruDev.** `APIPERUDEV_TOKEN` en backend; el adaptador DNI lee `app.apiperudev.enabled` y `app.apiperudev.base-url`. El diagnóstico de configuración no consume consultas. Verificar con un documento permitido y cuota disponible; no asumir que el acceso a DNI habilita RUC. La afiliación empresarial requiere también el contrato/servicio RUC correspondiente y revisión de datos de la empresa; no aprobar solo por existir un número.
+7. **Sentry.** Backend: `SENTRY_DSN` y `SENTRY_ENVIRONMENT`; web: únicamente DSN público en el ajuste admitido por el build. Los tokens de publicación de sourcemaps son secretos del CI, nunca `VITE_*`. Verificar un evento controlado sin datos privados. Mantener el diagnóstico técnico exclusivo de SUPER_ADMIN.
+
+### Pasarela rápida: usar el CulqiLink existente y probar conciliación
+
+No se introduce una segunda pasarela. En backend configurar **clave secreta de prueba** `CULQI_SECRET_KEY=sk_test_...` y conservar `CULQI_LIVE_ENABLED=false`. El cliente actual crea enlaces de un uso con importe PEN, consulta eventos y cargos directamente al proveedor y tiene límites de conexión/lectura. El formulario de pago queda en Culqi; ninguna clave secreta se incorpora a web o APK.
+
+- Habilitar CulqiLink y los medios contratados en la cuenta del comercio. Configurar webhook HTTPS público `POST /api/v1/payments/culqi/webhook`. El cuerpo aporta un ID de evento; el servidor consulta `/events/{id}` y `/charges/{id}` con su clave, comprueba moneda/importe/correlación antes de registrar el cobro. No se acepta una captura, retorno de navegador o mensaje del cliente como confirmación de pago.
+- **Contrato actual:** procesa `charge.creation.succeeded` y cargo `venta_exitosa`. No confundirlo con un flujo de órdenes `order.status.changed`. Si una billetera o producto contratado solo emite eventos de orden, falta adaptar y probar ese contrato antes de anunciar conciliación automática para ese medio. No afirmar que Yape/Plin están operativos solo por mostrarlos en una lista.
+- Crear una membresía de prueba desde el flujo normal, abrir el enlace, completar un pago de sandbox, confirmar webhook/cargo, estado final y un único movimiento de cobro/comisión. Repetir el evento y confirmar idempotencia; comprobar importes erróneos, enlace vencido y cargo sin correlación, que deben quedar sin activar membresía automáticamente. Probar también devolución y su contrapartida, coste de pasarela, descuento, comisión y neto del gimnasio en conciliación.
+- Habilitar `sk_live_...` y `CULQI_LIVE_ENABLED=true` únicamente tras validar el comercio y estas pruebas con autorización para cobros reales. Los enlaces que no se correlacionan permanecen pendientes/revisión; no forzar «pagado» para ocultar un fallo.
+
+Referencias del proveedor: https://docs.culqi.com/es/documentacion/pagos-links/generar-un-link-de-pago/ y https://docs.culqi.com/es/documentacion/pagos-online/webhooks/. Los endpoints implementados deben contrastarse con el producto habilitado en la cuenta, especialmente para billeteras.
+
+### Estado de esta entrega
+
+APROBADO: compilación Bicep local, preflight válido y seis rechazos; correcciones preparadas para CI. NO EJECUTADO: despliegue Azure, comprobación de recursos reales, DNS/gateway, entrega a terceros, pago sandbox/real y FCM físico. Las credenciales y cuentas de proveedores deben habilitarlas sus propietarios; esta preparación no acredita que todos los servicios estén operativos.

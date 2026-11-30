@@ -46,34 +46,33 @@ public class SupportTicketService {
                 || StaffAccessPolicy.hasRole(actor, "SOPORTE_PLATAFORMA");
     }
 
+    private Map<String,Object> presented(Account actor,Map<String,Object> ticket) {
+        var result=new java.util.LinkedHashMap<String,Object>(ticket);
+        boolean modify=SupportTicketPolicy.canModify(actor,(UUID)ticket.get("reporterId"),String.valueOf(ticket.get("status")));
+        result.put("capabilities",Map.of("canEdit",modify,"canDelete",modify,"canReply",true,"canManageStatus",isOperator(actor)));
+        return result;
+    }
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list(String email) {
-        Account actor = actor(email);
-        if (StaffAccessPolicy.hasRole(actor, "SUPER_ADMIN")) {
-            return jdbc.queryForList("SELECT " + TICKET_COLUMNS
-                    + " FROM platform_support_tickets ORDER BY updated_at DESC, id DESC LIMIT 100");
-        }
-        if (isOperator(actor)) {
-            return jdbc.queryForList("SELECT " + TICKET_COLUMNS + """
-                    FROM platform_support_tickets WHERE assigned_to IS NULL OR assigned_to=?
-                    ORDER BY updated_at DESC, id DESC LIMIT 100
-                    """, actor.getId());
-        }
-        var selected = scope.operationalScopeForActor(actor, null, null);
-        return jdbc.queryForList("SELECT " + TICKET_COLUMNS + """
-                FROM platform_support_tickets WHERE organization_id=? AND (?::uuid IS NULL OR branch_id=?)
-                ORDER BY updated_at DESC, id DESC LIMIT 100
-                """, selected.organizationId(), selected.branchId(), selected.branchId());
+        Account actor=actor(email);List<Map<String,Object>> rows;
+        if(StaffAccessPolicy.hasRole(actor,"SUPER_ADMIN")) rows=jdbc.queryForList("SELECT "+TICKET_COLUMNS+" FROM platform_support_tickets WHERE deleted_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT 100");
+        else if(isOperator(actor)) rows=jdbc.queryForList("SELECT "+TICKET_COLUMNS+" FROM platform_support_tickets WHERE deleted_at IS NULL AND (assigned_to IS NULL OR assigned_to=?) ORDER BY updated_at DESC,id DESC LIMIT 100",actor.getId());
+        else {var selected=scope.operationalScopeForActor(actor,null,null);rows=jdbc.queryForList("SELECT "+TICKET_COLUMNS+" FROM platform_support_tickets WHERE deleted_at IS NULL AND organization_id=? AND (?::uuid IS NULL OR branch_id=?) ORDER BY updated_at DESC,id DESC LIMIT 100",selected.organizationId(),selected.branchId(),selected.branchId());}
+        return rows.stream().map(ticket->presented(actor,ticket)).toList();
     }
 
     @Transactional
     public Map<String, Object> create(String email, UUID requestId, String subject, String description) {
-        Account actor = actor(email);
-        if (isOperator(actor)) throw StaffAccessPolicy.denied();
+        return create(email,requestId,subject,description,null,null);
+    }
+    @Transactional
+    public Map<String,Object> create(String email,UUID requestId,String subject,String description,UUID organizationId,UUID branchId) {
+        Account actor=actor(email);
+        if(StaffAccessPolicy.hasRole(actor,"SOPORTE_PLATAFORMA") && !StaffAccessPolicy.hasRole(actor,"SUPER_ADMIN")) throw StaffAccessPolicy.denied();
         if (requestId == null) throw new IllegalArgumentException("Indica el identificador de la solicitud.");
         subject = requiredText(subject, 4, 140);
         description = requiredText(description, 12, 4000);
-        var selected = scope.operationalScopeForActor(actor, null, null);
+        var selected = scope.operationalScopeForActor(actor, organizationId, branchId);
         UUID id = UUID.randomUUID();
         int inserted = jdbc.update("""
                 INSERT INTO platform_support_tickets(id, organization_id, branch_id, reporter_id, request_id, subject, description)
@@ -82,7 +81,9 @@ public class SupportTicketService {
         UUID savedId = jdbc.queryForObject("SELECT id FROM platform_support_tickets WHERE reporter_id=? AND request_id=?",
                 UUID.class, actor.getId(), requestId);
         var saved = authorized(actor, savedId, false);
-        if (!subject.equals(saved.get("subject")) || !description.equals(saved.get("description"))) {
+        if (!selected.organizationId().equals(saved.get("organizationId"))
+                || !java.util.Objects.equals(selected.branchId(),saved.get("branchId"))
+                || !subject.equals(saved.get("subject")) || !description.equals(saved.get("description"))) {
             throw new ConflictException("El identificador ya corresponde a otra solicitud.");
         }
         if (inserted == 1) {
@@ -99,7 +100,7 @@ public class SupportTicketService {
     }
 
     private Map<String, Object> load(UUID id, boolean lock) {
-        return jdbc.queryForList("SELECT " + TICKET_COLUMNS + " FROM platform_support_tickets WHERE id=?"
+        return jdbc.queryForList("SELECT " + TICKET_COLUMNS + " FROM platform_support_tickets WHERE id=? AND deleted_at IS NULL"
                         + (lock ? " FOR UPDATE" : ""), id).stream().findFirst()
                 .orElseThrow(() -> new ResourceNotFoundException("Solicitud de soporte no encontrada."));
     }
@@ -123,8 +124,9 @@ public class SupportTicketService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> detail(String email, UUID id) {
-        var ticket = authorized(actor(email), id, false);
-        return Map.of("ticket", ticket, "attachments", jdbc.queryForList("""
+        var actor = actor(email);
+        var ticket = authorized(actor, id, false);
+        return Map.of("ticket", presented(actor,ticket), "attachments", jdbc.queryForList("""
                 SELECT id,file_name AS "fileName",content_type AS "contentType",size_bytes AS "sizeBytes",created_at AS "createdAt"
                 FROM managed_images WHERE ticket_id=? ORDER BY created_at,id
                 """, id), "messages", jdbc.queryForList("""
@@ -181,4 +183,22 @@ public class SupportTicketService {
         audit.recordEvent(email, "STATUS_SERVICE_TICKET", "SupportTicket", id.toString(), status);
         return load(id, false);
     }
+    @Transactional
+    public Map<String,Object> update(String email,UUID id,String subject,String description) {
+        Account actor=actor(email);var ticket=authorized(actor,id,true);
+        if(!SupportTicketPolicy.canModify(actor,(UUID)ticket.get("reporterId"),String.valueOf(ticket.get("status")))) throw StaffAccessPolicy.denied();
+        subject=requiredText(subject,4,140);description=requiredText(description,12,4000);
+        jdbc.update("UPDATE platform_support_tickets SET subject=?,description=?,updated_at=NOW() WHERE id=?",subject,description,id);
+        audit.recordEvent(email,"UPDATE_SERVICE_TICKET","SupportTicket",id.toString(),"Asunto y descripción actualizados");
+        return presented(actor,load(id,false));
+    }
+    @Transactional
+    public void delete(String email,UUID id,String reason) {
+        Account actor=actor(email);var ticket=authorized(actor,id,true);
+        if(!SupportTicketPolicy.canModify(actor,(UUID)ticket.get("reporterId"),String.valueOf(ticket.get("status")))) throw StaffAccessPolicy.denied();
+        reason=requiredText(reason,8,800);
+        jdbc.update("UPDATE platform_support_tickets SET deleted_at=NOW(),deleted_by=?,updated_at=NOW() WHERE id=?",actor.getId(),id);
+        audit.recordEvent(email,"DELETE_SERVICE_TICKET","SupportTicket",id.toString(),"Retirada de la bandeja. Motivo: "+reason);
+    }
+
 }
