@@ -52,9 +52,18 @@ if($PreviewOnly){return}
 if($LASTEXITCODE -ne 0){throw 'No se pudo iniciar runtime'}
 $allowed=@{}
 for($attempt=0;$attempt -lt 45;$attempt++){
+  $state=& az deployment group show --resource-group rg-gymvip --name gymvip-pilot-runtime --query properties.provisioningState -o tsv
+  Write-Output "PILOT_RUNTIME_STATE=$state"
+  if($state -eq 'Succeeded'){
+    & az deployment group show --resource-group rg-gymvip --name gymvip-pilot-runtime --query '{state:properties.provisioningState,outputs:properties.outputs}' -o json > (Join-Path $target 'azure-pilot-runtime-result.json')
+    Write-Output 'ARM aplicado; comprobar readiness y Flyway por separado antes de declarar salud.'
+    return
+  }
+  if($state -in @('Failed','Canceled')){throw 'Runtime no quedó aplicado; revisar operación antes de reintentar'}
   foreach($app in @('gymvip-comms-pilot','gymvip-api-pilot')){
     $ipsJson=& az resource show --resource-group rg-gymvip --resource-type Microsoft.App/containerApps --name $app --api-version 2024-03-01 --query properties.outboundIpAddresses -o json 2>$null
     if($LASTEXITCODE -eq 0 -and $ipsJson){
+      if(@($ipsJson | ConvertFrom-Json).Count -gt 16){throw 'Azure devuelve un pool compartido de egreso; no autorizarlo entero. Validar IP observada del piloto o red dedicada presupuestada.'}
       foreach($ip in @($ipsJson | ConvertFrom-Json)){
         if($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or $allowed.ContainsKey($ip)){continue}
         $rule='aca-'+$ip.Replace('.','-')
@@ -65,13 +74,6 @@ for($attempt=0;$attempt -lt 45;$attempt++){
       }
     }
   }
-  $state=& az deployment group show --resource-group rg-gymvip --name gymvip-pilot-runtime --query properties.provisioningState -o tsv
-  Write-Output "PILOT_RUNTIME_STATE=$state"
-  if($state -eq 'Succeeded'){
-    & az deployment group show --resource-group rg-gymvip --name gymvip-pilot-runtime --query '{state:properties.provisioningState,outputs:properties.outputs}' -o json > (Join-Path $target 'azure-pilot-runtime-result.json')
-    return
-  }
-  if($state -in @('Failed','Canceled')){throw 'Runtime no quedó saludable; revisar operación antes de reintentar'}
   Start-Sleep -Seconds 10
 }
 throw 'Runtime sigue pendiente: consultar el despliegue existente antes de reintentar'
