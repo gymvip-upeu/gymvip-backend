@@ -119,6 +119,7 @@ public final class PermissionCatalog {
     );
 
     private static final Set<String> MANAGER_BRANCH_PERMS = union(RECEPTION_PERMS, Set.of(
+            "members.import",
             "inventory.adjust", "inventory.transfer", "supplements.stock.receive", "supplements.stock.adjust",
             "training.exercises.edit", "training.classes.notifications", "training.routines.read", "training.routines.create",
             "training.routines.assign", "training.progress.read", "training.classes.manage",

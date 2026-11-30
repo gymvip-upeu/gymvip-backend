@@ -30,14 +30,20 @@ public class AuthController {
     private final AuthService authService;
     private final LoginRateLimiterService rateLimiterService;
     private final AccountRepository accountRepository;
+    private final com.gymvip.features.auth.application.OwnProfileUpdateService ownProfiles;
     @org.springframework.beans.factory.annotation.Autowired
     private ClientIpResolver clientIpResolver = new ClientIpResolver("");
 
     @org.springframework.beans.factory.annotation.Autowired
-    public AuthController(AuthService authService, LoginRateLimiterService rateLimiterService, AccountRepository accountRepository) {
+    public AuthController(AuthService authService, LoginRateLimiterService rateLimiterService, AccountRepository accountRepository, com.gymvip.features.auth.application.OwnProfileUpdateService ownProfiles) {
+        this.ownProfiles=ownProfiles;
         this.authService = authService;
         this.rateLimiterService = rateLimiterService;
         this.accountRepository = accountRepository;
+    }
+
+    public AuthController(AuthService authService, LoginRateLimiterService rateLimiterService, AccountRepository accountRepository) {
+        this(authService,rateLimiterService,accountRepository,null);
     }
 
     public AuthController(AuthService authService, LoginRateLimiterService rateLimiterService) {
@@ -167,6 +173,7 @@ public class AuthController {
 
     @PutMapping("/me")
     public ResponseEntity<?> updateCurrentUser(@Valid @RequestBody OwnProfileUpdateRequest request, Authentication authentication) {
+        if(authentication!=null && ownProfiles!=null) return ResponseEntity.ok(buildProfilePayload(ownProfiles.update(authentication.getName(),request.firstName(),request.lastName(),request.phone())));
         if (authentication == null) {
             return ResponseEntity.status(401).body(Map.of("message", "No autenticado"));
         }
@@ -196,6 +203,7 @@ public class AuthController {
         profile.put("firstName", account.getFirstName());
         profile.put("lastName", account.getLastName());
         profile.put("phone", account.getPhone());
+        profile.put("avatarUrl", account.getAvatarUrl());
         profile.put("roles", account.getRoles());
         profile.put("permissions", com.gymvip.security.PermissionCatalog.resolvePermissions(account.getRoles()));
         profile.put("organizationId", account.getOrganizationId());

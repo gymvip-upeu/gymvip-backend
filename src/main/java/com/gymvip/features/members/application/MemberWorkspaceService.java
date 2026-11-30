@@ -415,6 +415,47 @@ public class MemberWorkspaceService {
                 .limit(100).toList();
     }
 
+    /** Counts in PostgreSQL across all real sources, independently from the bounded preview. */
+    @Transactional(readOnly = true)
+    public long unreadInboxCount(String email) {
+        Long count = jdbc.queryForObject("""
+            WITH actor AS (
+                SELECT a.id, COALESCE(a.organization_id, ?::uuid) AS organization_id,
+                    (SELECT c.id FROM clients c WHERE c.account_id=a.id AND c.status='ACTIVO' LIMIT 1) AS client_id,
+                    EXISTS(SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id<>'CLIENTE') AS staff
+                FROM accounts a WHERE a.email=?
+            ), notices AS (
+                SELECT n.id::text AS item_id, COALESCE(n.category,'COMUNICADO') AS category,
+                    COALESCE(n.created_at_utc,CURRENT_TIMESTAMP) AS created_at,
+                    CASE WHEN a.client_id IS NOT NULL THEN EXISTS(
+                        SELECT 1 FROM member_inbox_reads r WHERE r.client_id=a.client_id AND r.item_id=n.id::text)
+                    ELSE EXISTS(SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=a.id AND r.item_id=n.id::text) END AS is_read
+                FROM gym_announcements n CROSS JOIN actor a
+                WHERE n.is_active AND n.organization_id=a.organization_id AND (
+                    (a.client_id IS NOT NULL AND n.target_audience IN ('TODOS','SOCIOS','CLIENTES','CLIENTE')) OR
+                    (a.client_id IS NULL AND (n.target_audience='TODOS' OR (n.target_audience='STAFF' AND a.staff))))
+                UNION ALL
+                SELECT n.id::text, CASE WHEN n.rule_type LIKE 'POST_EXPIRY_%' THEN 'VENCIMIENTO' ELSE 'RECORDATORIO' END,
+                    n.created_at, EXISTS(SELECT 1 FROM member_inbox_reads r WHERE r.client_id=a.client_id AND r.item_id=n.id::text)
+                FROM sent_reminder_dispatches n CROSS JOIN actor a
+                WHERE n.client_id=a.client_id AND n.channel='APP' AND n.status='DISPONIBLE'
+                UNION ALL
+                SELECT e.id::text, 'RESERVA', e.created_at,
+                    EXISTS(SELECT 1 FROM member_inbox_reads mr WHERE mr.client_id=a.client_id AND mr.item_id=e.id::text)
+                FROM class_reservation_events e JOIN class_reservations r ON r.id=e.reservation_id CROSS JOIN actor a
+                WHERE r.client_id=a.client_id
+                UNION ALL
+                SELECT n.id::text, 'CONDICIONES_COMERCIALES', n.created_at,
+                    EXISTS(SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=a.id AND r.item_id=n.id::text)
+                FROM commercial_change_notices n CROSS JOIN actor a WHERE n.account_id=a.id
+            )
+            SELECT COUNT(DISTINCT n.item_id) FROM notices n CROSS JOIN actor a
+            WHERE NOT n.is_read AND NOT EXISTS(SELECT 1 FROM inbox_archives x WHERE x.account_id=a.id AND x.item_id=n.item_id)
+                AND (UPPER(n.category) IN ('CRITICO','CRÍTICO','SEGURIDAD','VENCIMIENTO') OR n.created_at>?)
+            """, Long.class, TenantScopeResolver.DEFAULT_ORG_ID, email, java.sql.Timestamp.from(clock.instant().minus(Duration.ofDays(30))));
+        return count == null ? 0 : count;
+    }
+
     @Transactional
     public void archiveInboxItem(String email, String itemId) {
         UUID accountId = jdbc.queryForObject("SELECT id FROM accounts WHERE email=?", UUID.class, email);
@@ -471,10 +512,7 @@ public class MemberWorkspaceService {
             ), accountId, TenantScopeResolver.DEFAULT_ORG_ID, accountId);
             if (!items.isEmpty()) return items;
         } catch (Exception ignored) {}
-        return List.of(
-            new MemberInboxItem("ann-welcome", accountId.toString(), "¡Bienvenido a GYM VIP!", "Consulta los comunicados oficiales del club.", "COMUNICADO", now().toString(), readIds.contains("ann-welcome")),
-            new MemberInboxItem("ann-hygiene", accountId.toString(), "Uso obligatorio de toalla personal", "Por higiene y respeto mutuo, el uso de toalla es obligatorio en máquinas y peso libre.", "COMUNICADO", now().toString(), readIds.contains("ann-hygiene"))
-        );
+        return List.of();
     }
 
     @Transactional
@@ -551,19 +589,6 @@ public class MemberWorkspaceService {
         """, (row, n) -> new MemberInboxItem(row.getString("id"), clientId.toString(), row.getString("title"),
                 row.getString("message"), "RESERVA", row.getTimestamp("created_at").toInstant().toString(),
                 readIds.contains(row.getString("id"))), clientId));
-
-        if (items.isEmpty()) {
-            String welcomeId = "announcement_welcome_" + clientId;
-            items.add(new MemberInboxItem(
-                welcomeId,
-                clientId.toString(),
-                "¡Bienvenido al portal móvil GYM VIP!",
-                "Su credencial digital de socio está activa. Puede consultar el estado de su plan, pagos y asistencias registradas en recepción.",
-                "COMUNICADO",
-                now().minusDays(1).toString(),
-                readIds.contains(welcomeId)
-            ));
-        }
 
         return items;
     }

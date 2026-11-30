@@ -51,8 +51,9 @@ public class MemberSignupController {
     }
 
     @GetMapping("/availability")
-    public Map<String, Boolean> availability() {
-        return Map.of("enabled", service.isEnabled());
+    public Map<String, Object> availability() {
+        return Map.of("enabled", service.isEnabled(), "reasonCode", service.isEnabled() ? "AVAILABLE" : "DISABLED_BY_OPERATOR",
+                "message", service.isEnabled() ? "Puedes verificar tus contactos para crear una cuenta." : "El alta de cuentas está pendiente de habilitación por GYM VIP. Puedes explorar gimnasios sin registrarte.");
     }
 
     @PostMapping

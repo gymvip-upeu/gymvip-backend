@@ -51,7 +51,7 @@ public class B2CExperienceRepository {
         List<Map<String, Object>> orgs = jdbc.queryForList(
                 "SELECT o.id, o.code, o.name, o.description, o.plan_tier, " +
                         "cp.slug, cp.headline, cp.tagline, cp.about_text, cp.amenities_json, cp.schedule_json, " +
-                        "cp.reference_plans_json, cp.gallery_urls_json, cp.contact_whatsapp, cp.instagram_handle, cp.website_url " +
+                        "cp.reference_plans_json, cp.gallery_urls_json, cp.services_json, cp.location_reference, cp.contact_whatsapp, cp.instagram_handle, cp.website_url " +
                         "FROM organizations o " +
                         "JOIN organization_commercial_profiles cp ON cp.organization_id = o.id AND cp.publish_status = 'PUBLICADO' " +
                         "WHERE UPPER(o.status) = 'ACTIVO' AND o.is_published = TRUE " +
@@ -174,6 +174,8 @@ public class B2CExperienceRepository {
             blank.put("tagline", "");
             blank.put("aboutText", org.get("description"));
             blank.put("amenitiesJson", "[]");
+            blank.put("servicesJson", "[]");
+            blank.put("locationReference", "");
             blank.put("scheduleJson", "{}");
             blank.put("galleryUrlsJson", "[]");
             blank.put("referencePlansJson", "[]");
@@ -199,7 +201,19 @@ public class B2CExperienceRepository {
                                                      String scheduleJson, String galleryUrlsJson, String referencePlansJson,
                                                      String contactWhatsapp, String instagramHandle, String websiteUrl,
                                                      String publishStatus) {
+        return saveCommercialProfile(actorEmail,requestedOrgId,slug,headline,tagline,aboutText,amenitiesJson,scheduleJson,galleryUrlsJson,referencePlansJson,contactWhatsapp,instagramHandle,websiteUrl,publishStatus,null,null);
+    }
+
+    @Transactional
+    public Map<String, Object> saveCommercialProfile(String actorEmail, UUID requestedOrgId, String slug, String headline,
+            String tagline, String aboutText, String amenitiesJson, String scheduleJson, String galleryUrlsJson,
+            String referencePlansJson, String contactWhatsapp, String instagramHandle, String websiteUrl,
+            String publishStatus, String servicesJson, String locationReference) {
         UUID orgId = resolveOrgIdForActor(actorEmail, requestedOrgId);
+        var current = jdbc.queryForList("SELECT services_json,location_reference FROM organization_commercial_profiles WHERE organization_id=? FOR UPDATE",orgId);
+        if(servicesJson==null) servicesJson=current.isEmpty()?"[]":Objects.toString(current.getFirst().get("services_json"),"[]");
+        if(locationReference==null && !current.isEmpty()) locationReference=(String)current.getFirst().get("location_reference");
+        com.gymvip.features.media.application.CommercialMediaPolicy.validate(mapper,jdbc,orgId,servicesJson,galleryUrlsJson,locationReference);
         String normStatus = publishStatus != null && VALID_PUBLISH_STATES.contains(publishStatus.trim().toUpperCase(Locale.ROOT))
                 ? publishStatus.trim().toUpperCase(Locale.ROOT)
                 : "BORRADOR";
@@ -233,6 +247,8 @@ public class B2CExperienceRepository {
             draft.put("tagline", tagline);
             draft.put("aboutText", aboutText);
             draft.put("amenitiesJson", amenitiesJson);
+            draft.put("servicesJson", servicesJson);
+            draft.put("locationReference", locationReference);
             draft.put("scheduleJson", scheduleJson);
             draft.put("galleryUrlsJson", galleryUrlsJson);
             draft.put("referencePlansJson", referencePlansJson);
@@ -262,6 +278,7 @@ public class B2CExperienceRepository {
                 orgId, effSlug, headline, tagline, aboutText, amenitiesJson, scheduleJson, galleryUrlsJson,
                 referencePlansJson, contactWhatsapp, instagramHandle, websiteUrl, normStatus, normStatus, actorEmail
         );
+        jdbc.update("UPDATE organization_commercial_profiles SET services_json=?,location_reference=? WHERE organization_id=?",servicesJson,locationReference,orgId);
         jdbc.update("UPDATE organizations SET is_published = ? WHERE id = ?",
                 "PUBLICADO".equals(normStatus), orgId);
         return getCommercialProfileForActor(actorEmail, orgId);
@@ -285,7 +302,7 @@ public class B2CExperienceRepository {
             }
             for (var photo : photos) {
                 if (!photo.isTextual()) throw new IllegalArgumentException("Indica enlaces HTTPS para las fotos.");
-                requireHttps(photo.textValue());
+                if (!com.gymvip.features.media.application.CommercialMediaPolicy.isManagedUrl(photo.textValue())) requireHttps(photo.textValue());
             }
         } catch (JsonProcessingException ex) {
             throw new IllegalArgumentException("Revisa el formato de servicios, horarios o fotos.");

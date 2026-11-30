@@ -124,7 +124,10 @@ public class SupportTicketService {
     @Transactional(readOnly = true)
     public Map<String, Object> detail(String email, UUID id) {
         var ticket = authorized(actor(email), id, false);
-        return Map.of("ticket", ticket, "messages", jdbc.queryForList("""
+        return Map.of("ticket", ticket, "attachments", jdbc.queryForList("""
+                SELECT id,file_name AS "fileName",content_type AS "contentType",size_bytes AS "sizeBytes",created_at AS "createdAt"
+                FROM managed_images WHERE ticket_id=? ORDER BY created_at,id
+                """, id), "messages", jdbc.queryForList("""
                 SELECT id, author_id AS "authorId", message, created_at AS "createdAt"
                 FROM platform_support_messages WHERE ticket_id=? ORDER BY created_at,id
                 """, id));

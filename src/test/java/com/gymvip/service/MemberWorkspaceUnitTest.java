@@ -303,8 +303,10 @@ class MemberWorkspaceUnitTest {
         when(jdbc.query(contains("class_reservation_events"), any(RowMapper.class), eq(clientId))).thenReturn(List.of());
         var inbox = service.listInbox(clientId);
         assertNotNull(inbox);
-        assertFalse(inbox.isEmpty());
-        assertTrue(inbox.stream().anyMatch(i -> i.title().contains("GYM VIP")));
+        assertTrue(inbox.isEmpty(), "No se inventan avisos cuando no existen publicaciones");
+        var published = new MemberWorkspaceService.MemberInboxItem("item-123",clientId.toString(),"Aviso GYM VIP","Mensaje publicado","COMUNICADO","2026-11-30T00:00:00Z",false);
+        when(jdbc.query(contains("FROM gym_announcements"), any(RowMapper.class), eq(com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID), eq(clientId))).thenReturn(List.of(published));
+        assertEquals(List.of(published), service.listInbox(clientId));
 
         var result = service.markInboxRead(clientId, "item-123");
         assertEquals("item-123", result.get("itemId"));

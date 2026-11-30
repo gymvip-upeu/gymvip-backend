@@ -45,7 +45,9 @@ public class DataImportDtos {
             List<SheetSummary> sheetSummaries,
             Map<String, List<RowPreview>> sampleRowsBySheet,
             List<String> dependencyIssues,
-            boolean readyForImport
+            boolean readyForImport,
+            String previewHash,
+            int stagedRecords
     ) {}
 
     public record DataImportResultResponse(
@@ -61,7 +63,8 @@ public class DataImportDtos {
             long durationMs,
             Map<String, Integer> insertedByEntity,
             List<String> executionLogs,
-            Long auditEventId
+            Long auditEventId,
+            int totalStaged
     ) {}
 
     public record DataImportDecisionDto(

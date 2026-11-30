@@ -14,14 +14,17 @@ import java.util.*;
 @PreAuthorize("hasAnyRole('CLIENTE','ADMIN','GERENTE','RECEPCION','AUDITOR')")
 public class MemberAppController {
     private final MemberWorkspaceService service;
+    private final com.gymvip.features.support.application.SupportNoticeService supportNotices;
     private final com.gymvip.features.attendance.application.AttendanceProcessingService attendanceProcessingService;
 
     public MemberAppController(
             MemberWorkspaceService service,
-            com.gymvip.features.attendance.application.AttendanceProcessingService attendanceProcessingService
+            com.gymvip.features.attendance.application.AttendanceProcessingService attendanceProcessingService,
+            com.gymvip.features.support.application.SupportNoticeService supportNotices
     ) {
         this.service = service;
         this.attendanceProcessingService = attendanceProcessingService;
+        this.supportNotices = supportNotices;
     }
 
     @GetMapping("/session")
@@ -132,7 +135,20 @@ public class MemberAppController {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
         }
-        return service.inboxForAccount(auth.getName(), archived);
+        var items = new ArrayList<>(service.inboxForAccount(auth.getName(), archived));
+        if (!archived) items.addAll(supportNotices.list(auth.getName()));
+        items.sort(Comparator.comparing(MemberWorkspaceService.MemberInboxItem::createdAt).reversed()
+                .thenComparing(MemberWorkspaceService.MemberInboxItem::id));
+        return items;
+    }
+
+    @GetMapping("/inbox/unread-count")
+    @PreAuthorize("isAuthenticated()")
+    public Object unreadInboxCount(Authentication auth) {
+        if (service.mustChange(auth.getName())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
+        }
+        return Map.of("unreadCount", service.unreadInboxCount(auth.getName()) + supportNotices.unreadCount(auth.getName()));
     }
 
     @PostMapping("/inbox/{id}/archive")
@@ -151,6 +167,7 @@ public class MemberAppController {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
         }
+        if (id.startsWith("support:")) return supportNotices.markRead(auth.getName(), id);
         var clientOpt = service.findOwnClient(auth.getName());
         return clientOpt.isPresent()
                 ? service.markInboxRead(clientOpt.get(), id)

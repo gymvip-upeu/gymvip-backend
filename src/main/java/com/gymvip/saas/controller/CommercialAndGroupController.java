@@ -50,7 +50,9 @@ public class CommercialAndGroupController {
             String contactWhatsapp,
             String instagramHandle,
             String websiteUrl,
-            String publishStatus
+            String publishStatus,
+            String servicesJson,
+            String locationReference
     ) {}
 
     @PutMapping("/organization/commercial-profile")
@@ -77,7 +79,7 @@ public class CommercialAndGroupController {
                 request.contactWhatsapp(),
                 request.instagramHandle(),
                 request.websiteUrl(),
-                request.publishStatus()
+                request.publishStatus(), request.servicesJson(), request.locationReference()
         ));
     }
 
