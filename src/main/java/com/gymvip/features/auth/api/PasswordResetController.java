@@ -5,6 +5,7 @@ import com.gymvip.features.auth.dto.PasswordResetRequest;
 import com.gymvip.features.auth.dto.PasswordResetConfirmResponse;
 import com.gymvip.features.auth.dto.PasswordResetResponse;
 import com.gymvip.features.auth.application.PasswordResetService;
+import com.gymvip.security.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,8 @@ import org.springframework.web.bind.annotation.*;
 public class PasswordResetController {
 
     private final PasswordResetService passwordResetService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ClientIpResolver clientIpResolver = new ClientIpResolver("");
 
     public PasswordResetController(PasswordResetService passwordResetService) {
         this.passwordResetService = passwordResetService;
@@ -41,10 +44,6 @@ public class PasswordResetController {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        String xf = request.getHeader("X-Forwarded-For");
-        if (xf != null && !xf.isBlank()) {
-            return xf.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        return clientIpResolver.resolve(request);
     }
 }

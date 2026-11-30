@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class MemberAccountRecoveryController {
     private final PasswordResetService service;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.gymvip.security.ClientIpResolver clientIpResolver = new com.gymvip.security.ClientIpResolver("");
 
     public MemberAccountRecoveryController(PasswordResetService service) {
         this.service = service;
@@ -21,6 +23,6 @@ public class MemberAccountRecoveryController {
     @PreAuthorize("hasAnyRole('CLIENTE','ADMIN','GERENTE','RECEPCION','AUDITOR')")
     public ResponseEntity<?> request(Authentication auth, HttpServletRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(service.requestOwnReset(auth.getName(), request.getRemoteAddr()));
+                .body(service.requestOwnReset(auth.getName(), clientIpResolver.resolve(request)));
     }
 }

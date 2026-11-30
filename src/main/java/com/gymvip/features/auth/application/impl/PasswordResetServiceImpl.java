@@ -28,9 +28,12 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.Map;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import com.gymvip.security.BoundedAttemptStore;
+import org.springframework.scheduling.annotation.Scheduled;
 
 @Service
 public class PasswordResetServiceImpl implements PasswordResetService {
@@ -50,13 +53,20 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     @Autowired(required = false)
     private JdbcTemplate jdbcTemplate;
 
-    // Control de límite de solicitudes por IP/email (máximo 3 peticiones cada 15 minutos)
-    private final Map<String, RequestCounter> rateLimitMap = new ConcurrentHashMap<>();
-    private final Map<String, Long> ownResetSentAt = new ConcurrentHashMap<>();
+    // Independent bounded budgets; no IP/email/token is retained as a raw cache key.
+    private BoundedAttemptStore accountResetBudget = new BoundedAttemptStore(Clock.systemUTC(), 10_000, Duration.ofMinutes(15));
+    private BoundedAttemptStore ipResetBudget = new BoundedAttemptStore(Clock.systemUTC(), 10_000, Duration.ofMinutes(15));
+    private BoundedAttemptStore ownResetBudget = new BoundedAttemptStore(Clock.systemUTC(), 10_000, Duration.ofMinutes(1));
+    private int ipResetMaxAttempts = 30;
 
-    private static class RequestCounter {
-        int count;
-        long resetTimeMillis;
+    @Autowired
+    public void configureBudgets(@Value("${auth.rate-limit.max-entries:${AUTH_RATE_LIMIT_MAX_ENTRIES:10000}}") int capacity,
+                                 @Value("${auth.rate-limit.reset-ip-max-attempts:${AUTH_RATE_LIMIT_RESET_IP_MAX_ATTEMPTS:30}}") int ipLimit) {
+        if (ipLimit < 3 || ipLimit > 100_000) throw new IllegalArgumentException("Invalid recovery IP limit");
+        accountResetBudget = new BoundedAttemptStore(Clock.systemUTC(), capacity, Duration.ofMinutes(15));
+        ipResetBudget = new BoundedAttemptStore(Clock.systemUTC(), capacity, Duration.ofMinutes(15));
+        ownResetBudget = new BoundedAttemptStore(Clock.systemUTC(), capacity, Duration.ofMinutes(1));
+        ipResetMaxAttempts = ipLimit;
     }
 
     public PasswordResetServiceImpl(
@@ -86,20 +96,17 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     @Override
     @Transactional
     public PasswordResetResponse requestOwnReset(String actor, String ipAddress) {
-        Long lastSent = ownResetSentAt.get(actor);
-        if (lastSent != null && System.currentTimeMillis() - lastSent < 60_000) {
+        String actorKey = actor.trim().toLowerCase(Locale.ROOT);
+        if (!ownResetBudget.tryAcquire(actorKey, 1)) {
             throw new TooManyRequestsException("Espera un minuto antes de solicitar otro enlace.");
         }
         requestResetInternal(new PasswordResetRequest(actor), ipAddress, true);
-        ownResetSentAt.put(actor, System.currentTimeMillis());
         return new PasswordResetResponse("Enviamos un enlace a tu correo registrado. Revisa tu bandeja de entrada y Spam. El enlace vence en 15 minutos.");
     }
 
     private PasswordResetResponse requestResetInternal(PasswordResetRequest request, String ipAddress, boolean requireDispatch) {
-        String email = request.email() != null ? request.email().trim().toLowerCase() : "";
-        String rateKey = (ipAddress != null ? ipAddress : "unknown") + ":" + email;
-
-        checkRateLimit(rateKey);
+        String email = request.email() != null ? request.email().trim().toLowerCase(Locale.ROOT) : "";
+        checkRateLimit(email, ipAddress);
 
         var memberAccounts = accountRepository.findByVerifiedMemberEmail(email);
         Account account = memberAccounts.size() == 1 ? memberAccounts.getFirst() : null;
@@ -253,22 +260,17 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         }
     }
 
-    private synchronized void checkRateLimit(String key) {
-        long now = System.currentTimeMillis();
-        RequestCounter counter = rateLimitMap.get(key);
-        if (counter == null || now > counter.resetTimeMillis) {
-            counter = new RequestCounter();
-            counter.count = 1;
-            counter.resetTimeMillis = now + 15 * 60 * 1000L;
-            rateLimitMap.put(key, counter);
-            return;
-        }
-
-        if (counter.count >= 3) {
+    private synchronized void checkRateLimit(String account, String ip) {
+        String peer = ip == null || ip.isBlank() ? "unknown" : ip;
+        if (!ipResetBudget.tryAcquire(peer, ipResetMaxAttempts)
+                || !accountResetBudget.tryAcquire("account:" + account, 3)) {
             throw new TooManyRequestsException("Demasiadas solicitudes de recuperación. Por favor intente nuevamente en 15 minutos.", 900L);
         }
+    }
 
-        counter.count++;
+    @Scheduled(fixedDelay = 30_000)
+    public void expireIdleRecoveryBudgets() {
+        accountResetBudget.expire(); ipResetBudget.expire(); ownResetBudget.expire();
     }
 
     private boolean isTokenValidConsistent(PasswordResetToken token) {

@@ -1,119 +1,51 @@
 package com.gymvip.security;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import java.time.Clock;
+import java.time.Duration;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-
-/**
- * Servicio de protección contra ataques de fuerza bruta en inicio de sesión.
- * Bloqueo de 5 minutos aislado por usuario/cuenta con umbral según rol.
- */
+/** Bounded per-instance login account/IP budgets; replicas also require perimeter throttling. */
 @Service
 public class LoginRateLimiterService {
-
     public static final int MAX_ATTEMPTS = LoginRateLimitPolicy.DEFAULT_MAX_ATTEMPTS;
-    public static final long LOCK_TIME_DURATION_MS = LoginRateLimitPolicy.LOCK_TIME_MILLIS; // 5 minutos
+    public static final long LOCK_TIME_DURATION_MS = LoginRateLimitPolicy.LOCK_TIME_MILLIS;
+    private final BoundedAttemptStore attempts;
+    private final BoundedAttemptStore ipAttempts;
+    private final int ipMaxAttempts;
 
-    private final Map<String, AttemptInfo> attempts = new ConcurrentHashMap<>();
+    public LoginRateLimiterService() { this(Clock.systemUTC(), 10_000, 120); }
 
-    private static class AttemptInfo {
-        final int count;
-        final int maxAttempts;
-        final long referenceTimeMillis;
-
-        AttemptInfo(int count, int maxAttempts, long referenceTimeMillis) {
-            this.count = count;
-            this.maxAttempts = maxAttempts;
-            this.referenceTimeMillis = referenceTimeMillis;
-        }
+    @Autowired
+    public LoginRateLimiterService(@Value("${auth.rate-limit.max-entries:${AUTH_RATE_LIMIT_MAX_ENTRIES:10000}}") int capacity,
+                                  @Value("${auth.rate-limit.ip-max-attempts:${AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS:120}}") int ipMaxAttempts) {
+        this(Clock.systemUTC(), capacity, ipMaxAttempts);
     }
 
-    public String resolveAttemptKey(String ip, String identifier) {
-        return LoginRateLimitPolicy.resolveAttemptKey(ip, identifier);
+    public LoginRateLimiterService(Clock clock, int capacity, int ipMaxAttempts) {
+        if (ipMaxAttempts < 10 || ipMaxAttempts > 100_000) throw new IllegalArgumentException("Invalid IP attempt limit");
+        this.attempts = new BoundedAttemptStore(clock, capacity, Duration.ofMillis(LOCK_TIME_DURATION_MS));
+        this.ipAttempts = new BoundedAttemptStore(clock, capacity, Duration.ofMillis(LOCK_TIME_DURATION_MS));
+        this.ipMaxAttempts = ipMaxAttempts;
     }
 
-    public boolean isBlocked(String key) {
-        return isBlocked(key, -1);
-    }
+    public String resolveAttemptKey(String ip, String identifier) { return LoginRateLimitPolicy.resolveAttemptKey(ip, identifier); }
+    public boolean isBlocked(String key) { return isBlocked(key, -1); }
+    public boolean isBlocked(String key, int maxAttempts) { return attempts.isBlocked(LoginRateLimitPolicy.normalizeKey(key), maxAttempts); }
+    public void recordFailedAttempt(String key) { recordFailedAttempt(key, MAX_ATTEMPTS); }
+    public void recordFailedAttempt(String key, int maxAttempts) { attempts.failure(LoginRateLimitPolicy.normalizeKey(key), maxAttempts > 0 ? maxAttempts : MAX_ATTEMPTS); }
+    public long getRetryAfterSeconds(String key) { return attempts.retryAfterSeconds(LoginRateLimitPolicy.normalizeKey(key)); }
+    public int getAttempts(String key) { return attempts.attempts(LoginRateLimitPolicy.normalizeKey(key)); }
+    public void recordSuccessfulAttempt(String key) { attempts.success(LoginRateLimitPolicy.normalizeKey(key)); }
 
-    public boolean isBlocked(String key, int maxAttemptsOverride) {
-        String normalizedKey = LoginRateLimitPolicy.normalizeKey(key);
-        if (normalizedKey.isEmpty()) {
-            return false;
-        }
-        AttemptInfo info = attempts.get(normalizedKey);
-        if (info == null) {
-            return false;
-        }
-        if (System.currentTimeMillis() - info.referenceTimeMillis >= LOCK_TIME_DURATION_MS) {
-            attempts.remove(normalizedKey);
-            return false;
-        }
-        int effectiveLimit = maxAttemptsOverride > 0 ? maxAttemptsOverride : info.maxAttempts;
-        return info.count >= effectiveLimit;
-    }
+    public boolean isIpBlocked(String ip) { return ipAttempts.isBlocked(ipKey(ip), ipMaxAttempts); }
+    public void recordIpFailure(String ip) { ipAttempts.failure(ipKey(ip), ipMaxAttempts); }
+    public long getIpRetryAfterSeconds(String ip) { return ipAttempts.retryAfterSeconds(ipKey(ip)); }
+    private String ipKey(String ip) { return ip == null || ip.isBlank() ? "unknown" : ip.trim(); }
 
-    public void recordFailedAttempt(String key) {
-        recordFailedAttempt(key, MAX_ATTEMPTS);
-    }
-
-    public void recordFailedAttempt(String key, int maxAttempts) {
-        String normalizedKey = LoginRateLimitPolicy.normalizeKey(key);
-        if (normalizedKey.isEmpty()) {
-            return;
-        }
-        int effectiveLimit = maxAttempts > 0 ? maxAttempts : MAX_ATTEMPTS;
-        attempts.compute(normalizedKey, (k, existing) -> {
-            long now = System.currentTimeMillis();
-            if (existing == null || (now - existing.referenceTimeMillis >= LOCK_TIME_DURATION_MS)) {
-                return new AttemptInfo(1, effectiveLimit, now);
-            }
-            if (existing.count >= effectiveLimit) {
-                // Mantener la hora del bloqueo sin extender indefinidamente la ventana de 5 minutos
-                return new AttemptInfo(existing.count, effectiveLimit, existing.referenceTimeMillis);
-            }
-            return new AttemptInfo(existing.count + 1, effectiveLimit, now);
-        });
-    }
-
-    public long getRetryAfterSeconds(String key) {
-        String normalizedKey = LoginRateLimitPolicy.normalizeKey(key);
-        if (normalizedKey.isEmpty()) {
-            return LoginRateLimitPolicy.LOCK_TIME_SECONDS;
-        }
-        AttemptInfo info = attempts.get(normalizedKey);
-        if (info == null) {
-            return 0;
-        }
-        long remainingMs = LOCK_TIME_DURATION_MS - (System.currentTimeMillis() - info.referenceTimeMillis);
-        return remainingMs > 0 ? Math.max(1L, (remainingMs + 999L) / 1000L) : 0;
-    }
-
-    public int getAttempts(String key) {
-        String normalizedKey = LoginRateLimitPolicy.normalizeKey(key);
-        if (normalizedKey.isEmpty()) {
-            return 0;
-        }
-        AttemptInfo info = attempts.get(normalizedKey);
-        if (info == null) {
-            return 0;
-        }
-        if (System.currentTimeMillis() - info.referenceTimeMillis >= LOCK_TIME_DURATION_MS) {
-            attempts.remove(normalizedKey);
-            return 0;
-        }
-        return info.count;
-    }
-
-    public void recordSuccessfulAttempt(String key) {
-        String normalizedKey = LoginRateLimitPolicy.normalizeKey(key);
-        if (!normalizedKey.isEmpty()) {
-            attempts.remove(normalizedKey);
-        }
-    }
-
-    public void resetAll() {
-        attempts.clear();
-    }
+    @Scheduled(fixedDelay = 30_000)
+    public void expireIdleAttempts() { attempts.expire(); ipAttempts.expire(); }
+    public void resetAll() { attempts.clear(); ipAttempts.clear(); }
 }
