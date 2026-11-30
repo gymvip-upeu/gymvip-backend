@@ -97,7 +97,7 @@ $sessionForCheck = $null
 # y Observabilidad > Actualizar diagnóstico. PostgreSQL debe indicar Flyway V53.
 ```
 
-No copiar tokens ni `.env` al chat, repositorio o capturas. El token opcional solo vive durante la comprobación; no se escribe en disco. Los ocho escenarios sintéticos del script `.Tests.ps1` se ejecutan en CI, sin peticiones externas ni cargos. Las consultas documentarias y envíos reales son otra prueba; requieren datos/destinatarios autorizados y su propia evidencia.
+No copiar tokens ni `.env` al chat, repositorio o capturas. El token opcional solo vive durante la comprobación; no se escribe en disco. Los nueve escenarios sintéticos del script `.Tests.ps1` se ejecutan en CI, sin peticiones externas ni cargos. Las consultas documentarias y envíos reales son otra prueba; requieren datos/destinatarios autorizados y su propia evidencia.
 
 ### Pasos para cerrar los proveedores
 
