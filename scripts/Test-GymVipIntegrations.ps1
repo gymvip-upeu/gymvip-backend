@@ -20,7 +20,7 @@ function Read-GymVipEnvironment([string]$Path){
 }
 function Test-GymVipValue([hashtable]$Values,[string]$Key){
  $value=[string]$Values[$Key]
- return ![string]::IsNullOrWhiteSpace($value) -and $value -notmatch '^(?:CAMBIAR|YOUR_|TU_|<|\$\{)|(?:placeholder|\.\.\.)|^(?:gymvip-internal-token-2026|gymvip_meta_webhook_token_2026)$'
+ return ![string]::IsNullOrWhiteSpace($value) -and $value -notmatch 'tu[-_]dominio|your[-_]domain' -and $value -notmatch '^(?:CAMBIAR|YOUR_|TU_|<|\$\{)|(?:placeholder|\.\.\.|tu[-_]dominio|your[-_]domain)|^(?:gymvip-internal-token-2026|gymvip_meta_webhook_token_2026)$'
 }
 function New-GymVipPrerequisite([string]$Name,[hashtable]$Values,[string[]]$Keys,[string]$Test){
  $missing=@($Keys|Where-Object {!(Test-GymVipValue $Values $_)})

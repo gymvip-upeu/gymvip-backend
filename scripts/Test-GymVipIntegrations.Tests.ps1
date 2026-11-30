@@ -21,4 +21,7 @@ $core.CULQI_SECRET_KEY='malformed-key'
 Assert (((Get-GymVipIntegrationPrerequisites $core $comms)|Where-Object Name -eq 'Culqi').State -eq 'INCOHERENTE') 'rechazar formato de clave Culqi incompatible'
 $core.APP_COMMS_URL='https://comms.test';$core.COMMS_SERVICE_TOKEN='gymvip-internal-token-2026';$comms.COMMS_SERVICE_TOKEN=$core.COMMS_SERVICE_TOKEN
 Assert (((Get-GymVipIntegrationPrerequisites $core $comms)|Where-Object Name -eq 'Puente de comunicaciones').State -eq 'FALTANTE') 'no aceptar el token interno de ejemplo'
-Write-Output 'APROBADO: 8 comprobaciones de prerrequisitos y privacidad; cero peticiones externas, envíos o cobros.'
+$comms.EMAIL_MODE='production'
+$comms.EMAIL_FROM='avisos@avisos.TU-DOMINIO.com'
+Assert (((Get-GymVipIntegrationPrerequisites $core $comms)|Where-Object Name -eq 'Correo').State -eq 'FALTANTE') 'no aceptar el dominio remitente de ejemplo'
+Write-Output 'APROBADO: 9 comprobaciones de prerrequisitos y privacidad; cero peticiones externas, envíos o cobros.'
