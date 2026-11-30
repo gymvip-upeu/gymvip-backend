@@ -161,9 +161,12 @@ public class CommsServiceClient {
 
             if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
                 var resBody = res.getBody();
-                String extId = String.valueOf(resBody.get("externalMessageId"));
-                String status = String.valueOf(resBody.get("status"));
-                return new CommsDispatchResult(true, extId, status, null);
+                String extId = Objects.toString(resBody.get("externalMessageId"), null);
+                String status = Objects.toString(resBody.get("status"), "DESCONOCIDO");
+                boolean dispatched = Set.of("ACEPTADO_PROVEEDOR", "ENVIADO", "ENTREGADO", "LEIDO").contains(status)
+                        && extId != null && !extId.isBlank();
+                String error = dispatched ? null : Objects.toString(resBody.get("errorMessage"), "No se confirmó el despacho de WhatsApp.");
+                return new CommsDispatchResult(dispatched, extId, status, error);
             }
 
             return new CommsDispatchResult(false, null, "FALLIDO", "Error retornado por microservicio: HTTP " + res.getStatusCode().value());
