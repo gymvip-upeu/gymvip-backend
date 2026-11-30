@@ -11,7 +11,7 @@ if($registry -notmatch '^gymvippilot[a-f0-9]{7}\.azurecr\.io$'){throw 'Registro 
 $registryName=$registry.Split('.')[0]
 $server=$foundation.outputs.databaseHost.value.Split('.')[0]
 if($server -notmatch '^pg-gymvip-pilot-[a-f0-9]{7}$'){throw 'Servidor ajeno al piloto'}
-$coreDigest=& az acr repository show --name $registryName --image gymvip-backend:22e860f --query digest -o tsv
+$coreDigest=& az acr repository show --name $registryName --image gymvip-backend:9ab6a97 --query digest -o tsv
 if($LASTEXITCODE -ne 0 -or $coreDigest -notmatch '^sha256:[a-f0-9]{64}$'){throw 'Falta imagen core aprobada'}
 $commsDigest=& az acr repository show --name $registryName --image gymvip-comunicaciones:5699401 --query digest -o tsv
 if($LASTEXITCODE -ne 0 -or $commsDigest -notmatch '^sha256:[a-f0-9]{64}$'){throw 'Falta imagen comunicaciones aprobada'}
@@ -34,7 +34,7 @@ $values=@{
   operatorIp=$operatorIp
   allowedOrigins='https://gymvip-frontend.vercel.app'
   publicAllowedOrigins='https://gymvip.vercel.app'
-  coreRevision='22e860f75262c6be4f08d8385d524d86bb8e441b'
+  coreRevision='9ab6a97aaaff58eccdc71f0c01b67258fee11ec3'
 }
 $params=@{};foreach($entry in $values.GetEnumerator()){$params[$entry.Key]=@{value=$entry.Value}}
 $parameterPath=Join-Path $target 'azure-pilot-runtime.parameters.json'

@@ -49,8 +49,8 @@ module comms './runtime.bicep' = {
       EMAIL_MODE: 'simulation'
       EMAIL_PROVIDER: 'simulation'
       GYMVIP_MANAGEMENT_ENDPOINTS: 'health'
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: '2'
-      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: '0'
+      COMMS_DB_POOL_MAX_SIZE: '2'
+      COMMS_DB_POOL_MIN_IDLE: '0'
     }
   }
 }
@@ -87,8 +87,8 @@ module core './runtime.bicep' = {
       GYMVIP_MANAGEMENT_ENDPOINTS: 'health'
       CULQI_LIVE_ENABLED: 'false'
       APP_MEMBER_SIGNUP_ENABLED: 'false'
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: '3'
-      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: '0'
+      DB_POOL_MAX_SIZE: '3'
+      DB_POOL_MIN_IDLE: '0'
     }
   }
 }

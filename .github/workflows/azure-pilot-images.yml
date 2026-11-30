@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 22e860f75262c6be4f08d8385d524d86bb8e441b
+          ref: 9ab6a97aaaff58eccdc71f0c01b67258fee11ec3
           path: gymvip-backend
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -45,8 +45,8 @@ jobs:
       - name: Build and publish approved sources
         shell: bash
         run: |
-          docker build --pull --label org.opencontainers.image.revision=22e860f75262c6be4f08d8385d524d86bb8e441b -t "$REGISTRY/gymvip-backend:22e860f" gymvip-backend
-          docker push "$REGISTRY/gymvip-backend:22e860f"
+          docker build --pull --label org.opencontainers.image.revision=9ab6a97aaaff58eccdc71f0c01b67258fee11ec3 -t "$REGISTRY/gymvip-backend:9ab6a97" gymvip-backend
+          docker push "$REGISTRY/gymvip-backend:9ab6a97"
           docker build --pull --label org.opencontainers.image.revision=56994012f323597cd3346056c90479f5541eb38b -t "$REGISTRY/gymvip-comunicaciones:5699401" gymvip-comunicaciones
           docker push "$REGISTRY/gymvip-comunicaciones:5699401"
       - name: Remove registry login
