@@ -25,6 +25,11 @@ public class CoverageService {
     public CoverageResponse verify(UUID id) {
         return calculate(id,"",null).stream().findFirst().orElseThrow(()->new ClientNotFoundException("Cliente no encontrado."));
     }
+    public CoverageResponse verify(UUID id, com.gymvip.security.TenantScopeResolver.OperationalScope scope) {
+        Objects.requireNonNull(scope, "El ámbito operativo es obligatorio.");
+        Objects.requireNonNull(scope.organizationId(), "La empresa operativa es obligatoria.");
+        return calculate(id,"",scope).stream().findFirst().orElseThrow(()->new ClientNotFoundException("Cliente no encontrado."));
+    }
     public Page<CoverageResponse> list(String query,String state,UUID planId,LocalDate from,LocalDate to,int page,int size) {
         return list(query,state,planId,from,to,page,size,null);
     }

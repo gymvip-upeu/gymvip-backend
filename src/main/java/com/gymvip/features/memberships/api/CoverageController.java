@@ -19,7 +19,11 @@ public class CoverageController {
         this.scopes=scopes;
     }
     @GetMapping("/clients/{id}")
-    public CoverageResponse verify(@PathVariable UUID id) {return service.verify(id);}
+    @PreAuthorize("(hasAuthority('memberships.read') or hasAnyRole('ADMIN','GERENTE','RECEPCION','SUPER_ADMIN','ADMIN_EMPRESA','GERENTE_GENERAL','GERENTE_SEDE','AUDITOR','AUDITOR_EMPRESA')) and !hasRole('CLIENTE')")
+    public CoverageResponse verify(@PathVariable UUID id, org.springframework.security.core.Authentication auth,
+            @RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId) {
+        return service.verify(id, scopes.operationalScope(auth, organizationId, branchId));
+    }
     @GetMapping
     @PreAuthorize("(hasAuthority('memberships.read') or hasAnyRole('ADMIN','GERENTE','RECEPCION','SUPER_ADMIN','ADMIN_EMPRESA','GERENTE_GENERAL','GERENTE_SEDE','AUDITOR','AUDITOR_EMPRESA')) and !hasRole('CLIENTE')")
     public PageResponse<CoverageResponse> list(@RequestParam(defaultValue="") String query,@RequestParam(defaultValue="ALERTAS") String state,
