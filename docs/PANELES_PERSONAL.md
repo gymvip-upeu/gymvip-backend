@@ -25,3 +25,7 @@ Verificación HTTP local de ambas cuentas: auth/me, RBAC, métricas, socios, pla
 Contenedor `gymvip-backend-personal` en 8081 y PostgreSQL 17 existente en 15432. Se clonó la base anterior a `gymvip_personal`; no se sustituyó la base original. Se asignaron los datos heredados sin empresa/sede a la empresa de demostración y sede Central únicamente en esa copia. Esto no es una migración global aplicable a instalaciones reales.
 
 Usuarios locales RECEPCION y GERENTE_SEDE, activos y asignados a Central, creados mediante el contrato de cuentas. Secretos y credenciales permanecen fuera de Git. Los compañeros necesitan su propio aprovisionamiento y configuración de base de datos.
+
+## Segunda verificación
+
+Se ejecutó `mvnw.cmd test` completo con el mismo esquema aislado: 589 pruebas, 0 fallos, 0 errores y 0 omitidas. Además se comprobaron 73 peticiones HTTP reales de ambos usuarios, incluyendo permisos negativos, fichas, cotizaciones, incidencias, borradores, áreas, entrada de stock idempotente, salida compensatoria y cierre de sesión con posterior rechazo del token. Los datos ficticios de borradores/incidencias se limpiaron después de comprobar sus resultados; no se publicaron comunicaciones ni se activaron canales externos.
