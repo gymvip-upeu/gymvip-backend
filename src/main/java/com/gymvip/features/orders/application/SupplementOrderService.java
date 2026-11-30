@@ -613,12 +613,7 @@ public class SupplementOrderService {
             FROM supplement_orders o
             JOIN clients c ON c.id = o.client_id
             WHERE o.id = ? AND o.account_id = ?
-        """, (rs, n) -> rs, orderId, accountId);
-
-        if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
-
-        try {
-            var row = order.get(0);
+        """, (row, n) -> {
             String payStatus = row.getString("payment_status");
             String fulfillStatus = row.getString("fulfillment_status");
             String pickupToken = row.getString("pickup_token");
@@ -655,9 +650,9 @@ public class SupplementOrderService {
                     "Presente este código QR en el mostrador de recepción del gimnasio para reclamar sus suplementos.",
                     "Este ticket es una credencial de entrega física y no constituye comprobante de pago electrónico SUNAT."
             );
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+        }, orderId, accountId);
+        if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
+        return order.get(0);
     }
 
     // =========================================================================
@@ -675,12 +670,7 @@ public class SupplementOrderService {
             FROM supplement_orders o
             JOIN clients c ON c.id = o.client_id
             WHERE o.pickup_token = ?
-        """, (rs, n) -> rs, token.trim());
-
-        if (rows.isEmpty()) throw new ResourceNotFoundException("Ticket de retiro no válido o no encontrado en el servidor.");
-
-        try {
-            var row = rows.get(0);
+        """, (row, n) -> {
             UUID orderId = row.getObject("id", UUID.class);
             String orderNumber = row.getString("order_number");
             String clientName = row.getString("first_name") + " " + row.getString("last_name");
@@ -713,9 +703,9 @@ public class SupplementOrderService {
                     "Verifique la identidad del socio y los suplementos listados antes de pulsar Confirmar Entrega.",
                     "Este ticket es de control interno y no reemplaza comprobantes tributarios."
             );
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+        }, token.trim());
+        if (rows.isEmpty()) throw new ResourceNotFoundException("Ticket de retiro no válido o no encontrado en el servidor.");
+        return rows.get(0);
     }
 
     public OrderDetailDto fulfillOrderDelivery(String token, String adminActor, String notes) {
@@ -857,7 +847,12 @@ public class SupplementOrderService {
     }
 
     public int releaseExpiredReservations() {
-        var expiredOrders = jdbc.query("""
+        return releaseExpiredReservations(null);
+    }
+
+    public int releaseExpiredReservations(com.gymvip.security.TenantScopeResolver.OperationalScope scope) {
+        List<Map<String,Object>> expiredOrders;
+        if(scope==null) expiredOrders = jdbc.query("""
             SELECT id, order_number FROM supplement_orders
             WHERE stock_reserved = true AND stock_released = false
               AND payment_status = 'PENDIENTE'
@@ -867,6 +862,12 @@ public class SupplementOrderService {
                 "id", rs.getObject("id", UUID.class),
                 "order_number", rs.getString("order_number")
         ), LocalDateTime.ofInstant(now(), ZoneOffset.UTC));
+        else expiredOrders=jdbc.query("SELECT o.id,o.order_number "+OrderScopeGuard.SCOPED_FROM+"""
+             AND o.stock_reserved=true AND o.stock_released=false
+             AND o.payment_status='PENDIENTE' AND o.reservation_expires_at_utc < ?
+             FOR UPDATE OF o SKIP LOCKED
+            """,(rs,n)->Map.of("id",rs.getObject("id",UUID.class),"order_number",rs.getString("order_number")),
+            scope.organizationId(),scope.branchId(),scope.branchId(),LocalDateTime.ofInstant(now(),ZoneOffset.UTC));
 
         int count = 0;
         for (var ord : expiredOrders) {
