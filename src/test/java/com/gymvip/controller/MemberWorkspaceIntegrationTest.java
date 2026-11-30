@@ -153,4 +153,35 @@ class MemberWorkspaceIntegrationTest {
         workspace.status(member.client().id(),new MemberWorkspaceService.StatusChange("INACTIVO",current.version()),ACTOR);
         assertThrows(ConflictException.class,()->workspace.status(member.client().id(),new MemberWorkspaceService.StatusChange("ACTIVO",current.version()),ACTOR));
     }
+
+    @Test void deletionPersistsRealFlywayHistoryRevokesSessionsAndReusesTrackingCode() {
+        UUID clientId = member.client().id();
+        var access = workspace.provision(clientId, ACTOR);
+        auth.login(new LoginRequest(access.username(), access.temporaryPassword()), "127.0.0.1", "arco-test");
+        UUID accountId = jdbc.queryForObject("SELECT account_id FROM clients WHERE id=?", UUID.class, clientId);
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM sessions WHERE account_id=?", Long.class, accountId));
+
+        var result = workspace.requestAccountDeletion(clientId, "Solicitud sintética del titular");
+
+        assertEquals("REGISTRADA", result.status());
+        assertTrue(result.accessRevoked());
+        assertTrue(result.sessionsPurged());
+        assertEquals("INACTIVO", jdbc.queryForObject("SELECT status FROM clients WHERE id=?", String.class, clientId));
+        assertEquals("INACTIVO", jdbc.queryForObject("SELECT status FROM accounts WHERE id=?", String.class, accountId));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM sessions WHERE account_id=?", Long.class, accountId));
+        var history = jdbc.queryForMap("""
+                SELECT change_id,actor_email,field_name,previous_value,new_value,changed_at_utc
+                FROM client_changes WHERE client_id=? AND actor_email='SISTEMA_LPDP'
+                """, clientId);
+        assertNotNull(history.get("change_id"));
+        assertEquals("status", history.get("field_name"));
+        assertEquals("ACTIVO", history.get("previous_value"));
+        assertEquals("INACTIVO_EXPEDIENTE_" + result.trackingCode(), history.get("new_value"));
+        assertNotNull(history.get("changed_at_utc"));
+
+        var repeated = workspace.requestAccountDeletion(clientId, "Reintento sintético");
+        assertEquals("YA_REGISTRADA", repeated.status());
+        assertEquals(result.trackingCode(), repeated.trackingCode());
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM client_changes WHERE client_id=? AND actor_email='SISTEMA_LPDP'", Long.class, clientId));
+    }
 }

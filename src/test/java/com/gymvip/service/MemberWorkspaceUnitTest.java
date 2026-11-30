@@ -337,7 +337,7 @@ class MemberWorkspaceUnitTest {
         verify(jdbc).update(eq("DELETE FROM sessions WHERE account_id = ?"), eq(accountId));
         verify(jdbc).update(eq("DELETE FROM member_dynamic_qr_tokens WHERE client_id = ?"), eq(clientId));
         verify(jdbc).update(eq("DELETE FROM member_favorites WHERE client_id = ?"), eq(clientId));
-        verify(jdbc).update(contains("INSERT INTO client_change_history"), any(), eq(clientId), eq("ACTIVO"), contains("INACTIVO_EXPEDIENTE_"), any());
+        verify(jdbc).update(contains("INSERT INTO client_changes"), any(UUID.class), any(UUID.class), eq(clientId), eq("ACTIVO"), contains("INACTIVO_EXPEDIENTE_"), any());
     }
 
     @Test
@@ -349,8 +349,8 @@ class MemberWorkspaceUnitTest {
         when(jdbc.query(contains("FOR UPDATE"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(clientId));
         when(jdbc.queryForList(eq("SELECT id, status, account_id FROM clients WHERE id = ?"), eq(clientId)))
                 .thenReturn(List.of(Map.of("id", clientId, "status", "INACTIVO", "account_id", accountId)));
-        when(jdbc.queryForList(contains("SELECT new_value, changed_at FROM client_change_history"), eq(clientId)))
-                .thenReturn(List.of(Map.of("new_value", "INACTIVO_EXPEDIENTE_GYM-DEL-777888", "changed_at", "2026-11-16T12:00:00")));
+        when(jdbc.queryForList(contains("SELECT new_value, changed_at_utc FROM client_changes"), eq(clientId)))
+                .thenReturn(List.of(Map.of("new_value", "INACTIVO_EXPEDIENTE_GYM-DEL-777888", "changed_at_utc", "2026-11-16T12:00:00")));
 
         var result = service.requestAccountDeletion(clientId, "Reintento de supresión");
 
@@ -362,7 +362,7 @@ class MemberWorkspaceUnitTest {
 
         // En caso idempotente no debe re-eliminar ni generar nuevo historial
         verify(jdbc, never()).update(contains("UPDATE accounts"), any(), any());
-        verify(jdbc, never()).update(contains("INSERT INTO client_change_history"), any(), any(), any(), any(), any());
+        verify(jdbc, never()).update(contains("INSERT INTO client_changes"), any(), any(), any(), any(), any(), any());
     }
 
     @Test
