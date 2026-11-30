@@ -79,6 +79,14 @@ class StaffMobileHttpCompatibilityTest {
         mvc.perform(get("/api/v1/admin/orders").with(actor(operator,"RECEPCION")).param("branchId",b.toString())).andExpect(status().isForbidden());
     }
 
+    @Test void memberPlanListShowsOnlyTheMembersCompany() throws Exception {
+        UUID own=UUID.randomUUID(),foreign=UUID.randomUUID();
+        jdbc.update("INSERT INTO plans(id,name,duration_days,price_pen,status,organization_id) VALUES (?,'Plan propio HTTP',30,120,'ACTIVO',?)",own,org);
+        jdbc.update("INSERT INTO plans(id,name,duration_days,price_pen,status,organization_id) VALUES (?,'Plan ajeno HTTP',30,120,'ACTIVO',?)",foreign,TenantScopeResolver.DEFAULT_ORG_ID);
+        var raw=mvc.perform(get("/api/v1/member-app/plans").with(actor(member,"CLIENTE"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertTrue(raw.contains(own.toString()));assertFalse(raw.contains(foreign.toString()));
+    }
+
     @Test void receptionRetainsManualCleanupPermissionButCannotCleanAnotherBranch() throws Exception {
         UUID own=order(a),foreign=order(b);
         jdbc.update("UPDATE supplement_orders SET stock_reserved=true,stock_released=false,payment_status='PENDIENTE',reservation_expires_at_utc=CURRENT_TIMESTAMP-INTERVAL '1 hour' WHERE id IN (?,?)",own,foreign);

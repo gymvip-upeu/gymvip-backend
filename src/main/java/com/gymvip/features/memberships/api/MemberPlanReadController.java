@@ -16,8 +16,9 @@ import org.springframework.web.bind.annotation.RestController;
 @PreAuthorize("hasRole('CLIENTE')")
 public class MemberPlanReadController {
     private final PlanService plans;
+    private final com.gymvip.security.TenantScopeResolver scopes;
 
-    public MemberPlanReadController(PlanService plans) { this.plans = plans; }
+    public MemberPlanReadController(PlanService plans,com.gymvip.security.TenantScopeResolver scopes) { this.plans = plans; this.scopes=scopes; }
 
     public record AvailablePlan(UUID id, String name, String description, int durationDays,
                                 BigDecimal pricePen, String benefits, String conditions) {
@@ -28,8 +29,9 @@ public class MemberPlanReadController {
     }
 
     @GetMapping
-    public List<AvailablePlan> list() {
-        return plans.listPlans("ACTIVO").stream()
+    public List<AvailablePlan> list(org.springframework.security.core.Authentication auth) {
+        var organization=scopes.effectiveOrganizationId(scopes.resolveActor(auth),null);
+        return plans.listPlans("ACTIVO",organization).stream()
                 .filter(plan -> "ACTIVO".equalsIgnoreCase(plan.status()))
                 .map(AvailablePlan::from).toList();
     }
