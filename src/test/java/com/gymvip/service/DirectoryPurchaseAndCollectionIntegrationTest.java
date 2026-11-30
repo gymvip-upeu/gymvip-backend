@@ -171,6 +171,112 @@ class DirectoryPurchaseAndCollectionIntegrationTest {
                 UUID.randomUUID(),new BigDecimal("9999.00"),"LEGACY-RECEIPT-01",Instant.now().minusSeconds(1),"Evidencia de prueba")));
     }
 
+
+    @Test void expiredAttemptIsHistoricalAndCanBeReplacedWithoutDuplicatingIdentity() throws Exception {
+        uniqueProviderLinks();
+        UUID request=UUID.randomUUID();
+        var original=directory.create(member,new DirectoryMembershipService.Create(request,branch,plan,version(),true));
+        UUID originalClient=jdbc.queryForObject("SELECT client_id FROM directory_membership_intents WHERE id=?",UUID.class,original.id());
+        expire(original.id());
+        assertEquals("EXPIRED",directory.current(member).status());
+        assertEquals(original.id(),directory.create(member,new DirectoryMembershipService.Create(request,branch,plan,version(),true)).id());
+        var replacement=directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true));
+        assertNotEquals(original.id(),replacement.id());
+        assertEquals(replacement.id(),directory.current(member).id());
+        assertEquals(originalClient,jdbc.queryForObject("SELECT client_id FROM directory_membership_intents WHERE id=?",UUID.class,replacement.id()));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM clients c JOIN accounts a ON a.id=c.account_id WHERE a.email=?",Integer.class,member));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM documents WHERE client_id=?",Integer.class,originalClient));
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM directory_membership_intents WHERE client_id=?",Integer.class,originalClient));
+        assertEquals("EXPIRED",jdbc.queryForObject("SELECT closure_reason FROM directory_membership_intents WHERE id=?",String.class,original.id()));
+    }
+
+    @Test void repeatedLateChargeCannotActivateAClosedAttemptOrReplaceTheNewPurchase() throws Exception {
+        uniqueProviderLinks();
+        var original=directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true));
+        expire(original.id());
+        var replacement=directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true));
+        verifiedEvent("evt_ci_late_closed_123", "chr_ci_late_closed_123",original.id(),false);
+        links.processEvent("evt_ci_late_closed_123");
+        links.processEvent("evt_ci_late_closed_123");
+        assertEquals("REVIEW",directory.status(member,original.id()).status());
+        assertFalse(directory.status(member,original.id()).membershipActivated());
+        assertEquals(replacement.id(),directory.current(member).id());
+        assertEquals("PENDING",directory.current(member).status());
+        assertTrue(jdbc.queryForObject("SELECT directory_only FROM accounts WHERE email=?",Boolean.class,member));
+        verifiedEvent("evt_ci_new_purchase_123", "chr_ci_new_purchase_123",replacement.id(),false);
+        links.processEvent("evt_ci_new_purchase_123");
+        links.processEvent("evt_ci_new_purchase_123");
+        assertTrue(directory.status(member,replacement.id()).membershipActivated());
+        assertTrue(directory.current(member).membershipActivated());
+        assertEquals("REVIEW",directory.status(member,original.id()).status());
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM payment_records p JOIN memberships m ON m.id=p.membership_id JOIN clients c ON c.id=m.client_id JOIN accounts a ON a.id=c.account_id WHERE a.email=?",Integer.class,member));
+    }
+
+    @Test void reviewRemainsReviewOnRepeatedWebhookAndDoesNotCreateAMembership() throws Exception {
+        var intent=directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true));
+        jdbc.update("UPDATE membership_payment_links SET status='CANCELLED' WHERE id=(SELECT payment_link_id FROM directory_membership_intents WHERE id=?)",intent.id());
+        verifiedEvent("evt_ci_cancelled_repeat_123","chr_ci_cancelled_repeat_123",intent.id(),false);
+        links.processEvent("evt_ci_cancelled_repeat_123");
+        links.processEvent("evt_ci_cancelled_repeat_123");
+        assertEquals("REVIEW",directory.current(member).status());
+        assertFalse(directory.current(member).membershipActivated());
+        var recovered=directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true));
+        assertEquals(intent.id(),recovered.id());
+        assertEquals("REVIEW",recovered.status());
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM directory_membership_intents WHERE account_id=(SELECT id FROM accounts WHERE email=?)",Integer.class,member));
+        verify(provider,times(1)).createLink(any(),any(),any(),any());
+        assertTrue(jdbc.queryForObject("SELECT directory_only FROM accounts WHERE email=?",Boolean.class,member));
+    }
+
+    @Test void feeReconciliationAfterRefundPreservesSnapshotAndReversal() throws Exception {
+        String operator=account("SUPER_ADMIN",false);
+        UUID author=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,operator);
+        jdbc.update("""
+            INSERT INTO commercial_changes(id,organization_id,version,status,motive,terms_text,percentage_rate,
+                max_branches,max_users,effective_at,proposed_by,accepted_at,accepted_by)
+            SELECT ?,?,COALESCE(MAX(version),0)+1,'APPLIED','Contrato de prueba','Condiciones de prueba',0.03,
+                100,1000,NOW()-INTERVAL '2 days',?,NOW()-INTERVAL '1 day',? FROM commercial_changes WHERE organization_id=?
+            """,UUID.randomUUID(),org,author,author,org);
+        var intent=directory.create(member,new DirectoryMembershipService.Create(UUID.randomUUID(),branch,plan,version(),true));
+        var charge=verifiedEvent("evt_ci_fee_later_123","chr_ci_fee_later_123",intent.id(),false);
+        links.processEvent("evt_ci_fee_later_123");
+        UUID payment=jdbc.queryForObject("SELECT sale_payment_id FROM membership_payment_links WHERE id=(SELECT payment_link_id FROM directory_membership_intents WHERE id=?)",UUID.class,intent.id());
+        assertNull(jdbc.queryForObject("SELECT gateway_fee_pen FROM membership_financials WHERE payment_id=?",BigDecimal.class,payment));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)charge).put("amount_refunded",2500);
+        financials.refundCash(operator,payment,UUID.randomUUID(),new BigDecimal("25.00"),"Devolución confirmada","REFUND-BEFORE-FEE-001");
+        financials.reconcileFee(operator,payment,new BigDecimal("4.43"),"FEE-CONFIRMED-001");
+        financials.reconcileFee(operator,payment,new BigDecimal("4.43"),"FEE-CONFIRMED-001");
+        assertEquals(new BigDecimal("92.57"),jdbc.queryForObject("SELECT gym_net_amount_pen FROM membership_financials WHERE payment_id=?",BigDecimal.class,payment));
+        assertEquals(new BigDecimal("25.00"),jdbc.queryForObject("SELECT refunded_amount_pen FROM membership_financials WHERE payment_id=?",BigDecimal.class,payment));
+        assertEquals(new BigDecimal("0.75"),jdbc.queryForObject("SELECT SUM(commission_reversal_pen) FROM membership_financial_refunds WHERE payment_id=?",BigDecimal.class,payment));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM commission_ledger WHERE operation_type='MEMBERSHIP' AND source_operation_id=?",Integer.class,payment));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM commission_ledger WHERE operation_type='MEMBERSHIP_REFUND' AND source_reference=?",Integer.class,payment.toString()));
+        var breakdown=financials.list(operator,org,branch).stream().filter(row->payment.equals(row.get("paymentId"))).findFirst().orElseThrow();
+        assertEquals(new BigDecimal("68.32"),breakdown.get("netAfterRefundPen"));
+        assertThrows(ConflictException.class,()->financials.reconcileFee(operator,payment,new BigDecimal("5.00"),"DIFFERENT-FEE-001"));
+    }
+
+    private void uniqueProviderLinks() {
+        when(provider.createLink(any(),any(),any(),any())).thenAnswer(call->json.createObjectNode()
+            .put("id","link_ci_"+call.getArgument(0)).put("url","https://pago.culqi.com/ci-test"));
+    }
+    private void expire(UUID intent) {
+        jdbc.update("UPDATE membership_payment_links SET expires_at_utc=CURRENT_TIMESTAMP-INTERVAL '1 day' WHERE id=(SELECT payment_link_id FROM directory_membership_intents WHERE id=?)",intent);
+    }
+    private com.fasterxml.jackson.databind.JsonNode verifiedEvent(String event,String charge,UUID intent,boolean withFee) {
+        String providerLink=jdbc.queryForObject("SELECT provider_link_id FROM membership_payment_links WHERE id=(SELECT payment_link_id FROM directory_membership_intents WHERE id=?)",String.class,intent);
+        var verified=json.createObjectNode().put("id",charge).put("response_code","venta_exitosa")
+            .put("link_id",providerLink).put("currency_code","PEN").put("amount",10000).put("amount_refunded",0);
+        if(withFee) {
+            verified.put("net_amount",9557);
+            verified.putArray("fee_details").addObject().put("currency_code","PEN").put("total_amount",443);
+        }
+        when(provider.event(event)).thenReturn(json.createObjectNode().put("id",event).put("type","charge.creation.succeeded")
+            .set("data",json.createObjectNode().put("id",charge)));
+        when(provider.charge(charge)).thenReturn(verified);
+        return verified;
+    }
+
     private UUID version() { return jdbc.queryForObject("SELECT id FROM plan_versions WHERE plan_id=?",UUID.class,plan); }
 
     private String account(String role,boolean directoryOnly) {

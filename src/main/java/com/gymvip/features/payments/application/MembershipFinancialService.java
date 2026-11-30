@@ -102,8 +102,10 @@ public class MembershipFinancialService {
     }
     @Transactional
     public void reconcileFee(String email,UUID payment,BigDecimal fee,String reference) {
+        if (fee==null || fee.signum()<0 || fee.scale()>2)
+            throw new IllegalArgumentException("Indica un coste de pasarela no negativo con un máximo de dos decimales.");
         var row=authorize(email,payment);
-        if (reference==null || reference.trim().length()<8) throw new IllegalArgumentException("Registra referencia de conciliación.");
+        if (reference==null || reference.trim().length()<8 || reference.trim().length()>150) throw new IllegalArgumentException("Registra referencia de conciliación.");
         BigDecimal previous=(BigDecimal)row.get("gateway_fee_pen");
         if (previous!=null) {
             if (previous.compareTo(fee)==0) return;

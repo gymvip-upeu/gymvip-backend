@@ -30,6 +30,19 @@ public class ClientEditingService {
     @Transactional
     public ClientDetailResponse update(UUID id, UpdateClientRequest request, String actor) {
         var client=clients.findById(id).orElseThrow(() -> new ClientNotFoundException("Cliente no encontrado."));
+        return updateClient(client, request, actor);
+    }
+
+    @Transactional
+    public ClientDetailResponse update(UUID id, UpdateClientRequest request, String actor,
+            com.gymvip.security.TenantScopeResolver.OperationalScope scope) {
+        var client=clients.findByIdInCompany(id, scope.organizationId(), scope.branchId())
+                .orElseThrow(() -> new ClientNotFoundException("Cliente no encontrado."));
+        return updateClient(client, request, actor);
+    }
+
+    private ClientDetailResponse updateClient(com.gymvip.entity.Client client, UpdateClientRequest request, String actor) {
+        UUID id=client.getId();
         if (client.getVersion()!=request.version()) throw new ConflictException("La ficha cambió. Recargue y revise su edición.");
         Document doc=client.getDocuments().stream().filter(Document::isPrimary).findFirst()
                 .orElseThrow(() -> new ConflictException("El cliente no tiene documento principal. Requiere revisión."));
@@ -74,6 +87,18 @@ public class ClientEditingService {
     @Transactional(readOnly=true)
     public Page<ClientChangeResponse> history(UUID id, int page, int size) {
         if (!clients.existsById(id)) throw new ClientNotFoundException("Cliente no encontrado.");
+        return readHistory(id, page, size);
+    }
+
+    @Transactional(readOnly=true)
+    public Page<ClientChangeResponse> history(UUID id, int page, int size,
+            com.gymvip.security.TenantScopeResolver.OperationalScope scope) {
+        clients.findByIdInCompany(id, scope.organizationId(), scope.branchId())
+                .orElseThrow(() -> new ClientNotFoundException("Cliente no encontrado."));
+        return readHistory(id, page, size);
+    }
+
+    private Page<ClientChangeResponse> readHistory(UUID id, int page, int size) {
         if(page<0 || size<1 || size>100) throw new IllegalArgumentException("Paginación inválida.");
         var rows=jdbc.query("SELECT * FROM client_changes WHERE client_id=? ORDER BY changed_at_utc DESC,change_id,field_name LIMIT ? OFFSET ?",
                 (r,n)->new ClientChangeResponse(r.getObject("change_id",UUID.class),id,r.getString("actor_email"),

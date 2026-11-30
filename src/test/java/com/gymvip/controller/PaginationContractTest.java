@@ -89,10 +89,13 @@ class PaginationContractTest {
         when(change.field()).thenReturn("TELEFONO");
         PageImpl<ClientChangeResponse> pageImpl = new PageImpl<>(List.of(change), PageRequest.of(0, 20), 1L);
 
-        when(clientEditingService.history(eq(clientId), eq(0), eq(20)))
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("operator@example.test", "unused");
+        var scope = new TenantScopeResolver.OperationalScope(UUID.randomUUID(), UUID.randomUUID());
+        when(tenantScopeResolver.operationalScope(auth, scope.organizationId(), scope.branchId())).thenReturn(scope);
+        when(clientEditingService.history(eq(clientId), eq(0), eq(20), eq(scope)))
                 .thenReturn(pageImpl);
 
-        PageResponse<ClientChangeResponse> response = clientEditingController.history(clientId, 0, 20);
+        PageResponse<ClientChangeResponse> response = clientEditingController.history(clientId, 0, 20, auth, scope.organizationId(), scope.branchId());
 
         assertNotNull(response);
         assertEquals(1, response.content().size());

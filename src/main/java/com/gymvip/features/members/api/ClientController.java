@@ -59,12 +59,16 @@ public class ClientController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<ClientDetailResponse> getClientById(@PathVariable UUID id) {
-        return ResponseEntity.ok(clientService.getClientById(id));
+    @PreAuthorize("(hasAuthority('members.read') or hasAnyRole('ADMIN', 'GERENTE', 'RECEPCION', 'SUPER_ADMIN', 'ADMIN_EMPRESA', 'GERENTE_GENERAL', 'GERENTE_SEDE', 'AUDITOR', 'AUDITOR_EMPRESA')) and !hasRole('CLIENTE')")
+    public ResponseEntity<ClientDetailResponse> getClientById(@PathVariable UUID id, Authentication authentication,
+            @RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId) {
+        return ResponseEntity.ok(clientService.getClientById(id, scopes.operationalScope(authentication, organizationId, branchId)));
     }
 
     @GetMapping("/code/{memberCode}")
-    public ResponseEntity<ClientDetailResponse> getClientByMemberCode(@PathVariable String memberCode) {
-        return ResponseEntity.ok(clientService.getClientByMemberCode(memberCode));
+    @PreAuthorize("(hasAuthority('members.read') or hasAnyRole('ADMIN', 'GERENTE', 'RECEPCION', 'SUPER_ADMIN', 'ADMIN_EMPRESA', 'GERENTE_GENERAL', 'GERENTE_SEDE', 'AUDITOR', 'AUDITOR_EMPRESA')) and !hasRole('CLIENTE')")
+    public ResponseEntity<ClientDetailResponse> getClientByMemberCode(@PathVariable String memberCode, Authentication authentication,
+            @RequestParam(required=false) UUID organizationId, @RequestParam(required=false) UUID branchId) {
+        return ResponseEntity.ok(clientService.getClientByMemberCode(memberCode, scopes.operationalScope(authentication, organizationId, branchId)));
     }
 }

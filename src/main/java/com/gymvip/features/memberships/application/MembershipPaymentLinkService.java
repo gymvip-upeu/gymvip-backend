@@ -54,6 +54,7 @@ public class MembershipPaymentLinkService {
         var quote = memberships.quote(new MembershipQuoteRequest(request.clientId(), request.planId(), request.operation()));
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", r -> {},
                 request.clientId() + ":" + request.planId() + ":" + request.operation());
+        expireUnpaidLinks(request.clientId());
         var existing = jdbc.query("""
             SELECT id,client_id,amount_pen,status,provider_url,expires_at_utc,sale_payment_id
             FROM membership_payment_links
@@ -92,18 +93,46 @@ public class MembershipPaymentLinkService {
         return new LinkStatus(id, request.clientId(), quote.pricePen(), "PENDING", url, expires, null);
     }
 
+    @Transactional
     public LinkStatus status(UUID id) {
-        LinkStatus result = jdbc.query("""
+        jdbc.update("""
+            UPDATE membership_payment_links SET status='EXPIRED',updated_at_utc=CURRENT_TIMESTAMP
+            WHERE id=? AND status IN ('PENDING','REVIEW') AND expires_at_utc<=?
+              AND provider_transaction_id IS NULL AND sale_payment_id IS NULL
+            """,id,java.sql.Timestamp.from(clock.instant()));
+        return jdbc.query("""
             SELECT id,client_id,amount_pen,status,provider_url,expires_at_utc,sale_payment_id
             FROM membership_payment_links WHERE id=?
         """, (r,n)->new LinkStatus(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getBigDecimal(3),
                 r.getString(4),r.getString(5),r.getTimestamp(6).toInstant(),r.getObject(7,UUID.class)), id)
                 .stream().findFirst().orElseThrow(()->new ResourceNotFoundException("Enlace no encontrado."));
-        if ("PENDING".equals(result.status()) && !result.expiresAt().isAfter(clock.instant())) {
-            jdbc.update("UPDATE membership_payment_links SET status='REVIEW', updated_at_utc=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'", id);
-            return new LinkStatus(result.id(), result.clientId(), result.amountPen(), "REVIEW", result.url(), result.expiresAt(), result.salePaymentId());
-        }
-        return result;
+    }
+
+    @Transactional
+    public LinkStatus status(UUID id, com.gymvip.security.TenantScopeResolver.OperationalScope scope) {
+        java.util.Objects.requireNonNull(scope, "El ámbito operativo es obligatorio.");
+        java.util.Objects.requireNonNull(scope.organizationId(), "La empresa operativa es obligatoria.");
+        jdbc.queryForList("""
+            SELECT l.id FROM membership_payment_links l
+            JOIN clients c ON c.id=l.client_id
+            LEFT JOIN directory_membership_intents i ON i.payment_link_id=l.id
+            LEFT JOIN accounts a ON a.id=c.account_id
+            JOIN branches b ON b.id=COALESCE(i.branch_id,c.branch_id,a.primary_branch_id,?::uuid)
+            WHERE l.id=? AND b.organization_id=? AND (?::uuid IS NULL OR b.id=?::uuid)
+              AND (i.id IS NOT NULL OR a.id IS NULL OR COALESCE(a.organization_id,?::uuid)=b.organization_id)
+            """, UUID.class, com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID,
+                id, scope.organizationId(), scope.branchId(), scope.branchId(),
+                com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID)
+                .stream().findFirst().orElseThrow(()->new ResourceNotFoundException("Enlace no encontrado."));
+        return status(id);
+    }
+
+    private void expireUnpaidLinks(UUID client) {
+        jdbc.update("""
+            UPDATE membership_payment_links SET status='EXPIRED',updated_at_utc=CURRENT_TIMESTAMP
+            WHERE client_id=? AND status IN ('PENDING','REVIEW') AND expires_at_utc<=?
+              AND provider_transaction_id IS NULL AND sale_payment_id IS NULL
+            """,client,java.sql.Timestamp.from(clock.instant()));
     }
 
     /** The untrusted webhook supplies only an event ID. Provider API supplies the authoritative event and charge. */
@@ -152,8 +181,10 @@ public class MembershipPaymentLinkService {
                 r.getString(7),r.getString(8),r.getTimestamp(9).toInstant()), id).stream().findFirst()
                 .orElseThrow(()->new ResourceNotFoundException("Enlace no encontrado."));
         if ("PAID".equals(pending.status())) return;
-        if (!"PENDING".equals(pending.status()) && !"REVIEW".equals(pending.status())) {
-            jdbc.update("UPDATE membership_payment_links SET status='REVIEW',provider_transaction_id=?,updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",chargeId,id);
+        boolean closedIntent=Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM directory_membership_intents WHERE payment_link_id=? AND closed_at IS NOT NULL)",Boolean.class,id));
+        if (closedIntent || !"PENDING".equals(pending.status()) || !pending.expiresAt().isAfter(clock.instant())) {
+            jdbc.update("UPDATE membership_payment_links SET status='REVIEW',provider_transaction_id=COALESCE(provider_transaction_id,?),updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",chargeId,id);
             return;
         }
         com.gymvip.features.memberships.dto.MembershipQuoteResponse quote;
@@ -178,7 +209,7 @@ public class MembershipPaymentLinkService {
             UPDATE accounts SET directory_only=FALSE,updated_at=CURRENT_TIMESTAMP
             WHERE id IN (SELECT account_id FROM directory_membership_intents WHERE payment_link_id=?)
             """,id);
-        jdbc.update("UPDATE directory_membership_intents SET activated_at=COALESCE(activated_at,NOW()) WHERE payment_link_id=?",id);
+        jdbc.update("UPDATE directory_membership_intents SET activated_at=COALESCE(activated_at,NOW()),closed_at=COALESCE(closed_at,NOW()),closure_reason='ACTIVATED' WHERE payment_link_id=?",id);
     }
 
     private String firstNonBlank(String... values) {

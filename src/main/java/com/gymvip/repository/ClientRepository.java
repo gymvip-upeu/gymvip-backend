@@ -18,6 +18,14 @@ public interface ClientRepository extends JpaRepository<Client, UUID> {
 
     Optional<Client> findByMemberCode(String memberCode);
 
+    String COMPANY_SCOPE = "c.branchId IN (SELECT b.id FROM BranchEntity b WHERE b.organizationId=:org AND (cast(:branch as uuid) IS NULL OR b.id=:branch))";
+
+    @Query("SELECT c FROM Client c WHERE c.id=:id AND " + COMPANY_SCOPE)
+    Optional<Client> findByIdInCompany(@Param("id") UUID id, @Param("org") UUID organizationId, @Param("branch") UUID branchId);
+
+    @Query("SELECT c FROM Client c WHERE c.memberCode=:code AND " + COMPANY_SCOPE)
+    Optional<Client> findByMemberCodeInCompany(@Param("code") String memberCode, @Param("org") UUID organizationId, @Param("branch") UUID branchId);
+
     @Query("SELECT DISTINCT c FROM Client c LEFT JOIN c.documents d WHERE " +
            "(:query IS NULL OR :query = '' OR " +
            "LOWER(c.firstName) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
@@ -29,7 +37,7 @@ public interface ClientRepository extends JpaRepository<Client, UUID> {
            "LOWER(d.documentNumber) LIKE LOWER(CONCAT('%', :query, '%')))")
     Page<Client> searchClients(@Param("query") String query, Pageable pageable);
 
-    @Query("SELECT DISTINCT c FROM Client c LEFT JOIN c.documents d WHERE c.branchId IN (SELECT b.id FROM BranchEntity b WHERE b.organizationId=:org AND (cast(:branch as uuid) IS NULL OR b.id=:branch)) AND " +
+    @Query("SELECT DISTINCT c FROM Client c LEFT JOIN c.documents d WHERE " + COMPANY_SCOPE + " AND " +
            "(:query IS NULL OR :query = '' OR " +
            "LOWER(c.firstName) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
            "LOWER(c.lastName) LIKE LOWER(CONCAT('%', :query, '%')) OR " +

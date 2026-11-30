@@ -71,27 +71,42 @@ public class DirectoryMembershipService {
         jdbc.queryForList("SELECT id FROM plans WHERE id=? AND organization_id=? FOR SHARE",request.planId(),org);
         var selected=plans(request.branchId()).stream().filter(p->p.id().equals(request.planId())).findFirst().orElseThrow(StaffAccessPolicy::denied);
         if(!selected.planVersionId().equals(request.planVersionId())) throw new ConflictException("El plan cambió. Actualiza sus condiciones y confirma de nuevo antes de pagar.");
-        var pending=jdbc.queryForList("SELECT id,branch_id,plan_id,plan_version_id FROM directory_membership_intents WHERE account_id=?",actor.getId());
+        var pending=jdbc.queryForList("SELECT id,branch_id,plan_id,plan_version_id,payment_link_id FROM directory_membership_intents WHERE account_id=? AND closed_at IS NULL FOR UPDATE",actor.getId());
         if(!pending.isEmpty()) {
             var existing=pending.getFirst();
-            if(request.branchId().equals(existing.get("branch_id")) && request.planId().equals(existing.get("plan_id")) && request.planVersionId().equals(existing.get("plan_version_id")))
-                return status(email,(UUID)existing.get("id"));
-            throw new ConflictException("Ya tienes una contratación pendiente. Revisa su pago antes de iniciar otra.");
+            var previous=links.status((UUID)existing.get("payment_link_id"));
+            if(!closeTerminalIntent((UUID)existing.get("id"),previous.status())) {
+                if(request.branchId().equals(existing.get("branch_id")) && request.planId().equals(existing.get("plan_id")) && request.planVersionId().equals(existing.get("plan_version_id")))
+                    return new Intent((UUID)existing.get("id"),previous.status(),previous.url(),previous.expiresAt(),previous.amountPen(),false);
+                throw new ConflictException("Ya tienes una contratación pendiente o un pago en revisión. Consulta su estado antes de iniciar otra.");
+            }
         }
-        if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM clients WHERE account_id=?)",Boolean.class,actor.getId())))
-            throw new ConflictException("La cuenta ya está asociada a una ficha. Contacta con recepción para verificar su membresía.");
         var identity=jdbc.queryForList("SELECT * FROM member_identities WHERE account_id=?",actor.getId()).stream().findFirst()
                 .orElseThrow(()->new ConflictException("Completa la verificación de tus datos antes de contratar."));
-        UUID client=UUID.randomUUID();
-        jdbc.update("""
-            INSERT INTO clients(id,member_code,first_name,last_name,birth_date,email,email_verified,phone,phone_verified,status,account_id,branch_id)
-            VALUES (?,?,?,?,?,?,TRUE,?,TRUE,'ACTIVO',?,?)
-            """,client,"VIP-"+client.toString().replace("-","").substring(0,26).toUpperCase(java.util.Locale.ROOT),actor.getFirstName(),actor.getLastName(),identity.get("birth_date"),actor.getEmail(),actor.getPhone(),actor.getId(),request.branchId());
-        jdbc.update("INSERT INTO documents(id,client_id,country_code,document_type,document_number,is_primary) VALUES (?,?,'PE','DNI',?,TRUE)",UUID.randomUUID(),client,identity.get("declared_dni"));
+        var existingClients=jdbc.queryForList("SELECT id FROM clients WHERE account_id=? FOR UPDATE",actor.getId());
+        UUID client;
+        if(existingClients.isEmpty()) {
+            client=UUID.randomUUID();
+            jdbc.update("""
+                INSERT INTO clients(id,member_code,first_name,last_name,birth_date,email,email_verified,phone,phone_verified,status,account_id,branch_id)
+                VALUES (?,?,?,?,?,?,TRUE,?,TRUE,'ACTIVO',?,?)
+                """,client,"VIP-"+client.toString().replace("-","").substring(0,26).toUpperCase(java.util.Locale.ROOT),actor.getFirstName(),actor.getLastName(),identity.get("birth_date"),actor.getEmail(),actor.getPhone(),actor.getId(),request.branchId());
+            jdbc.update("INSERT INTO documents(id,client_id,country_code,document_type,document_number,is_primary) VALUES (?,?,'PE','DNI',?,TRUE)",UUID.randomUUID(),client,identity.get("declared_dni"));
+        } else {
+            client=(UUID)existingClients.getFirst().get("id");
+            boolean recoverable=Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM directory_membership_intents WHERE account_id=? AND client_id=? AND closed_at IS NOT NULL AND activated_at IS NULL)
+                  AND NOT EXISTS(SELECT 1 FROM directory_membership_intents WHERE client_id=? AND (closed_at IS NULL OR activated_at IS NOT NULL))
+                  AND NOT EXISTS(SELECT 1 FROM memberships WHERE client_id=?)
+                """,Boolean.class,actor.getId(),client,client,client));
+            if(existingClients.size()!=1 || !recoverable)
+                throw new ConflictException("La cuenta ya tiene una ficha operativa. Consulta con recepción para verificar su membresía.");
+            jdbc.update("UPDATE clients SET branch_id=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?",request.branchId(),client);
+        }
         jdbc.update("UPDATE accounts SET organization_id=?,primary_branch_id=? WHERE id=? AND directory_only",org,request.branchId(),actor.getId());
         var link=links.create(new MembershipPaymentLinkService.CreateRequest(client,request.planId(),MembershipQuoteRequest.Operation.ENROLL),email);
         UUID id=UUID.randomUUID();
-        jdbc.update("INSERT INTO directory_membership_intents(id,account_id,request_id,branch_id,plan_id,client_id,payment_link_id,terms_version,plan_version_id,conditions_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        jdbc.update("INSERT INTO directory_membership_intents(id,account_id,request_id,branch_id,plan_id,client_id,payment_link_id,terms_version,plan_version_id,conditions_snapshot,consented_at) VALUES (?,?,?,?,?,?,?,?,?,?,clock_timestamp())",
                 id,actor.getId(),request.requestId(),request.branchId(),request.planId(),client,link.id(),identity.get("terms_version"),selected.planVersionId(),selected.conditions());
         audit.recordEvent(email,"START_DIRECTORY_MEMBERSHIP","DirectoryMembership",id.toString(),"Sede="+request.branchId());
         return new Intent(id,link.status(),link.url(),link.expiresAt(),link.amountPen(),false);
@@ -99,16 +114,30 @@ public class DirectoryMembershipService {
     @Transactional
     public Intent status(String email,UUID id) {
         var actor=scope.resolveActorByEmail(email);
+        // Polling, replacement and webhook must acquire the account before intent/link rows.
+        jdbc.queryForList("SELECT id FROM accounts WHERE id=? FOR UPDATE",actor.getId());
         var intent=jdbc.queryForList("SELECT payment_link_id,activated_at FROM directory_membership_intents WHERE id=? AND account_id=?",id,actor.getId())
                 .stream().findFirst().orElseThrow(()->new ResourceNotFoundException("Contratación no encontrada."));
         var link=links.status((UUID)intent.get("payment_link_id"));
+        closeTerminalIntent(id,link.status());
         return new Intent(id,link.status(),link.url(),link.expiresAt(),link.amountPen(),"PAID".equals(link.status()) && intent.get("activated_at")!=null);
     }
     @Transactional
     public Intent current(String email) {
         var actor=scope.resolveActorByEmail(email);
         if(!actor.getRoles().equals(java.util.Set.of("CLIENTE"))) throw StaffAccessPolicy.denied();
-        var ids=jdbc.queryForList("SELECT id FROM directory_membership_intents WHERE account_id=?",UUID.class,actor.getId());
+        var ids=jdbc.queryForList("SELECT id FROM directory_membership_intents WHERE account_id=? ORDER BY (closed_at IS NULL) DESC,(activated_at IS NOT NULL) DESC,consented_at DESC,id DESC LIMIT 1",UUID.class,actor.getId());
         return ids.isEmpty()?null:status(email,ids.getFirst());
     }
+    private boolean closeTerminalIntent(UUID id,String status) {
+        if(!java.util.Set.of("EXPIRED","CANCELLED","FAILED").contains(status)) return false;
+        return jdbc.update("""
+            UPDATE directory_membership_intents i SET closed_at=NOW(),closure_reason=?
+            WHERE i.id=? AND i.closed_at IS NULL AND i.activated_at IS NULL
+              AND EXISTS(SELECT 1 FROM membership_payment_links l WHERE l.id=i.payment_link_id
+                         AND l.provider_transaction_id IS NULL AND l.sale_payment_id IS NULL
+                         AND l.status IN ('EXPIRED','CANCELLED','FAILED'))
+            """,status,id)>0;
+    }
+
 }

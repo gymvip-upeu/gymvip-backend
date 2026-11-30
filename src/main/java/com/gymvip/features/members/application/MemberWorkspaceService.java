@@ -632,11 +632,11 @@ public class MemberWorkspaceService {
         // Idempotencia: Si ya está inactivo o en proceso de supresión, retornar estado persistido
         if (!"ACTIVO".equalsIgnoreCase(currentStatus)) {
             var history = jdbc.queryForList(
-                "SELECT new_value, changed_at FROM client_change_history WHERE client_id = ? AND change_type = 'SUPRESION_LPDP' ORDER BY changed_at DESC LIMIT 1",
+                "SELECT new_value, changed_at_utc FROM client_changes WHERE client_id = ? AND actor_email = 'SISTEMA_LPDP' AND field_name = 'status' ORDER BY changed_at_utc DESC LIMIT 1",
                 clientId
             );
             String existingCode = history.isEmpty() ? "GYM-DEL-PROCESADA" : String.valueOf(history.get(0).get("new_value")).replace("INACTIVO_EXPEDIENTE_", "");
-            String timestamp = history.isEmpty() ? now().toString() : String.valueOf(history.get(0).get("changed_at"));
+            String timestamp = history.isEmpty() ? now().toString() : String.valueOf(history.get(0).get("changed_at_utc"));
             return new DeleteRequestResult(
                 existingCode,
                 "YA_REGISTRADA",
@@ -688,9 +688,9 @@ public class MemberWorkspaceService {
 
         // 5. Auditoría inmutable de trazabilidad de supresión LPDP
         jdbc.update("""
-            INSERT INTO client_change_history (id, client_id, change_type, field_name, old_value, new_value, changed_by, changed_at)
-            VALUES (?, ?, 'SUPRESION_LPDP', 'status', ?, ?, 'SISTEMA_LPDP', ?)
-        """, UUID.randomUUID(), clientId, currentStatus, "INACTIVO_EXPEDIENTE_" + trackingCode, nowLocal);
+            INSERT INTO client_changes (id, change_id, client_id, actor_email, field_name, previous_value, new_value, changed_at_utc)
+            VALUES (?, ?, ?, 'SISTEMA_LPDP', 'status', ?, ?, ?)
+        """, UUID.randomUUID(), UUID.randomUUID(), clientId, currentStatus, "INACTIVO_EXPEDIENTE_" + trackingCode, nowLocal);
 
         return new DeleteRequestResult(
             trackingCode,

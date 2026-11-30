@@ -145,4 +145,20 @@ public class ClientServiceImpl implements ClientService {
                 .map(clientMapper::toDetailResponse)
                 .orElseThrow(() -> new ClientNotFoundException("Cliente no encontrado con código de socio: " + memberCode));
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ClientDetailResponse getClientById(UUID id, com.gymvip.security.TenantScopeResolver.OperationalScope scope) {
+        return clientRepository.findByIdInCompany(id, scope.organizationId(), scope.branchId())
+                .map(clientMapper::toDetailResponse)
+                .orElseThrow(() -> new ClientNotFoundException("Cliente no encontrado."));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ClientDetailResponse getClientByMemberCode(String memberCode, com.gymvip.security.TenantScopeResolver.OperationalScope scope) {
+        return clientRepository.findByMemberCodeInCompany(memberCode, scope.organizationId(), scope.branchId())
+                .map(clientMapper::toDetailResponse)
+                .orElseThrow(() -> new ClientNotFoundException("Cliente no encontrado."));
+    }
 }
