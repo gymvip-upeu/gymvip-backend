@@ -26,13 +26,15 @@ public class AdminOrderController {
     }
 
     @GetMapping
-    public List<OrderDetailDto> listOrders(@RequestParam(required = false) String status) {
-        return scope.ids(status).stream().map(orderService::getOrderById).toList();
+    public List<OrderDetailDto> listOrders(@RequestParam(required = false) String status,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        return scope.ids(status,organizationId,branchId).stream().map(orderService::getOrderById).toList();
     }
 
     @GetMapping("/{id}")
-    public OrderDetailDto getOrder(@PathVariable UUID id) {
-        scope.requireOrder(id);
+    public OrderDetailDto getOrder(@PathVariable UUID id,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        scope.requireOrder(id,organizationId,branchId);
         return orderService.getOrderById(id);
     }
 
@@ -40,9 +42,9 @@ public class AdminOrderController {
     public OrderDetailDto approvePayment(
             @PathVariable UUID id,
             @Valid @RequestBody PaymentApprovalRequest request,
-            Authentication auth
+            Authentication auth,@RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId
     ) {
-        scope.requireOrder(id);
+        scope.requireOrder(id,organizationId,branchId);
         boolean cashOnly = auth.getAuthorities().stream()
                 .noneMatch(a -> java.util.Set.of(
                         "ROLE_SUPER_ADMIN", "ROLE_ADMIN", "ROLE_ADMIN_EMPRESA",
@@ -56,21 +58,23 @@ public class AdminOrderController {
     public OrderDetailDto rejectPayment(
             @PathVariable UUID id,
             @Valid @RequestBody PaymentRejectionRequest request,
-            Authentication auth
+            Authentication auth,@RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId
     ) {
-        scope.requireOrder(id);
+        scope.requireOrder(id,organizationId,branchId);
         return orderService.rejectPayment(id, request, auth.getName());
     }
 
     @PostMapping("/{id}/ready-for-pickup")
-    public OrderDetailDto markReadyForPickup(@PathVariable UUID id, Authentication auth) {
-        scope.requireOrder(id);
+    public OrderDetailDto markReadyForPickup(@PathVariable UUID id, Authentication auth,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        scope.requireOrder(id,organizationId,branchId);
         return orderService.markReadyForPickup(id, auth.getName());
     }
 
     @GetMapping("/pickup/{token}")
-    public PickupTicketDto inspectPickupToken(@PathVariable String token) {
-        scope.requireToken(token);
+    public PickupTicketDto inspectPickupToken(@PathVariable String token,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        scope.requireToken(token,organizationId,branchId);
         return orderService.inspectPickupToken(token);
     }
 
@@ -78,17 +82,17 @@ public class AdminOrderController {
     public OrderDetailDto deliverOrder(
             @PathVariable String token,
             @RequestBody(required = false) DeliverOrderRequest request,
-            Authentication auth
+            Authentication auth,@RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId
     ) {
-        scope.requireToken(token);
+        scope.requireToken(token,organizationId,branchId);
         String notes = (request != null) ? request.verificationNotes() : null;
         return orderService.fulfillOrderDelivery(token, auth.getName(), notes);
     }
 
     @PostMapping("/cleanup-expired")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    public ResponseEntity<Map<String, Object>> cleanupExpiredReservations() {
-        int releasedCount = orderService.releaseExpiredReservations();
+    public ResponseEntity<Map<String, Object>> cleanupExpiredReservations(
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        int releasedCount = orderService.releaseExpiredReservations(scope.scope(organizationId,branchId));
         return ResponseEntity.ok(Map.of("releasedCount", releasedCount, "status", "SUCCESS"));
     }
 }

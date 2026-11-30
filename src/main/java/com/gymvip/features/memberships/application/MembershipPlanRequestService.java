@@ -38,7 +38,9 @@ public class MembershipPlanRequestService {
         var owner=jdbc.queryForMap("SELECT branch_id FROM clients WHERE id=? FOR UPDATE",client);
         UUID branch=(UUID)owner.get("branch_id");
         if (branch==null) throw new IllegalArgumentException("Tu cuenta necesita una sede asignada. Contacta a recepción.");
-        var org=jdbc.queryForObject("SELECT organization_id FROM branches WHERE id=? AND status='ACTIVO'",UUID.class,branch);
+        var org=scopes.effectiveOrganizationId(scopes.resolveActorByEmail(email),null);
+        boolean active=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM branches WHERE id=? AND organization_id=? AND status='ACTIVO')",Boolean.class,branch,org));
+        if(!active) throw new ResourceNotFoundException("Tu sede no está disponible en la empresa de tu cuenta. Contacta a recepción.");
         var pending=current(email);
         if(pending!=null) {
             if(planId.toString().equals(pending.get("planId").toString())) return pending;

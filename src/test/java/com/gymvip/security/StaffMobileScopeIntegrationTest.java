@@ -21,6 +21,7 @@ class StaffMobileScopeIntegrationTest {
     @Autowired MembershipPlanRequestService requests;
     @Autowired OrderScopeGuard orders;
     @Autowired com.gymvip.features.orders.application.SupplementOrderService supplementOrders;
+    @Autowired jakarta.persistence.EntityManager entities;
     UUID organization=UUID.randomUUID(),a=UUID.randomUUID(),b=UUID.randomUUID();
     String member,operator;
     UUID client,plan;
@@ -60,6 +61,17 @@ class StaffMobileScopeIntegrationTest {
         jdbc.update("INSERT INTO plans(id,name,duration_days,price_pen,status,organization_id) VALUES (?,'Plan ajeno',30,120,'ACTIVO',?)",foreignPlan,foreign);
         assertThrows(ResourceNotFoundException.class,()->requests.submit(member,foreignPlan));
     }
+
+    @Test void inactiveOrForeignOwnerBranchReturnsControlledRejection() {
+        jdbc.update("UPDATE branches SET status='INACTIVO' WHERE id=?",a);
+        assertThrows(ResourceNotFoundException.class,()->requests.submit(member,plan));
+        jdbc.update("UPDATE branches SET status='ACTIVO' WHERE id=?",a);
+        UUID foreign=UUID.randomUUID();
+        jdbc.update("INSERT INTO organizations(id,code,name) VALUES (?,?,?)",foreign,foreign.toString(),"Ajena");
+        jdbc.update("UPDATE accounts SET organization_id=? WHERE id=?",foreign,client);
+        entities.clear();
+        assertThrows(ResourceNotFoundException.class,()->requests.submit(member,plan));
+    }
     UUID order(UUID branch,String token) {
         UUID id=UUID.randomUUID();
         jdbc.update("INSERT INTO supplement_orders(id,order_number,client_id,account_id,branch_id,subtotal_pen,total_pen,pickup_token) VALUES (?,?,?,?,?,10,10,?)",id,"QA-"+id.toString().substring(0,8),client,client,branch,token);
@@ -83,5 +95,53 @@ class StaffMobileScopeIntegrationTest {
         assertFalse(ticket.isConsumed());
         assertEquals("ENTREGADO",supplementOrders.fulfillOrderDelivery(token,operator,"Entrega de prueba").fulfillmentStatus());
         assertThrows(ConflictException.class,()->supplementOrders.fulfillOrderDelivery(token,operator,"Repetida"));
+    }
+
+    @Test void legacyOrderUsesOwnersRegisteredBranchAndRetainsStatusNormalization() {
+        UUID legacy=order(null,"legacy-"+UUID.randomUUID());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(operator,"",List.of()));
+        assertEquals(List.of(legacy),orders.ids("  todos "));
+        String status=jdbc.queryForObject("SELECT order_status FROM supplement_orders WHERE id=?",String.class,legacy);
+        assertEquals(List.of(legacy),orders.ids(" "+status.toLowerCase(Locale.ROOT)+" "));
+        assertDoesNotThrow(()->orders.requireOrder(legacy));
+        String other=account(b,"RECEPCION")+"@example.test";
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(other,"",List.of()));
+        assertTrue(orders.ids(null).isEmpty());
+        assertThrows(ResourceNotFoundException.class,()->orders.requireOrder(legacy));
+    }
+
+    @Test void platformAdministratorMustSelectCompanyAndMayThenInspectItsOrders() {
+        UUID own=order(a,"platform-"+UUID.randomUUID());
+        String platform=account(a,"SUPER_ADMIN")+"@example.test";
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(platform,"",List.of()));
+        assertThrows(IllegalArgumentException.class,()->orders.ids(null));
+        assertEquals(List.of(own),orders.ids(null,organization,a));
+        assertDoesNotThrow(()->orders.requireOrder(own,organization,a));
+        assertTrue(orders.ids(null,organization,b).isEmpty());
+    }
+
+    @Test void defaultCompanyLegacyFallbackNeverImportsUnassignedForeignOrders() {
+        UUID legacyAccount=UUID.randomUUID(),legacyClient=UUID.randomUUID(),legacyOrder=UUID.randomUUID();
+        jdbc.update("INSERT INTO accounts(id,email,password_hash) VALUES (?,?,'unused')",legacyAccount,legacyAccount+"@example.test");
+        jdbc.update("INSERT INTO clients(id,first_name,last_name,birth_date,member_code,account_id) VALUES (?,'Legacy','Default',DATE '1990-01-01',?,?)",legacyClient,"LEG-"+legacyClient.toString().substring(0,8),legacyAccount);
+        jdbc.update("INSERT INTO supplement_orders(id,order_number,client_id,account_id,subtotal_pen,total_pen) VALUES (?,?,?,?,10,10)",legacyOrder,"LEG-"+legacyOrder.toString().substring(0,8),legacyClient,legacyAccount);
+        UUID unresolved=order(null,"foreign-unassigned-"+UUID.randomUUID());
+        jdbc.update("UPDATE clients SET branch_id=NULL WHERE id=?",client);
+        jdbc.update("UPDATE accounts SET primary_branch_id=NULL WHERE id=?",client);
+        UUID localOperator=account(a,"RECEPCION");
+        jdbc.update("UPDATE accounts SET organization_id=?,primary_branch_id=? WHERE id=?",TenantScopeResolver.DEFAULT_ORG_ID,TenantScopeResolver.DEFAULT_BRANCH_ID,localOperator);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(localOperator+"@example.test","",List.of()));
+        assertTrue(orders.ids(null).contains(legacyOrder));
+        assertFalse(orders.ids(null).contains(unresolved));
+        assertThrows(ResourceNotFoundException.class,()->orders.requireOrder(unresolved));
+    }
+
+    @Test void manualCleanupOnlyExpiresOrdersFromTheAuthorizedBranch() {
+        UUID own=order(a,"expire-own-"+UUID.randomUUID()),foreign=order(b,"expire-other-"+UUID.randomUUID());
+        jdbc.update("UPDATE supplement_orders SET stock_reserved=true,stock_released=false,payment_status='PENDIENTE',reservation_expires_at_utc=CURRENT_TIMESTAMP-INTERVAL '1 hour' WHERE id IN (?,?)",own,foreign);
+        int count=supplementOrders.releaseExpiredReservations(new TenantScopeResolver.OperationalScope(organization,a));
+        assertEquals(1,count);
+        assertEquals("EXPIRADO",jdbc.queryForObject("SELECT order_status FROM supplement_orders WHERE id=?",String.class,own));
+        assertFalse(jdbc.queryForObject("SELECT stock_released FROM supplement_orders WHERE id=?",Boolean.class,foreign));
     }
 }

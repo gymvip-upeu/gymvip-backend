@@ -15,10 +15,14 @@ public class AttendanceQrController {
     public AttendanceQrController(AttendanceTerminalService terminals,TenantScopeResolver tenants){this.terminals=terminals;this.tenants=tenants;}
     @GetMapping("/{id}/challenge-qr")
     @PreAuthorize("hasAuthority('attendance.manage')")
-    public Map<String,Object> challenge(@PathVariable UUID id,Authentication auth) throws com.google.zxing.WriterException {
+    public Map<String,Object> challenge(@PathVariable UUID id,Authentication auth,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) throws com.google.zxing.WriterException {
         var terminal=terminals.getTerminal(id);
         var branch=terminal.venueId()==null?TenantScopeResolver.DEFAULT_BRANCH_ID:terminal.venueId();
-        tenants.operationalScope(auth,null,branch);
+        var selected=tenants.operationalScope(auth,organizationId,branchId);
+        tenants.operationalScope(auth,selected.organizationId(),branch);
+        if(selected.branchId()!=null && !selected.branchId().equals(branch))
+            throw new org.springframework.security.access.AccessDeniedException("La terminal pertenece a otra sede.");
         var challenge=terminals.generateChallenge(id,auth.getName());
         var matrix=new QRCodeWriter().encode(challenge.challengeToken(),BarcodeFormat.QR_CODE,1,1);
         List<String> rows=new ArrayList<>();
