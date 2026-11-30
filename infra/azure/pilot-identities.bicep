@@ -2,6 +2,10 @@ targetScope = 'resourceGroup'
 param suffix string
 param location string = 'westus'
 param githubRepository string = 'gymvip-upeu/gymvip-backend'
+@minValue(1)
+param githubOwnerId int
+@minValue(1)
+param githubRepositoryId int
 
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: 'gymvippilot${suffix}' }
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: 'kv-gymvip-${suffix}' }
@@ -21,7 +25,7 @@ resource githubTrust 'Microsoft.ManagedIdentity/userAssignedIdentities/federated
   name: 'github-approved-work-branch'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: 'repo:${githubRepository}:ref:refs/heads/ACOSTA-MEJORAS-Y-ACTUALIZACIONES'
+    subject: 'repo:${split(githubRepository, '/')[0]}@${githubOwnerId}/${split(githubRepository, '/')[1]}@${githubRepositoryId}:ref:refs/heads/ACOSTA-MEJORAS-Y-ACTUALIZACIONES'
     audiences: ['api://AzureADTokenExchange']
   }
 }
