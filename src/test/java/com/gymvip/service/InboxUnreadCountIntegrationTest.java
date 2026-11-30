@@ -80,6 +80,7 @@ class InboxUnreadCountIntegrationTest {
     @ValueSource(strings={"SUPER_ADMIN","SOPORTE_PLATAFORMA"})
     void platformAccountsNeverReceiveOrAcknowledgeGymOperations(String role) {
         Actor platform=actor(role);
+        jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES (?, 'RECEPCION')",platform.id());
         UUID everyone=announcement(platform,"COMUNICADO","TODOS",0);
         UUID staff=announcement(platform,"SEGURIDAD","STAFF",0);
         assertTrue(inbox.inboxForAccount(platform.email(),false).isEmpty());
@@ -92,14 +93,15 @@ class InboxUnreadCountIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings={"GERENTE_SEDE","ENTRENADOR","RECEPCION","CLIENTE"})
+    @ValueSource(strings={"GERENTE_SEDE","ENTRENADOR","RECEPCION","CAJERO","INVENTARIO","COMPRAS","ENTRENADOR_JEFE","MARKETING","ATENCION_CLIENTE","MANTENIMIENTO","CLIENTE"})
     void branchRecipientsCannotListCountReadOrArchiveAnotherBranch(String role) {
         Actor recipient=actor(role);
         UUID otherBranch=UUID.randomUUID();
         jdbc.update("INSERT INTO branches(id,organization_id,code,name) VALUES (?,?,?,'Otra sede')",otherBranch,recipient.company(),otherBranch.toString());
         if(role.equals("CLIENTE")) jdbc.update("INSERT INTO clients(id,first_name,last_name,birth_date,account_id,branch_id) VALUES (?,'Socio','QA','1990-01-01',?,?)",UUID.randomUUID(),recipient.id(),recipient.branch());
-        UUID own=announcement(recipient,"COMUNICADO","TODOS",0);
-        UUID foreign=announcement(recipient,"COMUNICADO","TODOS",0);
+        String audience=role.equals("CLIENTE")?"TODOS":"STAFF";
+        UUID own=announcement(recipient,"COMUNICADO",audience,0);
+        UUID foreign=announcement(recipient,"COMUNICADO",audience,0);
         jdbc.update("UPDATE gym_announcements SET draft_branch_id=? WHERE id=?",recipient.branch(),own);
         jdbc.update("UPDATE gym_announcements SET draft_branch_id=? WHERE id=?",otherBranch,foreign);
         assertEquals(java.util.List.of(own.toString()),inbox.inboxForAccount(recipient.email(),false).stream().map(MemberWorkspaceService.MemberInboxItem::id).toList());
@@ -118,8 +120,10 @@ class InboxUnreadCountIntegrationTest {
         assertEquals(java.util.List.of(own.toString()),inbox.inboxForAccount(recipient.email(),true).stream().map(MemberWorkspaceService.MemberInboxItem::id).toList());
     }
 
-    @Test void companyAdministratorReceivesAllCompanyBranchesButNoOtherCompany() {
-        Actor admin=actor("ADMIN_EMPRESA");
+    @ParameterizedTest
+    @ValueSource(strings={"ADMIN_EMPRESA","ADMIN","GERENTE_GENERAL","GERENTE","AUDITOR_EMPRESA","AUDITOR","CONTADOR","RECURSOS_HUMANOS"})
+    void companyWideRolesAndAliasesReceiveAllCompanyBranchesButNoOtherCompany(String role) {
+        Actor admin=actor(role);
         UUID branch=UUID.randomUUID();
         jdbc.update("INSERT INTO branches(id,organization_id,code,name) VALUES (?,?,?,'Segunda sede')",branch,admin.company(),branch.toString());
         UUID notice=announcement(admin,"COMUNICADO","STAFF",0);

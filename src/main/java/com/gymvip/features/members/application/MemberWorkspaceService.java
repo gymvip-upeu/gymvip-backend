@@ -507,7 +507,8 @@ public class MemberWorkspaceService {
                           AND (n.target_audience='TODOS' OR (n.target_audience='STAFF'
                               AND EXISTS(SELECT 1 FROM account_roles roles WHERE roles.account_id=recipient.id
                                   AND roles.role_id IN ('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE',
-                                      'AUDITOR','AUDITOR_EMPRESA','CONTADOR','RECURSOS_HUMANOS','RECEPCION','ENTRENADOR')))))
+                                      'AUDITOR','AUDITOR_EMPRESA','CONTADOR','RECURSOS_HUMANOS','RECEPCION','ENTRENADOR',
+                                      'CAJERO','INVENTARIO','COMPRAS','ENTRENADOR_JEFE','MARKETING','ATENCION_CLIENTE','MANTENIMIENTO')))))
                   )
                   AND (
                       COALESCE(n.draft_branch_id,(SELECT facility.branch_id FROM gym_services facility WHERE facility.id=n.facility_id)) IS NULL
