@@ -41,3 +41,7 @@ La mezcla de árboles Git con develop se comprobó sin conflictos; esto solo acr
 - Limpieza manual: orders.dispatch se conserva; la selección y el bloqueo de reservas vencidas se limitan al contexto autorizado. El trabajo programado interno sigue operando globalmente.
 - Solicitudes: sedes inactivas o incongruentes con la empresa del titular producen un rechazo controlado, sin error interno ni activación de membresías.
 - Se completaron 598 casos de prueba acumulados sin fallos, incluyendo regresiones de datos heredados y aislamiento, y pruebas HTTP con decodificación del QR. El código se encuentra preparado para integración; el estado de publicación del servidor debe verificarse por separado.
+
+## Resultado final de integración
+
+La regresión de planes por empresa elevó la verificación a 599 pruebas aprobadas. La PR 25 se integró en develop, merge `9f493bdd049623b7002fde24dfbab14e58afa951`, después de completar CI. Las diferencias iniciales de aislamiento, limpieza y contexto global quedan resueltas por las correcciones anteriores. Tras el redeploy de Render se comprobaron 34/34 consultas y restricciones de ambos roles, además de challenge-qr (200). El APK mostró el QR dinámico y abrió la lista de solicitudes en la URL pública el 30 de noviembre a las 14:47–14:49 de Lima.

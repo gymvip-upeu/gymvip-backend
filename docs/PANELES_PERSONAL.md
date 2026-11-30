@@ -37,3 +37,9 @@ Se incorporó develop 22e860f, sin modificar main/develop directamente. Pedidos 
 Validación: suite completa de 596 pruebas y repetición ampliada de regresiones, con 598 casos acumulados aprobados. Los casos HTTP nuevos verifican contrato de solicitudes, limpieza por recepción limitada a su sede, contexto de administrador global y decodificación del QR mostrado usando el mismo formato de token del endpoint existente. No se copió la base local al servidor público.
 
 La consulta de planes del socio también toma la empresa de la cuenta autenticada, conservando el mismo DTO y los planes de la empresa predeterminada para sus usuarios. Una regresión HTTP comprueba que no se ofrezcan planes de otra empresa. Total actualizado: 599 casos acumulados aprobados.
+
+## Integración y comprobación del despliegue
+
+La PR 25 se integró en develop el 30 de noviembre de 2026, commit de merge `9f493bdd049623b7002fde24dfbab14e58afa951`. GitHub Actions completó correctamente la suite y el empaquetado. El contenedor local se reconstruyó con el JAR final y responde UP, sin sustituir la base original.
+
+El APK de demostración usa la URL pública de Render y las cuentas de personal se aprovisionaron mediante la API del servidor, sin copiar la base local. Tras el redeploy del 30 de noviembre, a las 14:47–14:49 de Lima se comprobaron 34/34 respuestas de lectura y permisos de ambos roles. Las rutas de solicitudes y challenge-qr respondieron 200; desde el APK se mostró el QR dinámico y la lista de solicitudes. La matriz recibida fue de 45×45, con refresco de 15 segundos y vencimiento. No se registraron asistencias ficticias ni ventas en el servidor público.
