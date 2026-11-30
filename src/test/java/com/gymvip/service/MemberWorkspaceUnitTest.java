@@ -305,7 +305,7 @@ class MemberWorkspaceUnitTest {
         assertNotNull(inbox);
         assertTrue(inbox.isEmpty(), "No se inventan avisos cuando no existen publicaciones");
         var published = new MemberWorkspaceService.MemberInboxItem("item-123",clientId.toString(),"Aviso GYM VIP","Mensaje publicado","COMUNICADO","2026-11-30T00:00:00Z",false);
-        when(jdbc.query(contains("FROM gym_announcements"), any(RowMapper.class), eq(com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID), eq(clientId))).thenReturn(List.of(published));
+        when(jdbc.query(contains("FROM gym_announcements"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(published));
         assertEquals(List.of(published), service.listInbox(clientId));
 
         var result = service.markInboxRead(clientId, "item-123");

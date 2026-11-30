@@ -43,6 +43,9 @@ public class SecurityConfig {
     @Value("${cors.allowed-origins:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000}")
     private String allowedOrigins;
 
+    @Value("${cors.public-allowed-origins:https://gymvip.vercel.app}")
+    private String publicAllowedOrigins = "https://gymvip.vercel.app";
+
     public SecurityConfig(TokenAuthenticationFilter tokenAuthenticationFilter, ObjectMapper objectMapper) {
         this.tokenAuthenticationFilter = tokenAuthenticationFilter;
         this.objectMapper = objectMapper;
@@ -200,7 +203,17 @@ public class SecurityConfig {
         config.setExposedHeaders(List.of("X-Correlation-Id", "Authorization", "Retry-After"));
         config.setAllowCredentials(true);
 
+        // The anonymous portal has a separate exact-origin allowlist and never uses cookies.
+        CorsConfiguration publicConfig = new CorsConfiguration(config);
+        publicConfig.setAllowedOriginPatterns(List.of());
+        publicConfig.setAllowedOrigins(java.util.stream.Stream.concat(origins.stream(), Arrays.stream(publicAllowedOrigins.split(",")))
+                .map(String::trim).filter(origin -> !origin.isEmpty() && !origin.contains("*"))
+                .distinct().toList());
+        publicConfig.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+        publicConfig.setAllowCredentials(false);
+
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/v1/public/**", publicConfig);
         source.registerCorsConfiguration("/**", config);
         return source;
     }
