@@ -54,6 +54,10 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Impedir provisión en bases ajenas al piloto
+        shell: pwsh
+        run: ./infra/azure/Test-AzurePilot.Tests.ps1
+
       - name: Ejecutar Pruebas Unitarias y de Seguridad
         env:
           TEST_DB_JDBC_URL: jdbc:postgresql://localhost:5432/gymvip_test

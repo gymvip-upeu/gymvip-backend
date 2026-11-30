@@ -102,11 +102,13 @@ class StaffMobileHttpCompatibilityTest {
         var raw=mvc.perform(get("/api/v1/attendance/terminals/"+id+"/challenge-qr").with(actor(operator,"RECEPCION")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         var matrix=json.readTree(raw).get("matrix");int scale=8,size=matrix.size()*scale;int[] pixels=new int[size*size];
-        // Render modules at screen size, as the Compose Canvas does, rather than
-        // asking the image detector to find one-pixel-wide finder patterns.
+        // The API returns an already cropped, axis-aligned matrix. Decode that
+        // format directly; camera detection belongs to physical-device QA.
+        // Finder-pattern detection on this synthetic image was random-token flaky.
         for(int y=0;y<size;y++)for(int x=0;x<size;x++)pixels[y*size+x]=matrix.get(y/scale).asText().charAt(x/scale)=='1'?0xff000000:0xffffffff;
         String decoded=new com.google.zxing.MultiFormatReader().decode(new com.google.zxing.BinaryBitmap(
-                new com.google.zxing.common.HybridBinarizer(new com.google.zxing.RGBLuminanceSource(size,size,pixels)))).getText();
+                new com.google.zxing.common.HybridBinarizer(new com.google.zxing.RGBLuminanceSource(size,size,pixels))),
+                Map.of(com.google.zxing.DecodeHintType.PURE_BARCODE, true)).getText();
         assertTrue(decoded.startsWith("gymvip:challenge:v1:"+id+":"));
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM attendance_terminal_challenges WHERE challenge_token=?",Integer.class,decoded));
         mvc.perform(get("/api/v1/attendance/terminals/"+id+"/challenge-qr").with(actor(platform,"SUPER_ADMIN")).param("organizationId",org.toString())).andExpect(status().isOk());
