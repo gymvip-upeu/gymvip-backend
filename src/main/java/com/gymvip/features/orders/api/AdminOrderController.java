@@ -18,18 +18,21 @@ import java.util.UUID;
 public class AdminOrderController {
 
     private final SupplementOrderService orderService;
+    private final com.gymvip.features.orders.application.OrderScopeGuard scope;
 
-    public AdminOrderController(SupplementOrderService orderService) {
+    public AdminOrderController(SupplementOrderService orderService, com.gymvip.features.orders.application.OrderScopeGuard scope) {
         this.orderService = orderService;
+        this.scope = scope;
     }
 
     @GetMapping
     public List<OrderDetailDto> listOrders(@RequestParam(required = false) String status) {
-        return orderService.listOrdersForAdmin(status);
+        return scope.ids(status).stream().map(orderService::getOrderById).toList();
     }
 
     @GetMapping("/{id}")
     public OrderDetailDto getOrder(@PathVariable UUID id) {
+        scope.requireOrder(id);
         return orderService.getOrderById(id);
     }
 
@@ -39,6 +42,7 @@ public class AdminOrderController {
             @Valid @RequestBody PaymentApprovalRequest request,
             Authentication auth
     ) {
+        scope.requireOrder(id);
         boolean cashOnly = auth.getAuthorities().stream()
                 .noneMatch(a -> java.util.Set.of(
                         "ROLE_SUPER_ADMIN", "ROLE_ADMIN", "ROLE_ADMIN_EMPRESA",
@@ -54,16 +58,19 @@ public class AdminOrderController {
             @Valid @RequestBody PaymentRejectionRequest request,
             Authentication auth
     ) {
+        scope.requireOrder(id);
         return orderService.rejectPayment(id, request, auth.getName());
     }
 
     @PostMapping("/{id}/ready-for-pickup")
     public OrderDetailDto markReadyForPickup(@PathVariable UUID id, Authentication auth) {
+        scope.requireOrder(id);
         return orderService.markReadyForPickup(id, auth.getName());
     }
 
     @GetMapping("/pickup/{token}")
     public PickupTicketDto inspectPickupToken(@PathVariable String token) {
+        scope.requireToken(token);
         return orderService.inspectPickupToken(token);
     }
 
@@ -73,11 +80,13 @@ public class AdminOrderController {
             @RequestBody(required = false) DeliverOrderRequest request,
             Authentication auth
     ) {
+        scope.requireToken(token);
         String notes = (request != null) ? request.verificationNotes() : null;
         return orderService.fulfillOrderDelivery(token, auth.getName(), notes);
     }
 
     @PostMapping("/cleanup-expired")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Map<String, Object>> cleanupExpiredReservations() {
         int releasedCount = orderService.releaseExpiredReservations();
         return ResponseEntity.ok(Map.of("releasedCount", releasedCount, "status", "SUCCESS"));

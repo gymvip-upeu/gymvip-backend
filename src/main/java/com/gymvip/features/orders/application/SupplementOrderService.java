@@ -613,12 +613,7 @@ public class SupplementOrderService {
             FROM supplement_orders o
             JOIN clients c ON c.id = o.client_id
             WHERE o.id = ? AND o.account_id = ?
-        """, (rs, n) -> rs, orderId, accountId);
-
-        if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
-
-        try {
-            var row = order.get(0);
+        """, (row, n) -> {
             String payStatus = row.getString("payment_status");
             String fulfillStatus = row.getString("fulfillment_status");
             String pickupToken = row.getString("pickup_token");
@@ -655,9 +650,9 @@ public class SupplementOrderService {
                     "Presente este código QR en el mostrador de recepción del gimnasio para reclamar sus suplementos.",
                     "Este ticket es una credencial de entrega física y no constituye comprobante de pago electrónico SUNAT."
             );
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+        }, orderId, accountId);
+        if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
+        return order.get(0);
     }
 
     // =========================================================================
@@ -675,12 +670,7 @@ public class SupplementOrderService {
             FROM supplement_orders o
             JOIN clients c ON c.id = o.client_id
             WHERE o.pickup_token = ?
-        """, (rs, n) -> rs, token.trim());
-
-        if (rows.isEmpty()) throw new ResourceNotFoundException("Ticket de retiro no válido o no encontrado en el servidor.");
-
-        try {
-            var row = rows.get(0);
+        """, (row, n) -> {
             UUID orderId = row.getObject("id", UUID.class);
             String orderNumber = row.getString("order_number");
             String clientName = row.getString("first_name") + " " + row.getString("last_name");
@@ -713,9 +703,9 @@ public class SupplementOrderService {
                     "Verifique la identidad del socio y los suplementos listados antes de pulsar Confirmar Entrega.",
                     "Este ticket es de control interno y no reemplaza comprobantes tributarios."
             );
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+        }, token.trim());
+        if (rows.isEmpty()) throw new ResourceNotFoundException("Ticket de retiro no válido o no encontrado en el servidor.");
+        return rows.get(0);
     }
 
     public OrderDetailDto fulfillOrderDelivery(String token, String adminActor, String notes) {
