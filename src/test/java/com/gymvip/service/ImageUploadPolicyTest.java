@@ -25,4 +25,14 @@ class ImageUploadPolicyTest {
         ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", out);
         assertThrows(IllegalArgumentException.class, () -> ImageUploadPolicy.normalize(out.toByteArray(), "image/jpeg", 1024));
     }
+
+    @Test void publicationImagesFitTheMobileDownloadLimitAndPreserveAspectRatio() throws Exception {
+        var source = new BufferedImage(2600, 1300, BufferedImage.TYPE_INT_RGB);
+        var out = new ByteArrayOutputStream(); ImageIO.write(source, "png", out);
+        var result = ImageUploadPolicy.normalize(out.toByteArray(), "image/png", 5 * 1024 * 1024);
+        var decoded = ImageIO.read(new java.io.ByteArrayInputStream(result.bytes()));
+        assertTrue(result.bytes().length <= 2 * 1024 * 1024);
+        assertTrue(decoded.getWidth() <= 1920);
+        assertEquals(2.0, (double) decoded.getWidth() / decoded.getHeight(), .01);
+    }
 }
