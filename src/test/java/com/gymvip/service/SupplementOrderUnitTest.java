@@ -58,7 +58,7 @@ class SupplementOrderUnitTest {
         clock = Clock.fixed(Instant.parse("2026-11-20T10:00:00Z"), ZoneId.of("America/Lima"));
         orderService = new SupplementOrderService(jdbc, workspaceService, clock);
         memberController = new SupplementOrderController(orderService);
-        adminController = new AdminOrderController(orderService);
+        adminController = new AdminOrderController(orderService, org.mockito.Mockito.mock(com.gymvip.features.orders.application.OrderScopeGuard.class));
 
         when(auth.getName()).thenReturn("socio@gymvip.pe");
     }
@@ -338,7 +338,7 @@ class SupplementOrderUnitTest {
     void testInspectPickupTokenDoesNotDeliver() {
         ResultSet ticketRs = mockOrderRow("LISTO_PARA_RETIRO", "VERIFICADO", "LISTO", new BigDecimal("180.00"), "rtk_valid_token_123");
         when(jdbc.query(contains("o.pickup_token = ?"), any(RowMapper.class), eq("rtk_valid_token_123")))
-                .thenReturn(List.of(ticketRs));
+                .thenAnswer(call -> List.of(((RowMapper<?>) call.getArgument(1)).mapRow(ticketRs, 0)));
 
         PickupTicketDto ticket = orderService.inspectPickupToken("rtk_valid_token_123");
 
