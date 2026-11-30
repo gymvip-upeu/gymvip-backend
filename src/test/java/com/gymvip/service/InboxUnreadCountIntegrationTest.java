@@ -4,6 +4,8 @@ import com.gymvip.features.members.application.MemberWorkspaceService;
 import com.gymvip.features.support.application.SupportNoticeService;
 import com.gymvip.features.support.application.SupportTicketService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -72,5 +74,60 @@ class InboxUnreadCountIntegrationTest {
         assertNotEquals(first.id(), notices.list(reporter.email()).getFirst().id());
         assertEquals(0, notices.unreadCount(actor("ADMIN_EMPRESA").email()));
         assertEquals(0, notices.unreadCount(actor("CLIENTE").email()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"SUPER_ADMIN","SOPORTE_PLATAFORMA"})
+    void platformAccountsNeverReceiveOrAcknowledgeGymOperations(String role) {
+        Actor platform=actor(role);
+        UUID everyone=announcement(platform,"COMUNICADO","TODOS",0);
+        UUID staff=announcement(platform,"SEGURIDAD","STAFF",0);
+        assertTrue(inbox.inboxForAccount(platform.email(),false).isEmpty());
+        assertEquals(0,inbox.unreadInboxCount(platform.email()));
+        for(UUID notice:new UUID[]{everyone,staff}) {
+            assertThrows(com.gymvip.exception.ResourceNotFoundException.class,()->inbox.markGeneralAnnouncementRead(platform.email(),notice.toString()));
+            assertThrows(com.gymvip.exception.ResourceNotFoundException.class,()->inbox.archiveInboxItem(platform.email(),notice.toString()));
+        }
+        assertThrows(com.gymvip.exception.ResourceNotFoundException.class,()->inbox.markGeneralAnnouncementRead(platform.email(),"ann-welcome"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"GERENTE_SEDE","ENTRENADOR","RECEPCION","CLIENTE"})
+    void branchRecipientsCannotListCountReadOrArchiveAnotherBranch(String role) {
+        Actor recipient=actor(role);
+        UUID otherBranch=UUID.randomUUID();
+        jdbc.update("INSERT INTO branches(id,organization_id,code,name) VALUES (?,?,?,'Otra sede')",otherBranch,recipient.company(),otherBranch.toString());
+        if(role.equals("CLIENTE")) jdbc.update("INSERT INTO clients(id,first_name,last_name,birth_date,account_id,branch_id) VALUES (?,'Socio','QA','1990-01-01',?,?)",UUID.randomUUID(),recipient.id(),recipient.branch());
+        UUID own=announcement(recipient,"COMUNICADO","TODOS",0);
+        UUID foreign=announcement(recipient,"COMUNICADO","TODOS",0);
+        jdbc.update("UPDATE gym_announcements SET draft_branch_id=? WHERE id=?",recipient.branch(),own);
+        jdbc.update("UPDATE gym_announcements SET draft_branch_id=? WHERE id=?",otherBranch,foreign);
+        assertEquals(java.util.List.of(own.toString()),inbox.inboxForAccount(recipient.email(),false).stream().map(MemberWorkspaceService.MemberInboxItem::id).toList());
+        assertEquals(1,inbox.unreadInboxCount(recipient.email()));
+        if(role.equals("CLIENTE")) {
+            UUID client=inbox.ownClient(recipient.email());
+            assertThrows(com.gymvip.exception.ResourceNotFoundException.class,()->inbox.markInboxRead(client,foreign.toString()));
+            inbox.markInboxRead(client,own.toString());
+        } else {
+            assertThrows(com.gymvip.exception.ResourceNotFoundException.class,()->inbox.markGeneralAnnouncementRead(recipient.email(),foreign.toString()));
+            inbox.markGeneralAnnouncementRead(recipient.email(),own.toString());
+        }
+        assertThrows(com.gymvip.exception.ResourceNotFoundException.class,()->inbox.archiveInboxItem(recipient.email(),foreign.toString()));
+        assertEquals(0,inbox.unreadInboxCount(recipient.email()));
+        inbox.archiveInboxItem(recipient.email(),own.toString());
+        assertEquals(java.util.List.of(own.toString()),inbox.inboxForAccount(recipient.email(),true).stream().map(MemberWorkspaceService.MemberInboxItem::id).toList());
+    }
+
+    @Test void companyAdministratorReceivesAllCompanyBranchesButNoOtherCompany() {
+        Actor admin=actor("ADMIN_EMPRESA");
+        UUID branch=UUID.randomUUID();
+        jdbc.update("INSERT INTO branches(id,organization_id,code,name) VALUES (?,?,?,'Segunda sede')",branch,admin.company(),branch.toString());
+        UUID notice=announcement(admin,"COMUNICADO","STAFF",0);
+        jdbc.update("UPDATE gym_announcements SET draft_branch_id=? WHERE id=?",branch,notice);
+        announcement(actor("ADMIN_EMPRESA"),"COMUNICADO","TODOS",0);
+        assertEquals(1,inbox.unreadInboxCount(admin.email()));
+        assertEquals(java.util.List.of(notice.toString()),inbox.inboxForAccount(admin.email(),false).stream().map(MemberWorkspaceService.MemberInboxItem::id).toList());
+        inbox.markGeneralAnnouncementRead(admin.email(),notice.toString());
+        assertEquals(0,inbox.unreadInboxCount(admin.email()));
     }
 }

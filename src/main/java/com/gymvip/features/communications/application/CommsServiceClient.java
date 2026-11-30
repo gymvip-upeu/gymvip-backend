@@ -111,8 +111,19 @@ public class CommsServiceClient {
             String status = Objects.toString(result.get("status"), "");
             boolean accepted = status.equals("ACEPTADO_PROVEEDOR") && !id.isBlank() && !id.startsWith("sim_");
             return new CommsDispatchResult(accepted, id, status, accepted ? null : "No se confirmó el envío real.");
+        } catch (org.springframework.web.client.RestClientResponseException failure) {
+            int httpStatus = failure.getStatusCode().value();
+            String status = httpStatus == 401 || httpStatus == 403 ? "SERVICE_AUTHENTICATION_FAILED" : "SERVICE_HTTP_ERROR";
+            // Never log the response body, recipient, variables, service key or exception message.
+            log.warn("Security email dispatch failed: status={}, httpStatus={}", status, httpStatus);
+            return new CommsDispatchResult(false, null, status,
+                    "Servicio de correo respondió HTTP " + httpStatus + ". Solicita a soporte revisar la integración de comunicaciones.");
+        } catch (org.springframework.web.client.ResourceAccessException unavailable) {
+            log.warn("Security email dispatch failed: status=SERVICE_UNREACHABLE");
+            return new CommsDispatchResult(false, null, "SERVICE_UNREACHABLE", "No se pudo conectar con el servicio de correo.");
         } catch (Exception ignored) {
-            return new CommsDispatchResult(false, null, "FAILED", "No se pudo enviar el correo de seguridad.");
+            log.warn("Security email dispatch failed: status=INVALID_RESPONSE");
+            return new CommsDispatchResult(false, null, "INVALID_RESPONSE", "No se pudo confirmar la respuesta del servicio de correo.");
         }
     }
 

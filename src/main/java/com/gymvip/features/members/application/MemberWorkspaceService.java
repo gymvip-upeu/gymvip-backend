@@ -183,7 +183,10 @@ public class MemberWorkspaceService {
             .orElseThrow(()->new org.springframework.security.access.AccessDeniedException("Acceso de miembro no habilitado."));
     }
     @Transactional(readOnly=true) public Optional<UUID> findOwnClient(String email) {
-        return jdbc.query("SELECT c.id FROM clients c JOIN accounts a ON a.id=c.account_id WHERE a.email=? AND c.status='ACTIVO'",(r,n)->r.getObject(1,UUID.class),email)
+        return jdbc.query("""
+            SELECT c.id FROM clients c JOIN accounts a ON a.id=c.account_id WHERE a.email=? AND c.status='ACTIVO'
+              AND NOT EXISTS(SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id IN ('SUPER_ADMIN','SOPORTE_PLATAFORMA'))
+            """,(r,n)->r.getObject(1,UUID.class),email)
             .stream().findFirst();
     }
 
@@ -421,8 +424,8 @@ public class MemberWorkspaceService {
         Long count = jdbc.queryForObject("""
             WITH actor AS (
                 SELECT a.id, COALESCE(a.organization_id, ?::uuid) AS organization_id,
-                    (SELECT c.id FROM clients c WHERE c.account_id=a.id AND c.status='ACTIVO' LIMIT 1) AS client_id,
-                    EXISTS(SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id<>'CLIENTE') AS staff
+                    (SELECT c.id FROM clients c WHERE c.account_id=a.id AND c.status='ACTIVO'
+                        AND NOT EXISTS(SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id IN ('SUPER_ADMIN','SOPORTE_PLATAFORMA')) LIMIT 1) AS client_id
                 FROM accounts a WHERE a.email=?
             ), notices AS (
                 SELECT n.id::text AS item_id, COALESCE(n.category,'COMUNICADO') AS category,
@@ -431,11 +434,9 @@ public class MemberWorkspaceService {
                         SELECT 1 FROM member_inbox_reads r WHERE r.client_id=a.client_id AND r.item_id=n.id::text)
                     ELSE EXISTS(SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=a.id AND r.item_id=n.id::text) END AS is_read
                 FROM gym_announcements n CROSS JOIN actor a
-                WHERE n.is_active AND n.organization_id=a.organization_id AND (
-                    (a.client_id IS NOT NULL AND n.target_audience IN ('TODOS','SOCIOS','CLIENTES','CLIENTE')) OR
-                    (a.client_id IS NULL AND (n.target_audience='TODOS' OR (n.target_audience='STAFF' AND a.staff))))
+                WHERE n.is_active AND %s
                 UNION ALL
-                SELECT n.id::text, CASE WHEN n.rule_type LIKE 'POST_EXPIRY_%' THEN 'VENCIMIENTO' ELSE 'RECORDATORIO' END,
+                SELECT n.id::text, CASE WHEN n.rule_type LIKE 'POST_EXPIRY_%%' THEN 'VENCIMIENTO' ELSE 'RECORDATORIO' END,
                     n.created_at, EXISTS(SELECT 1 FROM member_inbox_reads r WHERE r.client_id=a.client_id AND r.item_id=n.id::text)
                 FROM sent_reminder_dispatches n CROSS JOIN actor a
                 WHERE n.client_id=a.client_id AND n.channel='APP' AND n.status='DISPONIBLE'
@@ -452,7 +453,7 @@ public class MemberWorkspaceService {
             SELECT COUNT(DISTINCT n.item_id) FROM notices n CROSS JOIN actor a
             WHERE NOT n.is_read AND NOT EXISTS(SELECT 1 FROM inbox_archives x WHERE x.account_id=a.id AND x.item_id=n.item_id)
                 AND (UPPER(n.category) IN ('CRITICO','CRÍTICO','SEGURIDAD','VENCIMIENTO') OR n.created_at>?)
-            """, Long.class, TenantScopeResolver.DEFAULT_ORG_ID, email, java.sql.Timestamp.from(clock.instant().minus(Duration.ofDays(30))));
+            """.formatted(announcementRecipientSql("a.id")), Long.class, TenantScopeResolver.DEFAULT_ORG_ID, email, java.sql.Timestamp.from(clock.instant().minus(Duration.ofDays(30))));
         return count == null ? 0 : count;
     }
 
@@ -488,6 +489,39 @@ public class MemberWorkspaceService {
         }
     }
 
+    /** Recipient authorization for every gym-announcement query, including mutations and badge counts.
+     * Platform support has its own feed; category names never turn gym operations into platform notices.
+     * Only fixed SQL expressions supplied by this class may be passed here.
+     */
+    private static String announcementRecipientSql(String accountExpression) {
+        return """
+            EXISTS(SELECT 1 FROM accounts recipient
+                WHERE recipient.id=%s
+                  AND NOT EXISTS(SELECT 1 FROM account_roles roles WHERE roles.account_id=recipient.id
+                      AND roles.role_id IN ('SUPER_ADMIN','SOPORTE_PLATAFORMA'))
+                  AND n.organization_id=COALESCE(recipient.organization_id,'%s'::uuid)
+                  AND (
+                      (EXISTS(SELECT 1 FROM clients member WHERE member.account_id=recipient.id AND member.status='ACTIVO')
+                          AND n.target_audience IN ('TODOS','SOCIOS','CLIENTES','CLIENTE'))
+                      OR (NOT EXISTS(SELECT 1 FROM clients member WHERE member.account_id=recipient.id AND member.status='ACTIVO')
+                          AND (n.target_audience='TODOS' OR (n.target_audience='STAFF'
+                              AND EXISTS(SELECT 1 FROM account_roles roles WHERE roles.account_id=recipient.id
+                                  AND roles.role_id IN ('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE',
+                                      'AUDITOR','AUDITOR_EMPRESA','CONTADOR','RECURSOS_HUMANOS','RECEPCION','ENTRENADOR')))))
+                  )
+                  AND (
+                      COALESCE(n.draft_branch_id,(SELECT facility.branch_id FROM gym_services facility WHERE facility.id=n.facility_id)) IS NULL
+                      OR (NOT EXISTS(SELECT 1 FROM clients member WHERE member.account_id=recipient.id AND member.status='ACTIVO')
+                          AND EXISTS(SELECT 1 FROM account_roles roles WHERE roles.account_id=recipient.id
+                              AND roles.role_id IN ('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','AUDITOR','AUDITOR_EMPRESA','CONTADOR','RECURSOS_HUMANOS')))
+                      OR COALESCE(n.draft_branch_id,(SELECT facility.branch_id FROM gym_services facility WHERE facility.id=n.facility_id))=
+                          COALESCE((SELECT member.branch_id FROM clients member WHERE member.account_id=recipient.id AND member.status='ACTIVO' LIMIT 1),
+                              recipient.primary_branch_id, CASE WHEN COALESCE(recipient.organization_id,'%s'::uuid)='%s'::uuid THEN '%s'::uuid END)
+                  ))
+            """.formatted(accountExpression,TenantScopeResolver.DEFAULT_ORG_ID,TenantScopeResolver.DEFAULT_ORG_ID,
+                TenantScopeResolver.DEFAULT_ORG_ID,TenantScopeResolver.DEFAULT_BRANCH_ID);
+    }
+
     @Transactional(readOnly = true)
     public List<MemberInboxItem> listGeneralAnnouncements(String email) {
         UUID accountId = jdbc.queryForObject("SELECT id FROM accounts WHERE email=?", UUID.class, email);
@@ -495,13 +529,11 @@ public class MemberWorkspaceService {
                 "SELECT item_id FROM staff_inbox_reads WHERE account_id=?", (r, n) -> r.getString(1), accountId));
         try {
             var items = jdbc.query("""
-                SELECT id::text, title, message, category, created_at_utc
-                FROM gym_announcements
-                WHERE is_active = true AND (target_audience = 'TODOS' OR (target_audience = 'STAFF'
-                    AND EXISTS(SELECT 1 FROM account_roles WHERE account_id=? AND role_id<>'CLIENTE')))
-                  AND organization_id = (SELECT COALESCE(organization_id, ?) FROM accounts WHERE id=?)
+                SELECT n.id::text, n.title, n.message, n.category, n.created_at_utc
+                FROM gym_announcements n
+                WHERE n.is_active = true AND %s
                 ORDER BY created_at_utc DESC LIMIT 50
-            """, (r, n) -> new MemberInboxItem(
+            """.formatted(announcementRecipientSql("?")), (r, n) -> new MemberInboxItem(
                     r.getString("id"),
                     accountId.toString(),
                     r.getString("title"),
@@ -509,7 +541,7 @@ public class MemberWorkspaceService {
                     r.getString("category") != null ? r.getString("category") : "COMUNICADO",
                     r.getTimestamp("created_at_utc") != null ? r.getTimestamp("created_at_utc").toInstant().toString() : now().toString(),
                     readIds.contains(r.getString("id"))
-            ), accountId, TenantScopeResolver.DEFAULT_ORG_ID, accountId);
+            ), accountId);
             if (!items.isEmpty()) return items;
         } catch (Exception ignored) {}
         return List.of();
@@ -518,15 +550,11 @@ public class MemberWorkspaceService {
     @Transactional
     public Map<String, Object> markGeneralAnnouncementRead(String email, String itemId) {
         UUID accountId = jdbc.queryForObject("SELECT id FROM accounts WHERE email=?", UUID.class, email);
-        boolean legacy = itemId.equals("ann-welcome") || itemId.equals("ann-hygiene");
         Boolean exists = jdbc.queryForObject(
                 """
-                SELECT EXISTS(SELECT 1 FROM gym_announcements WHERE id::text=? AND is_active=true
-                    AND (target_audience='TODOS' OR (target_audience='STAFF'
-                        AND EXISTS(SELECT 1 FROM account_roles WHERE account_id=? AND role_id<>'CLIENTE')))
-                    AND organization_id = (SELECT COALESCE(organization_id, ?) FROM accounts WHERE id=?))
-                """, Boolean.class, itemId, accountId, TenantScopeResolver.DEFAULT_ORG_ID, accountId);
-        if (!legacy && !Boolean.TRUE.equals(exists)) {
+                SELECT EXISTS(SELECT 1 FROM gym_announcements n WHERE n.id::text=? AND n.is_active=true AND %s)
+                """.formatted(announcementRecipientSql("?")), Boolean.class, itemId, accountId);
+        if (!Boolean.TRUE.equals(exists)) {
             boolean commercial = Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT EXISTS(SELECT 1 FROM commercial_change_notices WHERE id::text=? AND account_id=?)",
                     Boolean.class,itemId,accountId));
@@ -549,13 +577,11 @@ public class MemberWorkspaceService {
         // 1. Avisos generales y comunicados del club desde gym_announcements
         try {
             items.addAll(jdbc.query("""
-                SELECT id::text, title, message, category, created_at_utc
-                FROM gym_announcements
-                WHERE is_active = true AND target_audience IN ('TODOS','SOCIOS','CLIENTES','CLIENTE') AND organization_id = (
-                    SELECT COALESCE(a.organization_id, ?) FROM clients c LEFT JOIN accounts a ON a.id=c.account_id WHERE c.id=?
-                )
+                SELECT n.id::text, n.title, n.message, n.category, n.created_at_utc
+                FROM gym_announcements n
+                WHERE n.is_active = true AND %s
                 ORDER BY created_at_utc DESC LIMIT 50
-            """, (r, n) -> new MemberInboxItem(
+            """.formatted(announcementRecipientSql("(SELECT account_id FROM clients WHERE id=?)")), (r, n) -> new MemberInboxItem(
                     r.getString("id"),
                     clientId.toString(),
                     r.getString("title"),
@@ -563,7 +589,7 @@ public class MemberWorkspaceService {
                     r.getString("category") != null ? r.getString("category") : "COMUNICADO",
                     r.getTimestamp("created_at_utc") != null ? r.getTimestamp("created_at_utc").toInstant().toString() : now().toString(),
                     readIds.contains(r.getString("id"))
-            ), TenantScopeResolver.DEFAULT_ORG_ID, clientId));
+            ), clientId));
         } catch (Exception ignored) {}
 
         // 2. Avisos de recordatorios individuales del socio
@@ -596,16 +622,12 @@ public class MemberWorkspaceService {
     @Transactional
     public Map<String, Object> markInboxRead(UUID clientId, String itemId) {
         lockClient(clientId);
-        boolean legacy = itemId.startsWith("announcement_welcome_") || itemId.startsWith("announcement_hygiene_") || itemId.startsWith("ann-");
         boolean existsAnnouncement = false;
         try {
             existsAnnouncement = Boolean.TRUE.equals(jdbc.queryForObject(
                 """
-                SELECT EXISTS(SELECT 1 FROM gym_announcements WHERE id::text=? AND is_active
-                    AND target_audience IN ('TODOS','SOCIOS','CLIENTES','CLIENTE') AND organization_id = (
-                        SELECT COALESCE(a.organization_id, ?) FROM clients c LEFT JOIN accounts a ON a.id=c.account_id WHERE c.id=?
-                    ))
-                """, Boolean.class, itemId, TenantScopeResolver.DEFAULT_ORG_ID, clientId));
+                SELECT EXISTS(SELECT 1 FROM gym_announcements n WHERE n.id::text=? AND n.is_active AND %s)
+                """.formatted(announcementRecipientSql("(SELECT account_id FROM clients WHERE id=?)")), Boolean.class, itemId, clientId));
         } catch (Exception ignored) {}
         boolean existsReminder = false;
         try {
@@ -619,7 +641,7 @@ public class MemberWorkspaceService {
                 SELECT EXISTS(SELECT 1 FROM class_reservation_events e JOIN class_reservations r ON r.id=e.reservation_id
                     WHERE e.id::text=? AND r.client_id=?)
                 """, Boolean.class, itemId, clientId));
-        if (!legacy && !existsAnnouncement && !existsReminder && !existsReservation) {
+        if (!existsAnnouncement && !existsReminder && !existsReservation) {
             throw new ResourceNotFoundException("Aviso no encontrado.");
         }
         jdbc.update("""
