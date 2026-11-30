@@ -7,6 +7,7 @@ import com.gymvip.exception.TooManyRequestsException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.security.LoginRateLimitPolicy;
 import com.gymvip.security.LoginRateLimiterService;
+import com.gymvip.security.ClientIpResolver;
 import com.gymvip.features.auth.application.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -29,6 +30,8 @@ public class AuthController {
     private final AuthService authService;
     private final LoginRateLimiterService rateLimiterService;
     private final AccountRepository accountRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ClientIpResolver clientIpResolver = new ClientIpResolver("");
 
     @org.springframework.beans.factory.annotation.Autowired
     public AuthController(AuthService authService, LoginRateLimiterService rateLimiterService, AccountRepository accountRepository) {
@@ -46,8 +49,8 @@ public class AuthController {
         String ip = resolveClientIp(httpRequest);
         String identifier = request.email() != null ? request.email().trim().toLowerCase(java.util.Locale.ROOT) : "";
         String attemptKey = rateLimiterService.resolveAttemptKey(ip, identifier);
-        if (rateLimiterService.isBlocked(attemptKey)) {
-            long retryAfter = Math.max(1L, rateLimiterService.getRetryAfterSeconds(attemptKey));
+        if (rateLimiterService.isIpBlocked(ip) || rateLimiterService.isBlocked(attemptKey)) {
+            long retryAfter = Math.max(1L, Math.max(rateLimiterService.getIpRetryAfterSeconds(ip), rateLimiterService.getRetryAfterSeconds(attemptKey)));
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .header("Retry-After", String.valueOf(retryAfter))
                     .body(Map.of(
@@ -67,6 +70,7 @@ public class AuthController {
         } catch (Exception ex) {
             int maxAttempts = resolveMaxAttempts(identifier);
             rateLimiterService.recordFailedAttempt(attemptKey, maxAttempts);
+            rateLimiterService.recordIpFailure(ip);
             throw ex;
         }
     }
@@ -207,14 +211,6 @@ public class AuthController {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        String xForwardedFor = request.getHeader("X-Forwarded-For");
-        if (xForwardedFor != null && !xForwardedFor.isBlank()) {
-            return xForwardedFor.split(",")[0].trim();
-        }
-        String xRealIp = request.getHeader("X-Real-IP");
-        if (xRealIp != null && !xRealIp.isBlank()) {
-            return xRealIp.trim();
-        }
-        return request.getRemoteAddr();
+        return clientIpResolver.resolve(request);
     }
 }

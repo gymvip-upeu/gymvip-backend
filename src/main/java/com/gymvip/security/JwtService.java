@@ -9,6 +9,8 @@ import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
@@ -39,6 +41,9 @@ public class JwtService {
     @Value("${spring.profiles.active:dev}")
     private String activeProfile;
 
+    @Autowired(required = false)
+    private Environment environment;
+
     private SecretKey signingKey;
 
     public JwtService() {
@@ -50,13 +55,18 @@ public class JwtService {
     public void init() {
         String secretToUse = configuredSecret != null ? configuredSecret.trim() : "";
 
-        if (secretToUse.length() < 32) {
-            if ("prod".equalsIgnoreCase(activeProfile)) {
+        boolean production = java.util.stream.Stream.concat(
+                        Arrays.stream(activeProfile == null ? new String[0] : activeProfile.split(",")),
+                        environment == null ? java.util.stream.Stream.empty() : Arrays.stream(environment.getActiveProfiles().length > 0
+                                ? environment.getActiveProfiles() : environment.getDefaultProfiles()))
+                .map(String::trim).anyMatch(profile -> "prod".equalsIgnoreCase(profile) || "production".equalsIgnoreCase(profile));
+        if (production && (secretToUse.getBytes(StandardCharsets.UTF_8).length < 32 || DEV_FALLBACK_SECRET.equals(secretToUse))) {
                 throw new IllegalStateException(
-                        "SEGURIDAD CRÍTICA: En el perfil 'prod' es obligatorio configurar una variable JWT_SECRET segura " +
-                        "de al menos 256 bits (32 caracteres). El servidor no iniciará con claves ausentes o inseguras."
+                        "SEGURIDAD CRÍTICA: En producción es obligatorio configurar JWT_SECRET propio " +
+                        "de al menos 256 bits (32 bytes). El servidor no iniciará con claves ausentes o de desarrollo."
                 );
-            }
+        }
+        if (secretToUse.getBytes(StandardCharsets.UTF_8).length < 32) {
             log.warn("ADVERTENCIA DE SEGURIDAD: JWT_SECRET no configurado o menor a 32 caracteres en perfil '{}'. " +
                      "Usando clave temporal de desarrollo. Configure JWT_SECRET en .env para entornos reales.", activeProfile);
             secretToUse = DEV_FALLBACK_SECRET;

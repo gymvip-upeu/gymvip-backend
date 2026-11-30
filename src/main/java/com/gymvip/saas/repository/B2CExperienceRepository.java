@@ -540,11 +540,28 @@ public class B2CExperienceRepository {
         UUID clientId = memberWorkspaceService.findOwnClient(actorEmail)
                 .orElseThrow(() -> new AccessDeniedException("Solo socios con ficha vinculada y vínculo verificable pueden calificar este gimnasio."));
 
+        if (organizationId == null || (branchId != null && !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM branches WHERE id=? AND organization_id=?)", Boolean.class, branchId, organizationId)))) {
+            throw new AccessDeniedException("La sede no corresponde al gimnasio que deseas calificar.");
+        }
+
         Long membershipCount = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM memberships WHERE client_id = ?", Long.class, clientId
+                """
+                SELECT COUNT(*) FROM memberships m
+                JOIN plan_versions pv ON pv.id=m.plan_version_id
+                JOIN plans p ON p.id=pv.plan_id
+                JOIN clients c ON c.id=m.client_id
+                JOIN branches b ON b.id=c.branch_id AND b.organization_id=p.organization_id
+                WHERE m.client_id=? AND p.organization_id=? AND (?::uuid IS NULL OR b.id=?)
+                """, Long.class, clientId, organizationId, branchId, branchId
         );
         Long attendanceCount = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM member_attendance WHERE client_id = ?", Long.class, clientId
+                """
+                SELECT COUNT(*) FROM member_attendance a
+                JOIN attendance_terminals t ON t.id=a.terminal_id
+                JOIN branches b ON b.id=t.venue_id
+                WHERE a.client_id=? AND b.organization_id=? AND (?::uuid IS NULL OR b.id=?)
+                """, Long.class, clientId, organizationId, branchId, branchId
         );
 
         String eligibility;
