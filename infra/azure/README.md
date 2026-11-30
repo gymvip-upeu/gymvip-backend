@@ -79,3 +79,38 @@ Referencias del proveedor: https://docs.culqi.com/es/documentacion/pagos-links/g
 ### Estado de esta entrega
 
 APROBADO: compilación Bicep local, preflight válido y seis rechazos; correcciones preparadas para CI. NO EJECUTADO: despliegue Azure, comprobación de recursos reales, DNS/gateway, entrega a terceros, pago sandbox/real y FCM físico. Las credenciales y cuentas de proveedores deben habilitarlas sus propietarios; esta preparación no acredita que todos los servicios estén operativos.
+
+## Comprobación operativa de integraciones (sin publicar secretos)
+
+`./scripts/Test-GymVipIntegrations.ps1` lee los `.env` locales de backend y comunicaciones y devuelve solo estados, nombres de variables faltantes y la prueba necesaria. No imprime sus valores y no demuestra cómo está configurado Render. Las claves de Resend pueden ser de solo envío: un rechazo al listar dominios no basta para declarar que el correo está averiado. Meta OAuth 190 requiere revisar/renovar la credencial; `CONFIGURED_REAL` describe presencia de configuración, no autenticación ni entrega.
+
+```powershell
+# Diagnóstico exclusivamente local; sin mensajes, documentos ni cobros.
+./scripts/Test-GymVipIntegrations.ps1
+# Añade GET público de readiness. No revela la versión Flyway sin sesión autorizada.
+./scripts/Test-GymVipIntegrations.ps1 -PublicChecks
+# Solo si se desea comprobar la migración desde una sesión SUPER_ADMIN propia:
+$sessionForCheck = Read-Host 'Token de tu sesión SUPER_ADMIN (no se mostrará)' -AsSecureString
+./scripts/Test-GymVipIntegrations.ps1 -PublicChecks -SessionToken $sessionForCheck
+$sessionForCheck = $null
+# Alternativa habitual, sin token en consola: web > Configuración > Integraciones
+# y Observabilidad > Actualizar diagnóstico. PostgreSQL debe indicar Flyway V53.
+```
+
+No copiar tokens ni `.env` al chat, repositorio o capturas. El token opcional solo vive durante la comprobación; no se escribe en disco. Los ocho escenarios sintéticos del script `.Tests.ps1` se ejecutan en CI, sin peticiones externas ni cargos. Las consultas documentarias y envíos reales son otra prueba; requieren datos/destinatarios autorizados y su propia evidencia.
+
+### Pasos para cerrar los proveedores
+
+| Prioridad | Servicio | Acción del propietario | Evidencia para cerrar |
+|---|---|---|---|
+| 1 | Comunicaciones | En Render, backend APP_COMMS_URL (o COMMS_SERVICE_URL) y el mismo COMMS_SERVICE_TOKEN privado en ambos servicios; guardar y desplegar/reiniciar el servicio afectado | Salud y GET de canales autenticado HTTP 200; después probar el flujo que origina el mensaje |
+| 1 | Resend | Dominio remitente verificado; en comunicaciones EMAIL_MODE=production, EMAIL_PROVIDER=resend, EMAIL_FROM y RESEND_API_KEY de envío del dominio adecuado | Aceptación por Resend y recepción en una dirección propia autorizada; después cambio de correo/recuperación en web y app |
+| 1 | Meta | WHATSAPP_ACCESS_TOKEN vigente del negocio y acceso al número/WABA, PHONE_ID correcto, APP_SECRET, WEBHOOK_VERIFY_TOKEN y plantilla requerida aprobada | Lectura autorizada del número y mensaje al destinatario permitido con callback de entrega. No basta con la bandera REAL |
+| 1 | Culqi | Clave sk_test en CULQI_SECRET_KEY; CULQI_LIVE_ENABLED=false; configurar POST /api/v1/payments/culqi/webhook para eventos de cargo admitidos | Pago sandbox confirmado, repetición del evento sin duplicado, comisión/coste/descuento/neto y devolución correctos |
+| 1 | FCM | FIREBASE_SERVICE_ACCOUNT_BASE64 y FIREBASE_PROJECT_ID privados en backend; proyecto Android coincidente | Dispositivo físico con permiso y recepción real por cuenta/rol. Project ID por sí solo no permite enviar |
+| 2 | ApiPeruDev | APIPERUDEV_TOKEN vigente en backend y cuota disponible; ya existen adaptadores DNI y RUC | Consulta de un documento/RUC autorizado y resultado correcto. RUC no prueba por sí solo la representación de la empresa |
+| 2 | Sentry | SENTRY_DSN del backend y DSN público del portal según configuración del build | Evento controlado visible, sin datos privados ni credenciales |
+
+Para corregir el correo de una cuenta ya creada: usar Mi perfil > Cambiar correo, contraseña actual y código recibido en la dirección correcta. No editar directamente el registro ni saltar la verificación; el correo de destino de una prueba no modifica la cuenta.
+
+Fuentes oficiales: [Resend: permisos de claves](https://resend.com/changelog/new-api-key-permissions), [Meta: errores OAuth](https://developers.facebook.com/docs/graph-api/guides/error-handling), [Firebase Android](https://firebase.google.com/docs/cloud-messaging/android/get-started), [ApiPeruDev RUC](https://docs.apiperu.dev/referencia/consultar-ruc/). Azure mantiene solo preparación, sin despliegue ni cargos.
