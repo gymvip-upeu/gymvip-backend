@@ -18,7 +18,24 @@ try {
   $blocked=$false
   try { & (Join-Path $PSScriptRoot 'Set-AzurePilotEgress.ps1') } catch { $blocked=$_.Exception.Message -like 'Pool compartido NO autorizado:*' }
   if(!$blocked){throw 'El pool compartido debe rechazarse antes de consultar Azure'}
-  Write-Output 'APROBADO: 4 guardas, sin Azure/DB/proveedores ni secretos'
+  . (Join-Path $PSScriptRoot 'Assert-AzurePilotFirewall.ps1')
+  $approved=@('192.0.2.10')
+  Assert-AzurePilotFirewall -Rules @([pscustomobject]@{name='aca-fixture';startIpAddress='192.0.2.10';endIpAddress='192.0.2.10'}) -ApprovedAddresses $approved
+  foreach($badRule in @(
+    [pscustomobject]@{name='broad';startIpAddress='0.0.0.0';endIpAddress='255.255.255.255'},
+    [pscustomobject]@{name='azure';startIpAddress='0.0.0.0';endIpAddress='0.0.0.0'},
+    [pscustomobject]@{name='unknown';startIpAddress='192.0.2.11';endIpAddress='192.0.2.11'}
+  )){
+    $rejected=$false
+    try { Assert-AzurePilotFirewall -Rules @($badRule) -ApprovedAddresses $approved } catch { $rejected=$true }
+    if(!$rejected){throw 'Firewall permitió una regla no aprobada'}
+  }
+  $manifest=Get-Content (Join-Path $PSScriptRoot 'pilot-egress.approved.json') -Raw | ConvertFrom-Json
+  if($manifest.server -ne 'pg-gymvip-pilot-061cddc' -or @($manifest.addresses).Count -ne 161 -or @($manifest.addresses | Sort-Object -Unique).Count -ne 161){throw 'Manifiesto aprobado inconsistente'}
+  $env:GYMVIP_PILOT_HOST='gymvip-backend.onrender.com'
+  $output=& java (Join-Path $PSScriptRoot 'Verify-AzurePilotDatabase.java') 2>&1 | Out-String
+  if($LASTEXITCODE -eq 0 -or $output -notmatch 'Refusing a non-pilot database host'){throw 'El verificador debe rechazar Render antes de conectar'}
+  Write-Output 'APROBADO: 10 casos (4 guardas, 4 reglas, manifiesto y verificador), sin conexiones ni secretos'
   $global:LASTEXITCODE=0
 } finally {
   foreach($key in $keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}
