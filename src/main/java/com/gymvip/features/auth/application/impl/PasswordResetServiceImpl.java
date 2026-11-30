@@ -100,7 +100,13 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         if (!ownResetBudget.tryAcquire(actorKey, 1)) {
             throw new TooManyRequestsException("Espera un minuto antes de solicitar otro enlace.");
         }
-        requestResetInternal(new PasswordResetRequest(actor), ipAddress, true);
+        try {
+            requestResetInternal(new PasswordResetRequest(actor), ipAddress, true);
+        } catch (com.gymvip.exception.AccountEmailUnavailableException unavailable) {
+            // A failed delivery must allow recovery; account/IP abuse budgets still apply.
+            ownResetBudget.success(actorKey);
+            throw unavailable;
+        }
         return new PasswordResetResponse("Enviamos un enlace a tu correo registrado. Revisa tu bandeja de entrada y Spam. El enlace vence en 15 minutos.");
     }
 
