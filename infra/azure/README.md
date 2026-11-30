@@ -1,5 +1,24 @@
 # Despliegue GYM VIP en Azure
 
+## Piloto económico autorizado — 30/11/2026
+
+La autorización posterior permite desplegar **solo el piloto aislado**, guardar secretos en Key Vault y crear roles en sus bases nuevas, con presupuesto solicitado US$25/mes y sin tocar Render. Las secciones antiguas «sin despliegue» conservan la preparación histórica; no describen esta autorización posterior. La arquitectura completa con gateway, VM de métricas y bases privadas **no se despliega dentro de este piloto**.
+
+- Reutilizar `rg-gymvip/env-gymvip`; no crear clones de entorno ni repetir recursos tras reiniciar la laptop. Consultar estado y operaciones primero.
+- Fundación: ACR Basic, Key Vault RBAC, PostgreSQL 18 B1ms/32 GB en North Central US y dos bases `gymvip_pilot_core` / `gymvip_pilot_comms`. Roles distintos con permisos solo en su base. No importar datos ni credenciales de Render.
+- El entorno existente era **Express**, aunque una API antigua mostraba un perfil Consumption. Express rechaza referencias Key Vault. Consultar `environmentMode` con API `2026-07-01`; el runtime exige `WorkloadProfiles` y estado `Succeeded`. La conversión del mismo entorno puede permanecer `Updating`: no repetir despliegue durante ella. Solo perfil Consumption, sin cómputo dedicado.
+- Identidad de build: solo AcrPush; identidades de servicio: AcrPull y lectura de secretos concretos. La identidad de build no lee Key Vault. La federación usa subject OIDC efectivo con IDs inmutables y rama de trabajo; nunca exportar una contraseña ACR a GitHub.
+- Aplicaciones `gymvip-api-pilot` y `gymvip-comms-pilot`, 0–1 réplicas, imágenes fijadas por digest; API restringida a IP del operador, comunicaciones internas, sin mensajes reales ni pagos live. El acceso de PostgreSQL se habilita por IP exacta de egreso de las aplicaciones, nunca con regla abierta a todo Azure.
+- Las plantillas de runtime no publican los sitios estáticos ni cambian destinos de Vercel/Render. La base nueva no está preparada para sustituir producción. Escala cero no garantiza ejecución continua del scheduler.
+
+Scripts del piloto: `Initialize-AzurePilot.ps1` recupera secretos existentes antes de generar otros y `-ProvisionDatabase` se limita al host/roles piloto; `Test-AzurePilot.Tests.ps1` prueba tres rechazos sin conexión. `Deploy-AzurePilotRuntime.ps1 -PreviewOnly` compila y comprueba what-if; sin ese switch despliega las mismas aplicaciones y añade reglas de egreso exactas. Los metadatos de las fases se guardan en `target/azure-pilot-*-result.json`, excluidos de Git; no contienen credenciales. Si faltan, recuperarlos de los despliegues existentes antes de ejecutar, en lugar de aprovisionar otra fundación.
+
+**Coste y apagado:** Budget US$25 con alertas 80%, 100% y previsión; no es un tope de factura. El cálculo fijo publicado debe contrastarse con la región real y 744 horas si se presupuestan 31 días. No incluye consumo variable de CPU/memoria, transferencia, operaciones de secretos, impuestos ni otros recursos de la suscripción. Revisar Cost Management por recurso y previsión durante el piloto; si se acerca al límite, detener las apps y el PostgreSQL piloto. PostgreSQL detenido conserva coste de almacenamiento y puede reiniciarse automáticamente según límites del servicio: revisar esa fecha. No eliminar grupo/base para apagar consumo sin exportar y acordar conservación. ACR y almacenamiento siguen facturándose aunque las apps estén a cero.
+
+**Estado:** los resultados verificables y el bloqueo de cada paso se mantienen en la documentación central de la misión 3.0. Compilar Bicep, crear Key Vault o recibir ARM Succeeded no demuestra readiness, Flyway o entrega. Las capacidades Express se contrastan con [Microsoft](https://learn.microsoft.com/azure/container-apps/express-overview); el subject OIDC, con [GitHub](https://docs.github.com/en/actions/reference/security/oidc).
+
+## Arquitectura completa futura (fuera del presupuesto piloto)
+
 La infraestructura se aplica por ambiente. El workflow manual en `develop` ejecuta un what-if por defecto. GitHub debe tener ambientes protegidos `staging` y `production`, federación OIDC por ambiente y revisión obligatoria de producción.
 
 ## Prerrequisitos del ambiente
