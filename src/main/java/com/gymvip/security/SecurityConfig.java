@@ -123,7 +123,8 @@ public class SecurityConfig {
                                 "/api/v1/catalog/promotions/*")
                         .hasAnyRole("CLIENTE", "SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION")
                         .requestMatchers("/api/v1/catalog/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "INVENTARIO")
-                        .requestMatchers("/api/v1/clients/import/**", "/api/v1/data-import/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA")
+                        .requestMatchers("/api/v1/clients/import/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA")
+                        .requestMatchers("/api/v1/data-import/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE_GENERAL", "GERENTE_SEDE")
                         .requestMatchers(HttpMethod.GET, "/api/v1/clients", "/api/v1/clients/**", "/api/v1/coverage", "/api/v1/coverage/**")
                             .hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "CAJERO", "INVENTARIO", "ENTRENADOR_JEFE", "ENTRENADOR", "AUDITOR", "AUDITOR_EMPRESA")
                         .requestMatchers(HttpMethod.GET, "/api/v1/memberships/payment-links/**")
@@ -136,7 +137,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/incidents", "/api/v1/incidents/**").hasAuthority("incidents.read")
                         .requestMatchers("/api/v1/plans", "/api/v1/plans/**").authenticated()
                         .requestMatchers("/api/v1/enterprise/ops/**", "/api/v1/enterprise/branches/**").authenticated()
-                        .requestMatchers("/api/v1/auth/me", "/api/v1/auth/first-password", "/api/v1/auth/revoke-other-sessions").authenticated()
+                        .requestMatchers("/api/v1/auth/me", "/api/v1/auth/me/**", "/api/v1/auth/first-password", "/api/v1/auth/revoke-other-sessions").authenticated()
                         .anyRequest().hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "CAJERO", "INVENTARIO", "ENTRENADOR_JEFE", "ENTRENADOR")
                 )
                 .addFilterBefore(tokenAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

@@ -22,6 +22,11 @@ public class Account {
     @Column(name = "last_name", length = 120)
     private String lastName;
 
+    @Column(name = "avatar_url", length = 100)
+    private String avatarUrl;
+    public String getAvatarUrl() { return avatarUrl; }
+    public void setAvatarUrl(String value) { avatarUrl=value; }
+
     @Column(name = "phone", length = 30)
     private String phone;
 

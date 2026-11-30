@@ -2,744 +2,233 @@ package com.gymvip.features.reporting.application.impl;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.gymvip.entity.Account;
 import com.gymvip.features.reporting.dto.DataImportDtos.*;
-import com.gymvip.features.reporting.application.AuditService;
-import com.gymvip.features.reporting.application.DataImportService;
-import com.gymvip.features.reporting.application.DataImportTemplateService;
-import com.gymvip.util.MemberCodeGenerator;
+import com.gymvip.features.reporting.application.*;
+import com.gymvip.features.members.application.ClientService;
+import com.gymvip.features.members.application.MemberAccessService.SecurityEmail;
+import com.gymvip.features.members.dto.RegisterClientRequest;
+import com.gymvip.features.plans.application.PlanService;
+import com.gymvip.features.plans.dto.CreatePlanRequest;
+import com.gymvip.features.media.application.CommercialMediaPolicy;
+import com.gymvip.repository.AccountRepository;
+import com.gymvip.saas.repository.B2CExperienceRepository;
+import com.gymvip.security.StaffAccessPolicy;
+import jakarta.persistence.EntityManager;
 import org.apache.poi.ss.usermodel.*;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
-
-import java.io.InputStream;
 import java.math.BigDecimal;
-import java.sql.Timestamp;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.time.*;
 import java.util.*;
 
 @Service
 public class DataImportServiceImpl implements DataImportService {
-
-    private static final Logger log = LoggerFactory.getLogger(DataImportServiceImpl.class);
-    private static final long MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
-    private static final BCryptPasswordEncoder PASSWORD_ENCODER = new BCryptPasswordEncoder();
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
-
     private final JdbcTemplate jdbc;
-    private final DataImportTemplateService templateService;
-    private final AuditService auditService;
+    private final DataImportTemplateService templates;
+    private final AccountRepository accounts;
+    private final ClientService clients;
+    private final PlanService plans;
+    private final B2CExperienceRepository commercial;
+    private final AuditService audit;
+    private final DataImportFailureAudit failures;
+    private final PasswordEncoder passwords;
+    private final ObjectMapper mapper;
+    private final ApplicationEventPublisher events;
+    private final Clock clock;
+    private final String activationUrl;
+    private final EntityManager entityManager;
+    private static final SecureRandom RANDOM=new SecureRandom();
+    private static final ZoneId LIMA=ZoneId.of("America/Lima");
 
-    public DataImportServiceImpl(JdbcTemplate jdbc,
-                                 DataImportTemplateService templateService,
-                                 AuditService auditService) {
-        this.jdbc = jdbc;
-        this.templateService = templateService;
-        this.auditService = auditService;
+    public DataImportServiceImpl(JdbcTemplate jdbc,DataImportTemplateService templates,AccountRepository accounts,
+            ClientService clients,PlanService plans,B2CExperienceRepository commercial,AuditService audit,
+            DataImportFailureAudit failures,PasswordEncoder passwords,ObjectMapper mapper,ApplicationEventPublisher events,
+            Clock clock,@Value("${MEMBER_ACCESS_ACTIVATION_URL:${app.member-access.activation-url:http://127.0.0.1:5173/activar-cuenta}}") String activationUrl,EntityManager entityManager) {
+        this.jdbc=jdbc;this.templates=templates;this.accounts=accounts;this.clients=clients;this.plans=plans;
+        this.commercial=commercial;this.audit=audit;this.failures=failures;this.passwords=passwords;this.mapper=mapper;this.events=events;this.clock=clock;this.activationUrl=activationUrl;
+        this.entityManager=entityManager;
     }
+    private record Organization(UUID id,String code) {}
+    private record Branch(UUID id,UUID organizationId,String code) {}
+    private record ImportRow(String sheet,int number,Map<String,String> data,UUID organization,UUID branch,boolean existing,boolean staged) {}
+    private record Analysis(DataImportPreviewResponse preview,List<ImportRow> rows,Account actor,DataImportPolicy.Scope scope) {}
 
-    @Override
-    public byte[] getTemplate(String templateType) {
+    @Override @Transactional(readOnly=true)
+    public byte[] getTemplate(String type,String email,UUID organizationId,UUID branchId) {
+        var actor=StaffAccessPolicy.actor(accounts,email);var scope=DataImportPolicy.scope(actor,organizationId,branchId);validateSelectedScope(scope);
         DataImportTemplateService.TemplateVariant variant;
-        try {
-            variant = DataImportTemplateService.TemplateVariant.valueOf(templateType.toUpperCase());
-        } catch (Exception e) {
-            variant = DataImportTemplateService.TemplateVariant.EMPTY;
-        }
-        return templateService.generateWorkbook(variant);
+        try { variant=DataImportTemplateService.TemplateVariant.valueOf(type.toUpperCase(Locale.ROOT)); }
+        catch(Exception invalid) { throw new IllegalArgumentException("Plantilla no válida: usa empty, demo o example."); }
+        var context=jdbc.queryForList("""
+            SELECT o.code AS empresa_codigo,o.name AS empresa,b.code AS sede_codigo,b.name AS sede
+            FROM organizations o LEFT JOIN branches b ON b.organization_id=o.id AND b.status='ACTIVO'
+            WHERE o.status='ACTIVO' AND (CAST(? AS uuid) IS NULL OR o.id=?)
+            AND (CAST(? AS uuid) IS NULL OR b.id=?) ORDER BY o.code,b.code
+            """,scope.organizationId(),scope.organizationId(),scope.branchId(),scope.branchId());
+        return templates.generateWorkbook(variant,scope,context);
     }
-
-    @Override
-    public DataImportPreviewResponse previewImport(MultipartFile file) {
-        validateFile(file);
-        try (InputStream is = file.getInputStream(); Workbook workbook = WorkbookFactory.create(is)) {
-            List<SheetSummary> summaries = new ArrayList<>();
-            Map<String, List<RowPreview>> sampleRows = new LinkedHashMap<>();
-            List<String> dependencyIssues = new ArrayList<>();
-
-            int totalRecords = 0;
-            int validRecords = 0;
-            int invalidRecords = 0;
-
-            // Conjuntos en memoria para resolver dependencias entre hojas
-            Set<String> knownUsers = new HashSet<>();
-            Set<String> knownMembers = new HashSet<>();
-            Set<String> knownPlans = new HashSet<>();
-            Set<String> knownSupplements = new HashSet<>();
-            Set<String> knownOrders = new HashSet<>();
-
-            // Precargar identificadores existentes de la base de datos
-            try {
-                jdbc.query("SELECT email FROM accounts", rs -> { knownUsers.add(rs.getString(1).toLowerCase().trim()); });
-                jdbc.query("SELECT document_number FROM clients", rs -> { knownMembers.add(rs.getString(1).trim()); });
-                jdbc.query("SELECT name FROM plans", rs -> { knownPlans.add(rs.getString(1).toUpperCase().trim()); });
-                jdbc.query("SELECT barcode FROM supplements", rs -> { knownSupplements.add(rs.getString(1).trim()); });
-                jdbc.query("SELECT order_code FROM supplement_orders", rs -> { knownOrders.add(rs.getString(1).trim()); });
-            } catch (Exception ignored) {}
-
-            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
-                Sheet sheet = workbook.getSheetAt(i);
-                String sheetName = sheet.getSheetName();
-                if (sheetName.startsWith("00_") || sheetName.startsWith("14_") || sheetName.startsWith("15_")) {
-                    continue; // Hojas informativas
-                }
-
-                int totalRows = 0;
-                int validRows = 0;
-                int invalidRows = 0;
-                int duplicateRows = 0;
-                int newRows = 0;
-                int existingRows = 0;
-
-                List<RowPreview> rowsList = new ArrayList<>();
-                int lastRow = sheet.getLastRowNum();
-
-                for (int r = 1; r <= lastRow; r++) {
-                    Row row = sheet.getRow(r);
-                    if (row == null || isRowEmpty(row)) continue;
-
-                    totalRows++;
-                    totalRecords++;
-                    List<String> issues = new ArrayList<>();
-                    Map<String, Object> data = new LinkedHashMap<>();
-                    String entityCode = "";
-
-                    if (sheetName.contains("USUARIOS")) {
-                        String name = getCellString(row, 0);
-                        String email = getCellString(row, 1);
-                        String role = getCellString(row, 2);
-                        data.put("nombre", name);
-                        data.put("email", email);
-                        data.put("rol", role);
-                        entityCode = email;
-
-                        if (name.isBlank()) issues.add("El nombre es obligatorio");
-                        if (!email.contains("@")) issues.add("Email no válido");
-                        if (knownUsers.contains(email.toLowerCase().trim())) {
-                            existingRows++;
-                            duplicateRows++;
-                        } else {
-                            newRows++;
-                            knownUsers.add(email.toLowerCase().trim());
-                        }
-                    } else if (sheetName.contains("MIEMBROS")) {
-                        String first = getCellString(row, 0);
-                        String last = getCellString(row, 1);
-                        String docType = getCellString(row, 2);
-                        String docNum = getCellString(row, 3);
-                        String birth = getCellString(row, 4);
-                        data.put("nombres", first);
-                        data.put("apellidos", last);
-                        data.put("documento", docNum);
-                        data.put("tipoDoc", docType);
-                        data.put("fechaNac", birth);
-                        entityCode = docNum;
-
-                        if (first.isBlank() || last.isBlank()) issues.add("Nombres y apellidos son obligatorios");
-                        if (docNum.isBlank()) issues.add("Número de documento obligatorio");
-                        if (knownMembers.contains(docNum.trim())) {
-                            existingRows++;
-                            duplicateRows++;
-                        } else {
-                            newRows++;
-                            knownMembers.add(docNum.trim());
-                        }
-                    } else if (sheetName.contains("PLANES")) {
-                        String planCode = getCellString(row, 0);
-                        String planName = getCellString(row, 1);
-                        Double price = getCellNumeric(row, 2);
-                        data.put("codigo", planCode);
-                        data.put("nombre", planName);
-                        data.put("precio", price);
-                        entityCode = planCode.isBlank() ? planName : planCode;
-
-                        if (planName.isBlank()) issues.add("El nombre del plan es obligatorio");
-                        if (price == null || price <= 0) issues.add("Precio debe ser mayor a 0");
-                        knownPlans.add(planName.toUpperCase().trim());
-                        if (!planCode.isBlank()) knownPlans.add(planCode.toUpperCase().trim());
-                    } else if (sheetName.contains("MEMBRESIAS")) {
-                        String doc = getCellString(row, 0);
-                        String plan = getCellString(row, 1);
-                        String start = getCellString(row, 2);
-                        String end = getCellString(row, 3);
-                        data.put("documentoSocio", doc);
-                        data.put("plan", plan);
-                        data.put("inicio", start);
-                        data.put("fin", end);
-                        entityCode = doc + " -> " + plan;
-
-                        if (!knownMembers.contains(doc.trim())) {
-                            issues.add("Socio '" + doc + "' no existe en hoja 02_MIEMBROS ni en BD");
-                            dependencyIssues.add("Membresía fila " + (r + 1) + ": Socio '" + doc + "' no registrado");
-                        }
-                        if (!knownPlans.contains(plan.toUpperCase().trim())) {
-                            issues.add("Plan '" + plan + "' no existe en hoja 03_PLANES ni en BD");
-                            dependencyIssues.add("Membresía fila " + (r + 1) + ": Plan '" + plan + "' no registrado");
-                        }
-                    } else if (sheetName.contains("SUPLEMENTOS")) {
-                        String sku = getCellString(row, 0);
-                        String name = getCellString(row, 1);
-                        String cat = getCellString(row, 2);
-                        Double price = getCellNumeric(row, 3);
-                        data.put("sku", sku);
-                        data.put("nombre", name);
-                        data.put("categoria", cat);
-                        data.put("precio", price);
-                        entityCode = sku;
-
-                        if (name.isBlank()) issues.add("Nombre de suplemento obligatorio");
-                        if (sku.isBlank()) issues.add("Código de barras / SKU obligatorio");
-                        knownSupplements.add(sku.trim());
-                    } else if (sheetName.contains("ASISTENCIAS")) {
-                        String doc = getCellString(row, 0);
-                        String dt = getCellString(row, 1);
-                        data.put("documentoSocio", doc);
-                        data.put("fechaHora", dt);
-                        entityCode = doc + " @ " + dt;
-
-                        if (!knownMembers.contains(doc.trim())) {
-                            issues.add("Socio '" + doc + "' no encontrado para asistencia");
-                        }
-                    } else {
-                        // Hojas complementarias (Pagos, Agenda, Pedidos, Detalle)
-                        String col0 = getCellString(row, 0);
-                        String col1 = getCellString(row, 1);
-                        data.put("c0", col0);
-                        data.put("c1", col1);
-                        entityCode = col0;
+    @Override @Transactional(readOnly=true)
+    public DataImportPreviewResponse previewImport(MultipartFile file,String email,UUID org,UUID branch,String decisions) {
+        return analyze(file,email,org,branch,decisions).preview();
+    }
+    private void validateSelectedScope(DataImportPolicy.Scope scope) {
+        if(scope.organizationId()!=null && !exists("SELECT count(*) FROM organizations WHERE id=? AND status='ACTIVO'",scope.organizationId())) throw DataImportPolicy.denied();
+        if(scope.branchId()!=null && !exists("SELECT count(*) FROM branches WHERE id=? AND organization_id=? AND status='ACTIVO'",scope.branchId(),scope.organizationId())) throw DataImportPolicy.denied();
+    }
+    private Analysis analyze(MultipartFile file,String email,UUID org,UUID branch,String decisions) {
+        var actor=StaffAccessPolicy.actor(accounts,email);var scope=DataImportPolicy.scope(actor,org,branch);validateSelectedScope(scope);
+        if(file==null || file.isEmpty() || file.getSize()>5*1024*1024 || file.getOriginalFilename()==null || !file.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".xlsx")) throw new IllegalArgumentException("Selecciona un archivo .xlsx de hasta 5 MB.");
+        var exclusions=exclusions(decisions);byte[] bytes;
+        try { bytes=file.getBytes(); }catch(Exception error){throw new IllegalArgumentException("No se pudo leer el archivo XLSX.");}
+        String hash=sha(bytes)+sha((actor.getId()+":"+scope+":"+new TreeSet<>(exclusions)).getBytes(StandardCharsets.UTF_8));
+        hash=sha(hash.getBytes(StandardCharsets.UTF_8));
+        Map<String,Organization> organizations=new HashMap<>();
+        jdbc.query("SELECT id,code FROM organizations WHERE status='ACTIVO' AND (CAST(? AS uuid) IS NULL OR id=?)",rs->{organizations.put(rs.getString("code"),new Organization(rs.getObject("id",UUID.class),rs.getString("code")));},scope.organizationId(),scope.organizationId());
+        Map<String,Branch> branches=new HashMap<>();
+        jdbc.query("SELECT id,organization_id,code FROM branches WHERE status='ACTIVO' AND (CAST(? AS uuid) IS NULL OR organization_id=?) AND (CAST(? AS uuid) IS NULL OR id=?)",rs->{var b=new Branch(rs.getObject("id",UUID.class),rs.getObject("organization_id",UUID.class),rs.getString("code"));branches.put(b.organizationId()+":"+b.code(),b);},scope.organizationId(),scope.organizationId(),scope.branchId(),scope.branchId());
+        var summaries=new ArrayList<SheetSummary>();var previews=new LinkedHashMap<String,List<RowPreview>>();var issues=new ArrayList<String>();var rows=new ArrayList<ImportRow>();var seen=new HashSet<String>();
+        int total=0,invalid=0,valid=0,staged=0;
+        try(var workbook=new XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
+            if(workbook.getNumberOfSheets()>12)throw new IllegalArgumentException("La plantilla admite como máximo 12 hojas.");
+            for(int i=0;i<workbook.getNumberOfSheets();i++) {
+                var sheet=workbook.getSheetAt(i);String name=sheet.getSheetName();
+                if(!name.startsWith("00_")&&!DataImportTemplateService.COLUMNS.containsKey(name))issues.add("Hoja no compatible: "+name+". Descarga la plantilla vigente; no se importará silenciosamente.");
+            }
+            for(var definition:DataImportTemplateService.COLUMNS.entrySet()) {
+                var sheet=workbook.getSheet(definition.getKey());if(sheet==null)continue;
+                String name=sheet.getSheetName();var sheetPreviews=new ArrayList<RowPreview>();int count=0,ok=0,bad=0,existingCount=0,newCount=0;
+                if(sheet.getLastRowNum()>2000)throw new IllegalArgumentException("El archivo supera 2000 filas por hoja.");
+                var header=sheet.getRow(0);boolean headerValid=header!=null&&header.getLastCellNum()==definition.getValue().size();
+                for(int column=0;headerValid&&column<definition.getValue().size();column++)headerValid=definition.getValue().get(column).equals(cell(header.getCell(column)));
+                if(!headerValid){issues.add("Encabezados inválidos en "+name+". Usa la plantilla vigente sin renombrar columnas.");continue;}
+                for(int number=1;number<=sheet.getLastRowNum();number++) {
+                    var source=sheet.getRow(number);if(empty(source))continue;
+                    if(++total>2000)throw new IllegalArgumentException("El lote supera 2000 filas. Divídelo en archivos más pequeños.");count++;
+                    var data=new LinkedHashMap<String,String>();var errors=new ArrayList<String>();
+                    for(int column=0;column<definition.getValue().size();column++) {
+                        var value=source.getCell(column);
+                        if(value!=null&&(value.getCellType()==CellType.FORMULA||value.getCellType()==CellType.ERROR))errors.add("No se admiten fórmulas ni celdas con error.");
+                        String text=cell(value);if(text.length()>15000)errors.add("Una celda supera el tamaño permitido.");data.put(definition.getValue().get(column),text);
                     }
-
-                    boolean isValid = issues.isEmpty();
-                    if (isValid) {
-                        validRows++;
-                        validRecords++;
-                    } else {
-                        invalidRows++;
-                        invalidRecords++;
-                    }
-
-                    if (rowsList.size() < 8) {
-                        rowsList.add(new RowPreview(
-                                r + 1,
-                                entityCode,
-                                isValid ? (existingRows > 0 ? "DUPLICATE" : "VALID") : "ERROR",
-                                issues,
-                                data
-                        ));
-                    }
-                }
-
-                summaries.add(new SheetSummary(
-                        sheetName,
-                        sheetName.substring(Math.min(3, sheetName.length())),
-                        totalRows,
-                        validRows,
-                        invalidRows,
-                        duplicateRows,
-                        newRows,
-                        existingRows
-                ));
-                sampleRows.put(sheetName, rowsList);
-            }
-
-            return new DataImportPreviewResponse(
-                    file.getOriginalFilename(),
-                    file.getSize(),
-                    summaries.size(),
-                    totalRecords,
-                    validRecords,
-                    invalidRecords,
-                    summaries,
-                    sampleRows,
-                    dependencyIssues,
-                    invalidRecords == 0
-            );
-        } catch (Exception e) {
-            throw new RuntimeException("Error al procesar la vista previa del archivo Excel: " + e.getMessage(), e);
-        }
-    }
-
-    @Override
-    @Transactional
-    public DataImportResultResponse confirmImport(MultipartFile file, String actorEmail, String mode, String decisionsJson) {
-        validateFile(file);
-        long startMs = System.currentTimeMillis();
-        String importId = "IMP-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        List<String> logs = new ArrayList<>();
-        Map<String, Integer> insertedByEntity = new LinkedHashMap<>();
-
-        int totalProcessed = 0;
-        int totalInserted = 0;
-        int totalUpdated = 0;
-        int totalSkipped = 0;
-        int totalErrors = 0;
-
-        // Deserializar decisiones de fila si existen
-        Map<String, Set<Integer>> excludedRowsBySheet = new HashMap<>();
-        if (decisionsJson != null && !decisionsJson.isBlank()) {
-            try {
-                List<DataImportDecisionDto> decisions = OBJECT_MAPPER.readValue(decisionsJson, new TypeReference<>() {});
-                for (DataImportDecisionDto d : decisions) {
-                    if ("EXCLUDE".equalsIgnoreCase(d.action())) {
-                        excludedRowsBySheet.computeIfAbsent(d.sheetName(), k -> new HashSet<>()).add(d.rowNumber());
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("No se pudieron interpretar las decisiones JSON: {}", e.getMessage());
-            }
-        }
-
-        try (InputStream is = file.getInputStream(); Workbook workbook = WorkbookFactory.create(is)) {
-            // Pasada 1: Cuentas y usuarios
-            Sheet sheetUsuarios = workbook.getSheet("01_USUARIOS_EMPLEADOS");
-            if (sheetUsuarios != null) {
-                int ins = processUsuarios(sheetUsuarios, excludedRowsBySheet.get("01_USUARIOS_EMPLEADOS"));
-                insertedByEntity.put("Usuarios", ins);
-                totalInserted += ins;
-                logs.add("Usuarios y personal: " + ins + " cuentas inicializadas.");
-            }
-
-            // Pasada 2: Miembros y Socios
-            Sheet sheetMiembros = workbook.getSheet("02_MIEMBROS");
-            if (sheetMiembros != null) {
-                int ins = processMiembros(sheetMiembros, excludedRowsBySheet.get("02_MIEMBROS"));
-                insertedByEntity.put("Miembros", ins);
-                totalInserted += ins;
-                logs.add("Socios y miembros: " + ins + " clientes registrados con código VIP.");
-            }
-
-            // Pasada 3: Planes y Tarifas
-            Sheet sheetPlanes = workbook.getSheet("03_PLANES");
-            if (sheetPlanes != null) {
-                int ins = processPlanes(sheetPlanes, excludedRowsBySheet.get("03_PLANES"));
-                insertedByEntity.put("Planes", ins);
-                totalInserted += ins;
-                logs.add("Catálogo tarifario: " + ins + " planes incorporados.");
-            }
-
-            // Pasada 4: Membresías
-            Sheet sheetMembresias = workbook.getSheet("04_MEMBRESIAS");
-            if (sheetMembresias != null) {
-                int ins = processMembresias(sheetMembresias, excludedRowsBySheet.get("04_MEMBRESIAS"));
-                insertedByEntity.put("Membresias", ins);
-                totalInserted += ins;
-                logs.add("Membresías activas: " + ins + " vigencias asignadas.");
-            }
-
-            // Pasada 5: Suplementos
-            Sheet sheetSuplementos = workbook.getSheet("05_PRODUCTOS_SUPLEMENTOS");
-            if (sheetSuplementos != null) {
-                int ins = processSuplementos(sheetSuplementos, excludedRowsBySheet.get("05_PRODUCTOS_SUPLEMENTOS"));
-                insertedByEntity.put("Suplementos", ins);
-                totalInserted += ins;
-                logs.add("Suplementos y catálogo: " + ins + " artículos registrados.");
-            }
-
-            // Pasada 6: Pagos históricos (sin pasarela Culqi real)
-            Sheet sheetPagos = workbook.getSheet("07_PAGOS_HISTORICOS");
-            if (sheetPagos != null) {
-                int ins = processPagosHistoricos(sheetPagos, excludedRowsBySheet.get("07_PAGOS_HISTORICOS"));
-                insertedByEntity.put("Pagos", ins);
-                totalInserted += ins;
-                logs.add("Pagos históricos: " + ins + " cobros registrados (sin cobros reales en pasarela).");
-            }
-
-            // Pasada 7: Asistencias
-            Sheet sheetAsistencias = workbook.getSheet("08_ASISTENCIAS");
-            if (sheetAsistencias != null) {
-                int ins = processAsistencias(sheetAsistencias, excludedRowsBySheet.get("08_ASISTENCIAS"));
-                insertedByEntity.put("Asistencias", ins);
-                totalInserted += ins;
-                logs.add("Marcaciones de torniquete: " + ins + " registros migrados.");
-            }
-
-            long duration = System.currentTimeMillis() - startMs;
-            totalProcessed = totalInserted + totalSkipped + totalErrors;
-
-            // Auditoría formal en base de datos
-            try {
-                auditService.recordEvent(
-                        actorEmail != null ? actorEmail : "admin@vipcenterfit.pe",
-                        "DATA_IMPORT_INTEGRAL",
-                        "SYSTEM",
-                        importId,
-                        "Migración masiva completada: " + totalInserted + " registros procesados desde " + file.getOriginalFilename()
-                );
-            } catch (Exception e) {
-                log.warn("No se pudo auditar la importación: {}", e.getMessage());
-            }
-
-            return new DataImportResultResponse(
-                    importId,
-                    totalErrors == 0 ? "SUCCESS" : "PARTIAL",
-                    actorEmail,
-                    LocalDateTime.now().toString(),
-                    totalProcessed,
-                    totalInserted,
-                    totalUpdated,
-                    totalSkipped,
-                    totalErrors,
-                    duration,
-                    insertedByEntity,
-                    logs,
-                    1L
-            );
-        } catch (Exception e) {
-            log.error("Fallo durante la confirmación de importación: {}", e.getMessage(), e);
-            throw new RuntimeException("Error en importación transaccional: " + e.getMessage(), e);
-        }
-    }
-
-    private int processUsuarios(Sheet sheet, Set<Integer> excluded) {
-        int count = 0;
-        int lastRow = sheet.getLastRowNum();
-        for (int r = 1; r <= lastRow; r++) {
-            if (excluded != null && excluded.contains(r + 1)) continue;
-            Row row = sheet.getRow(r);
-            if (row == null || isRowEmpty(row)) continue;
-
-            String name = getCellString(row, 0);
-            String email = getCellString(row, 1);
-            String role = getCellString(row, 2);
-            String phone = getCellString(row, 3);
-            if (email.isBlank() || name.isBlank()) continue;
-
-            try {
-                Long exists = jdbc.queryForObject("SELECT count(*) FROM accounts WHERE email = ?", Long.class, email.trim().toLowerCase());
-                if (exists == null || exists == 0) {
-                    String initialHash = PASSWORD_ENCODER.encode("TemporalGymVip2026!");
-                    jdbc.update(
-                            "INSERT INTO accounts (full_name, email, role, password_hash, status, phone, created_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                            name.trim(), email.trim().toLowerCase(), role.toUpperCase().trim(), initialHash, "ACTIVO", phone.trim(), Timestamp.valueOf(LocalDateTime.now())
-                    );
-                    count++;
-                }
-            } catch (Exception e) {
-                log.warn("No se pudo insertar cuenta '{}': {}", email, e.getMessage());
-            }
-        }
-        return count;
-    }
-
-    private int processMiembros(Sheet sheet, Set<Integer> excluded) {
-        int count = 0;
-        int lastRow = sheet.getLastRowNum();
-        for (int r = 1; r <= lastRow; r++) {
-            if (excluded != null && excluded.contains(r + 1)) continue;
-            Row row = sheet.getRow(r);
-            if (row == null || isRowEmpty(row)) continue;
-
-            String first = getCellString(row, 0);
-            String last = getCellString(row, 1);
-            String docType = getCellString(row, 2);
-            String docNum = getCellString(row, 3);
-            String birth = getCellString(row, 4);
-            String phone = getCellString(row, 5);
-            String email = getCellString(row, 6);
-
-            if (docNum.isBlank() || first.isBlank()) continue;
-
-            try {
-                Long exists = jdbc.queryForObject("SELECT count(*) FROM clients WHERE document_number = ?", Long.class, docNum.trim());
-                if (exists == null || exists == 0) {
-                    String memberCode = MemberCodeGenerator.generate(first);
-                    LocalDate bDate = null;
-                    try { bDate = LocalDate.parse(birth); } catch (Exception ignored) {}
-
-                    jdbc.update(
-                            "INSERT INTO clients (first_name, last_name, document_type, document_number, birth_date, phone, email, member_code, status, created_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            first.trim(), last.trim(), docType.isBlank() ? "DNI" : docType.trim(), docNum.trim(),
-                            bDate, phone.trim(), email.trim(), memberCode, "ACTIVO", Timestamp.valueOf(LocalDateTime.now())
-                    );
-                    count++;
-                }
-            } catch (Exception e) {
-                log.warn("No se pudo insertar socio '{}': {}", docNum, e.getMessage());
-            }
-        }
-        return count;
-    }
-
-    private int processPlanes(Sheet sheet, Set<Integer> excluded) {
-        int count = 0;
-        int lastRow = sheet.getLastRowNum();
-        for (int r = 1; r <= lastRow; r++) {
-            if (excluded != null && excluded.contains(r + 1)) continue;
-            Row row = sheet.getRow(r);
-            if (row == null || isRowEmpty(row)) continue;
-
-            String name = getCellString(row, 1);
-            Double price = getCellNumeric(row, 2);
-            Double days = getCellNumeric(row, 3);
-
-            if (name.isBlank() || price == null) continue;
-
-            try {
-                Long exists = jdbc.queryForObject("SELECT count(*) FROM plans WHERE name = ?", Long.class, name.trim());
-                if (exists == null || exists == 0) {
-                    jdbc.update("INSERT INTO plans (name, status, created_at) VALUES (?, 'ACTIVO', ?)", name.trim(), Timestamp.valueOf(LocalDateTime.now()));
-                    Long planId = jdbc.queryForObject("SELECT id FROM plans WHERE name = ?", Long.class, name.trim());
-                    if (planId != null) {
-                        jdbc.update(
-                                "INSERT INTO plan_versions (plan_id, name, price_pen, duration_days, status, version_number, created_at) " +
-                                "VALUES (?, ?, ?, ?, 'ACTIVO', 1, ?)",
-                                planId, name.trim(), BigDecimal.valueOf(price), days != null ? days.intValue() : 30, Timestamp.valueOf(LocalDateTime.now())
-                        );
-                        count++;
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("No se pudo insertar plan '{}': {}", name, e.getMessage());
-            }
-        }
-        return count;
-    }
-
-    private int processMembresias(Sheet sheet, Set<Integer> excluded) {
-        int count = 0;
-        int lastRow = sheet.getLastRowNum();
-        for (int r = 1; r <= lastRow; r++) {
-            if (excluded != null && excluded.contains(r + 1)) continue;
-            Row row = sheet.getRow(r);
-            if (row == null || isRowEmpty(row)) continue;
-
-            String doc = getCellString(row, 0);
-            String plan = getCellString(row, 1);
-            String startStr = getCellString(row, 2);
-            String endStr = getCellString(row, 3);
-            String status = getCellString(row, 4);
-
-            if (doc.isBlank() || plan.isBlank()) continue;
-
-            try {
-                Long clientId = queryId("SELECT id FROM clients WHERE document_number = ?", doc.trim());
-                Long planVersionId = queryId("SELECT id FROM plan_versions WHERE upper(name) = ? ORDER BY version_number DESC LIMIT 1", plan.toUpperCase().trim());
-
-                if (clientId != null && planVersionId != null) {
-                    LocalDate start = LocalDate.now();
-                    LocalDate end = start.plusDays(30);
-                    try { start = LocalDate.parse(startStr); } catch (Exception ignored) {}
-                    try { end = LocalDate.parse(endStr); } catch (Exception ignored) {}
-
-                    jdbc.update(
-                            "INSERT INTO memberships (client_id, plan_version_id, start_date, end_date, status, created_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?)",
-                            clientId, planVersionId, start, end, status.isBlank() ? "VIGENTE" : status.toUpperCase().trim(), Timestamp.valueOf(LocalDateTime.now())
-                    );
-                    count++;
-                }
-            } catch (Exception e) {
-                log.warn("No se pudo asignar membresía a '{}': {}", doc, e.getMessage());
-            }
-        }
-        return count;
-    }
-
-    private int processSuplementos(Sheet sheet, Set<Integer> excluded) {
-        int count = 0;
-        int lastRow = sheet.getLastRowNum();
-        for (int r = 1; r <= lastRow; r++) {
-            if (excluded != null && excluded.contains(r + 1)) continue;
-            Row row = sheet.getRow(r);
-            if (row == null || isRowEmpty(row)) continue;
-
-            String sku = getCellString(row, 0);
-            String name = getCellString(row, 1);
-            String cat = getCellString(row, 2);
-            Double price = getCellNumeric(row, 3);
-            Double stock = getCellNumeric(row, 4);
-            Double minStock = getCellNumeric(row, 5);
-
-            if (sku.isBlank() || name.isBlank() || price == null) continue;
-
-            try {
-                Long exists = jdbc.queryForObject("SELECT count(*) FROM supplements WHERE barcode = ?", Long.class, sku.trim());
-                if (exists == null || exists == 0) {
-                    jdbc.update(
-                            "INSERT INTO supplements (barcode, name, category, sale_price_pen, stock, min_stock, published, created_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, true, ?)",
-                            sku.trim(), name.trim(), cat.isBlank() ? "SUPLEMENTO" : cat.toUpperCase().trim(),
-                            BigDecimal.valueOf(price), stock != null ? stock.intValue() : 10, minStock != null ? minStock.intValue() : 2,
-                            Timestamp.valueOf(LocalDateTime.now())
-                    );
-                    count++;
-                }
-            } catch (Exception e) {
-                log.warn("No se pudo insertar suplemento '{}': {}", sku, e.getMessage());
-            }
-        }
-        return count;
-    }
-
-    private int processPagosHistoricos(Sheet sheet, Set<Integer> excluded) {
-        int count = 0;
-        int lastRow = sheet.getLastRowNum();
-        for (int r = 1; r <= lastRow; r++) {
-            if (excluded != null && excluded.contains(r + 1)) continue;
-            Row row = sheet.getRow(r);
-            if (row == null || isRowEmpty(row)) continue;
-
-            String doc = getCellString(row, 0);
-            Double amount = getCellNumeric(row, 1);
-            String method = getCellString(row, 2);
-            String dateStr = getCellString(row, 3);
-            String ref = getCellString(row, 4);
-
-            if (doc.isBlank() || amount == null) continue;
-
-            try {
-                Long clientId = queryId("SELECT id FROM clients WHERE document_number = ?", doc.trim());
-                if (clientId != null) {
-                    LocalDate pDate = LocalDate.now();
-                    try { pDate = LocalDate.parse(dateStr); } catch (Exception ignored) {}
-
-                    jdbc.update(
-                            "INSERT INTO payment_records (client_id, amount_pen, payment_method, payment_timestamp_utc, reference_code, created_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?)",
-                            clientId, BigDecimal.valueOf(amount), method.isBlank() ? "EFECTIVO" : method.toUpperCase().trim(),
-                            Timestamp.valueOf(pDate.atStartOfDay()), ref.isBlank() ? "MIG-HIST" : ref.trim(), Timestamp.valueOf(LocalDateTime.now())
-                    );
-                    count++;
-                }
-            } catch (Exception e) {
-                log.warn("No se pudo insertar pago de '{}': {}", doc, e.getMessage());
-            }
-        }
-        return count;
-    }
-
-    private int processAsistencias(Sheet sheet, Set<Integer> excluded) {
-        int count = 0;
-        int lastRow = sheet.getLastRowNum();
-        for (int r = 1; r <= lastRow; r++) {
-            if (excluded != null && excluded.contains(r + 1)) continue;
-            Row row = sheet.getRow(r);
-            if (row == null || isRowEmpty(row)) continue;
-
-            String doc = getCellString(row, 0);
-            String dtStr = getCellString(row, 1);
-            String terminal = getCellString(row, 2);
-            String entryType = getCellString(row, 3);
-
-            if (doc.isBlank()) continue;
-
-            try {
-                Long clientId = queryId("SELECT id FROM clients WHERE document_number = ?", doc.trim());
-                if (clientId != null) {
-                    LocalDateTime dt = LocalDateTime.now();
+                    if(source.getLastCellNum()>definition.getValue().size())errors.add("La fila contiene columnas adicionales no admitidas.");
+                    String code=data.getOrDefault("empresa_codigo","");String key=name+":"+(number+1);
+                    if(exclusions.contains(key)){sheetPreviews.add(new RowPreview(number+1,code,"EXCLUDED",List.of("Fila excluida de la confirmación."),new LinkedHashMap<>(data)));continue;}
+                    UUID targetOrg=null,targetBranch=null;boolean existing=false,pending=false;
                     try {
-                        dt = LocalDateTime.parse(dtStr.replace(" ", "T"));
-                    } catch (Exception ignored) {}
-
-                    jdbc.update(
-                            "INSERT INTO member_attendance (client_id, checked_at_utc, terminal_id, entry_type) " +
-                            "VALUES (?, ?, ?, ?)",
-                            clientId, Timestamp.valueOf(dt), terminal.isBlank() ? "Torniquete 1" : terminal.trim(),
-                            entryType.isBlank() ? "ENTRADA" : entryType.toUpperCase().trim()
-                    );
-                    count++;
+                        if(!errors.isEmpty())throw new IllegalArgumentException(String.join(" ",errors));
+                        DataImportRowValidation.validate(name,data,LocalDate.now(clock.withZone(LIMA)),LocalDateTime.now(clock.withZone(LIMA)),mapper);
+                        var organization=organizations.get(code);
+                        if(name.equals("EMPRESAS")) {
+                            if(!scope.platform())throw DataImportPolicy.denied();
+                            if(organization==null){if(scope.organizationId()!=null)throw new IllegalArgumentException("La selección actual limita la importación a una empresa ya aprobada.");pending=true;}
+                            else{targetOrg=organization.id();scope.requireOrganization(targetOrg);existing=true;}
+                        }else{
+                            if(organization==null)throw new IllegalArgumentException("Empresa no disponible o pendiente de aprobación. Apruébala antes de importar sus registros.");
+                            targetOrg=organization.id();scope.requireOrganization(targetOrg);
+                            if(Set.of("SEDES","PLANES","PERFIL_COMERCIAL").contains(name))scope.requireCompanyWrite();
+                            if(Set.of("SEDES","PERSONAL","MIEMBROS","CLASES").contains(name)) {
+                                var candidate=branches.get(targetOrg+":"+data.get("sede_codigo"));
+                                if(name.equals("SEDES")&&candidate==null){if(scope.branchId()!=null)throw DataImportPolicy.denied();targetBranch=UUID.randomUUID();}
+                                else {if(candidate==null)throw new IllegalArgumentException("Sede no disponible: incluye primero una fila válida en SEDES o usa una sede autorizada existente.");targetBranch=candidate.id();scope.requireBranch(targetOrg,targetBranch);if(name.equals("SEDES"))existing=true;}
+                            }
+                            switch(name) {
+                                case "PERSONAL"->{if(!DataImportPolicy.canImportRole(actor,data.get("rol")))throw new IllegalArgumentException("El rol no es delegable en tu ámbito. No se importan administradores de plataforma o empresa.");if(exists("SELECT count(*) FROM accounts WHERE lower(email)=lower(?)",data.get("correo")))throw new IllegalArgumentException("Correo no disponible. El importador no modifica cuentas existentes.");}
+                                case "MIEMBROS"->{boolean used=exists("SELECT count(*) FROM documents WHERE country_code=? AND document_type=? AND document_number=?",data.get("pais"),data.get("tipo_documento"),data.get("numero_documento"));if(used){existing=exists("SELECT count(*) FROM documents d JOIN clients c ON c.id=d.client_id JOIN branches b ON b.id=c.branch_id WHERE d.country_code=? AND d.document_type=? AND d.document_number=? AND b.organization_id=? AND b.id=?",data.get("pais"),data.get("tipo_documento"),data.get("numero_documento"),targetOrg,targetBranch);if(!existing)throw new IllegalArgumentException("Documento no disponible. No se reasignan fichas de otra empresa o sede.");}}
+                                case "PLANES"->existing=exists("SELECT count(*) FROM plans WHERE organization_id=? AND lower(name)=lower(?)",targetOrg,data.get("nombre"));
+                                case "CLASES"->{if(trainer(targetOrg,targetBranch,data.get("entrenador_correo"))==null)throw new IllegalArgumentException("El entrenador debe estar ACTIVO en esa sede. Activa primero su invitación y después importa las clases.");existing=exists("SELECT count(*) FROM gym_classes WHERE organization_id=? AND branch_id=? AND title=? AND starts_at=?",targetOrg,targetBranch,data.get("titulo"),LocalDateTime.parse(data.get("inicio")));}
+                                case "PERFIL_COMERCIAL"->{CommercialMediaPolicy.validate(mapper,jdbc,targetOrg,data.get("servicios_json"),data.get("fotos_json"),data.get("referencia_ubicacion"));existing=exists("SELECT count(*) FROM organization_commercial_profiles WHERE organization_id=?",targetOrg);if(!data.get("slug").isEmpty()&&exists("SELECT count(*) FROM organization_commercial_profiles WHERE slug=? AND organization_id<>?",data.get("slug"),targetOrg))throw new IllegalArgumentException("La dirección pública ya está en uso.");}
+                                default->{}
+                            }
+                        }
+                        String identity=name+":"+code+":"+switch(name){case "EMPRESAS","PERFIL_COMERCIAL"->code;case "SEDES"->data.get("sede_codigo");case "PERSONAL"->data.get("correo").toLowerCase(Locale.ROOT);case "MIEMBROS"->data.get("pais")+data.get("tipo_documento")+data.get("numero_documento");case "PLANES"->data.get("nombre").toLowerCase(Locale.ROOT);default->data.get("sede_codigo")+data.get("titulo")+data.get("inicio");};
+                        if(!seen.add(identity))throw new IllegalArgumentException("Identificador duplicado dentro del archivo.");
+                        if(name.equals("SEDES")&&!existing)branches.put(targetOrg+":"+data.get("sede_codigo"),new Branch(targetBranch,targetOrg,data.get("sede_codigo")));
+                    }catch(IllegalArgumentException|org.springframework.security.access.AccessDeniedException error){errors.clear();errors.add(error.getMessage());}
+                    if(errors.isEmpty()){ok++;valid++;if(existing)existingCount++;else newCount++;if(pending)staged++;rows.add(new ImportRow(name,number+1,data,targetOrg,targetBranch,existing,pending));}
+                    else{bad++;invalid++;}
+                    sheetPreviews.add(new RowPreview(number+1,code,errors.isEmpty()?(pending?"PENDING_APPROVAL":existing?"EXISTING":"VALID"):"ERROR",errors.isEmpty()?(pending?List.of("Se guardará una solicitud pendiente. No crea ni activa una empresa; requiere afiliación y aprobación."):existing?List.of("Ya existe en tu ámbito; se omitirá sin modificar."):List.of()):List.copyOf(errors),new LinkedHashMap<>(data)));
                 }
-            } catch (Exception e) {
-                log.warn("No se pudo insertar asistencia para '{}': {}", doc, e.getMessage());
+                summaries.add(new SheetSummary(name,name,count,ok,bad,0,newCount,existingCount));previews.put(name,sheetPreviews);
             }
-        }
-        return count;
+        }catch(IllegalArgumentException error){throw error;}catch(Exception error){throw new IllegalArgumentException("No se pudo analizar el XLSX. Revisa el formato y usa una plantilla vigente.",error);}
+        if(total==0)issues.add("El archivo no contiene filas de datos.");
+        var preview=new DataImportPreviewResponse(filename(file),file.getSize(),summaries.size(),total,valid,invalid,summaries,previews,issues,invalid==0&&issues.isEmpty()&&!rows.isEmpty(),hash,staged);
+        return new Analysis(preview,rows,actor,scope);
     }
-
-    @Override
-    public List<ImportHistoryItem> getImportHistory() {
-        List<ImportHistoryItem> list = new ArrayList<>();
+    private Set<String> exclusions(String json) {
+        if(json==null||json.isBlank())return Set.of();
+        try {List<DataImportDecisionDto> items=mapper.readValue(json,new TypeReference<>(){});if(items.size()>2000)throw new IllegalArgumentException();var result=new HashSet<String>();for(var item:items){if(!"EXCLUDE".equals(item.action())||!DataImportTemplateService.COLUMNS.containsKey(item.sheetName())||item.rowNumber()<2||item.fieldOverrides()!=null&&!item.fieldOverrides().isEmpty())throw new IllegalArgumentException();result.add(item.sheetName()+":"+item.rowNumber());}return result;}
+        catch(Exception error){throw new IllegalArgumentException("Decisiones inválidas: solo se admite EXCLUDE sin modificar valores.");}
+    }
+    @Override @Transactional
+    public DataImportResultResponse confirmImport(MultipartFile file,String email,UUID org,UUID branch,String mode,String decisions,String previewHash,boolean sendInvitations) {
+        var actor=StaffAccessPolicy.actor(accounts,email);var scope=DataImportPolicy.scope(actor,org,branch);validateSelectedScope(scope);
+        var id=UUID.randomUUID();long started=System.nanoTime();String hash="unavailable";
         try {
-            jdbc.query(
-                    "SELECT id, timestamp_utc, principal, description FROM audit_events " +
-                    "WHERE event_type = 'DATA_IMPORT_INTEGRAL' OR description LIKE '%Migración masiva%' " +
-                    "ORDER BY timestamp_utc DESC LIMIT 10",
-                    rs -> {
-                        list.add(new ImportHistoryItem(
-                                String.valueOf(rs.getLong("id")),
-                                rs.getTimestamp("timestamp_utc") != null ? rs.getTimestamp("timestamp_utc").toLocalDateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) : "—",
-                                rs.getString("principal"),
-                                "GYMVIP_Importacion.xlsx",
-                                "COMPLETADA",
-                                10,
-                                0,
-                                rs.getString("description")
-                        ));
-                    }
-            );
-        } catch (Exception ignored) {}
-        return list;
-    }
-
-    private Long queryId(String sql, Object... args) {
-        try {
-            return jdbc.queryForObject(sql, Long.class, args);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private void validateFile(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException("Debe proporcionar un archivo Excel válido para la importación.");
-        }
-        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
-            throw new IllegalArgumentException("El archivo excede el tamaño máximo permitido de 15 MB.");
-        }
-        String name = file.getOriginalFilename();
-        if (name == null || (!name.toLowerCase().endsWith(".xlsx") && !name.toLowerCase().endsWith(".csv"))) {
-            throw new IllegalArgumentException("Formato no compatible. Solo se admiten archivos .xlsx o .csv");
-        }
-    }
-
-    private boolean isRowEmpty(Row row) {
-        for (int c = row.getFirstCellNum(); c < row.getLastCellNum(); c++) {
-            Cell cell = row.getCell(c);
-            if (cell != null && cell.getCellType() != CellType.BLANK) {
-                return false;
+            if(!"CREATE_ONLY".equals(mode))throw new IllegalArgumentException("Solo se admite CREATE_ONLY. Los registros existentes no se reemplazan.");
+            var analysis=analyze(file,email,org,branch,decisions);hash=analysis.preview().previewHash();
+            if(!Objects.equals(hash,previewHash))throw new IllegalArgumentException("El archivo, ámbito o exclusiones cambió. Vuelve a validar antes de confirmar.");
+            if(!analysis.preview().readyForImport())throw new IllegalArgumentException("Hay errores de filas o dependencias. Corrígelos o exclúyelos y vuelve a validar.");
+            if(!sendInvitations&&analysis.rows().stream().anyMatch(row->row.sheet().equals("PERSONAL")&&!row.existing()))throw new IllegalArgumentException("Confirma el envío de invitaciones de activación antes de importar personal.");
+            var prior=jdbc.queryForList("SELECT id FROM data_import_batches WHERE actor_id=? AND file_hash=? AND status IN ('SUCCESS','SUCCESS_WITH_PENDING','PENDING_APPROVAL')",actor.getId(),hash);
+            if(!prior.isEmpty())throw new IllegalArgumentException("Este lote ya fue confirmado. Consulta el historial; no se duplicarán sus registros.");
+            jdbc.update("INSERT INTO data_import_batches(id,actor_id,actor_email,organization_id,branch_id,filename,file_hash,status,summary) VALUES (?,?,?,?,?,?,?,'PROCESSING','Validación completa; transacción en ejecución')",id,actor.getId(),email,scope.organizationId(),scope.branchId(),filename(file),hash);
+            int inserted=0,staged=0,skipped=analysis.preview().totalRecords()-analysis.rows().size();var counts=new LinkedHashMap<String,Integer>();
+            for(var row:analysis.rows()) {
+                if(row.existing()){skipped++;continue;}
+                if(row.staged()){var d=row.data();jdbc.update("INSERT INTO data_import_company_staging(id,batch_id,company_code,business_name,tax_id,contact_email) VALUES (?,?,?,?,?,?)",UUID.randomUUID(),id,d.get("empresa_codigo"),d.get("nombre"),d.get("ruc"),d.get("correo_contacto"));staged++;continue;}
+                apply(row,email);inserted++;counts.merge(row.sheet(),1,Integer::sum);
             }
-        }
-        return true;
+            String status=staged>0?(inserted>0?"SUCCESS_WITH_PENDING":"PENDING_APPROVAL"):"SUCCESS";
+            String summary=inserted+" registros creados; "+skipped+" omitidos; "+staged+" empresas pendientes de afiliación/aprobación.";
+            jdbc.update("UPDATE data_import_batches SET status=?,inserted_count=?,skipped_count=?,staged_count=?,summary=? WHERE id=?",status,inserted,skipped,staged,summary,id);
+            audit.recordEvent(email,"DATA_IMPORT_SCOPED","ImportBatch",id.toString(),summary);
+            entityManager.flush();
+            return new DataImportResultResponse(id.toString(),status,email,LocalDateTime.now(clock).toString(),analysis.preview().totalRecords(),inserted,0,skipped,0,(System.nanoTime()-started)/1000000,counts,List.of(summary,"Personal: activación individual por invitación; fichas de miembros sin consentimiento ni cuenta de app inventados."),null,staged);
+        }catch(RuntimeException error){failures.record(UUID.randomUUID(),actor,scope,file==null?"archivo.xlsx":filename(file),hash);throw error;}
     }
-
-    private String getCellString(Row row, int col) {
-        Cell cell = row.getCell(col);
-        if (cell == null) return "";
-        return switch (cell.getCellType()) {
-            case STRING -> cell.getStringCellValue().trim();
-            case NUMERIC -> {
-                if (DateUtil.isCellDateFormatted(cell)) {
-                    yield cell.getLocalDateTimeCellValue().toLocalDate().toString();
-                }
-                long val = (long) cell.getNumericCellValue();
-                yield String.valueOf(val);
-            }
-            case BOOLEAN -> String.valueOf(cell.getBooleanCellValue());
-            default -> "";
-        };
-    }
-
-    private Double getCellNumeric(Row row, int col) {
-        Cell cell = row.getCell(col);
-        if (cell == null) return null;
-        if (cell.getCellType() == CellType.NUMERIC) {
-            return cell.getNumericCellValue();
+    private void apply(ImportRow row,String email) {
+        var d=row.data();UUID org=row.organization(),branch=row.branch();
+        switch(row.sheet()) {
+            case "SEDES"->jdbc.update("INSERT INTO branches(id,organization_id,code,name,city,district,address,phone,capacity,is_published,status) VALUES (?,?,?,?,?,?,?,?,?,false,'ACTIVO')",branch,org,d.get("sede_codigo"),d.get("nombre"),d.get("ciudad"),d.get("distrito"),d.get("direccion"),nullable(d.get("telefono")),Integer.parseInt(d.get("capacidad")));
+            case "PERSONAL"->createStaff(d,org,branch);
+            case "MIEMBROS"->clients.registerClient(new RegisterClientRequest(d.get("nombres"),d.get("apellidos"),LocalDate.parse(d.get("fecha_nacimiento")),d.get("pais"),d.get("tipo_documento"),d.get("numero_documento"),nullable(d.get("telefono")),nullable(d.get("correo"))),email,branch);
+            case "PLANES"->plans.createPlan(new CreatePlanRequest(d.get("nombre"),nullable(d.get("descripcion")),Integer.parseInt(d.get("duracion_dias")),new BigDecimal(d.get("precio_pen")),nullable(d.get("beneficios")),nullable(d.get("condiciones"))),email,org);
+            case "CLASES"->{var coach=trainer(org,branch,d.get("entrenador_correo"));if(coach==null)throw new IllegalArgumentException("El entrenador dejó de estar disponible. Vuelve a validar.");jdbc.update("INSERT INTO gym_classes(id,organization_id,branch_id,title,category,trainer_name,trainer_account_id,starts_at,duration_minutes,capacity,status) VALUES (?,?,?,?,?,?,?,?,?,?,'PROGRAMADA')",UUID.randomUUID(),org,branch,d.get("titulo"),d.get("categoria"),coach.get("name"),coach.get("id"),LocalDateTime.parse(d.get("inicio")),Integer.parseInt(d.get("duracion_minutos")),Integer.parseInt(d.get("capacidad")));}
+            case "PERFIL_COMERCIAL"->commercial.saveCommercialProfile(email,org,d.get("slug"),d.get("titular"),d.get("frase"),d.get("descripcion"),"[]",d.get("horarios_json"),d.get("fotos_json"),"[]",d.get("whatsapp"),d.get("instagram"),d.get("sitio_web"),"BORRADOR",d.get("servicios_json"),d.get("referencia_ubicacion"));
+            default->throw new IllegalArgumentException("Entidad no soportada.");
         }
-        if (cell.getCellType() == CellType.STRING) {
-            try {
-                return Double.parseDouble(cell.getStringCellValue().replace(",", "").trim());
-            } catch (Exception e) {
-                return null;
-            }
-        }
-        return null;
     }
+    private void createStaff(Map<String,String> d,UUID org,UUID branch) {
+        UUID id=UUID.randomUUID(),invitation=UUID.randomUUID();String temporary=random(18)+"aA7!",token=random(32);LocalDateTime now=LocalDateTime.ofInstant(clock.instant(),ZoneOffset.UTC),expires=now.plusHours(24);String email=d.get("correo").toLowerCase(Locale.ROOT);
+        jdbc.update("INSERT INTO accounts(id,email,password_hash,status,must_change_password,temporary_password_expires_at,first_name,last_name,phone,organization_id,primary_branch_id) VALUES (?,?,?,'PENDIENTE_ACTIVACION',true,?,?,?,?,?,?)",id,email,passwords.encode(temporary),expires,d.get("nombres"),d.get("apellidos"),nullable(d.get("telefono")),org,branch);
+        jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES (?,?)",id,d.get("rol"));
+        jdbc.update("INSERT INTO account_branch_assignments(id,account_id,organization_id,branch_id,branch_role,is_primary,status,assigned_by) VALUES (?,?,?,?,?,true,'ACTIVO','IMPORT')",UUID.randomUUID(),id,org,branch,d.get("rol"));
+        jdbc.update("INSERT INTO member_access_invitations(id,account_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)",invitation,id,sha(token.getBytes(StandardCharsets.UTF_8)),expires,now);
+        events.publishEvent(new SecurityEmail(invitation,email,"Activa tu acceso a GYM VIP","account_activation",Map.of("username",email,"temporaryPassword",temporary,"recipientName",d.get("nombres"),"link",activationUrl+"#token="+token,"expirationHours",24,"idempotencyKey","import-access-"+invitation)));
+    }
+    private Map<String,Object> trainer(UUID org,UUID branch,String email) {
+        var rows=jdbc.queryForList("SELECT a.id,trim(concat_ws(' ',a.first_name,a.last_name)) AS name FROM accounts a WHERE a.organization_id=? AND a.primary_branch_id=? AND lower(a.email)=lower(?) AND a.status='ACTIVO' AND EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id IN ('ENTRENADOR','ENTRENADOR_JEFE'))",org,branch,email);return rows.size()==1?rows.getFirst():null;
+    }
+    @Override @Transactional(readOnly=true)
+    public List<ImportHistoryItem> getImportHistory(String email,UUID org,UUID branch) {
+        var actor=StaffAccessPolicy.actor(accounts,email);var scope=DataImportPolicy.scope(actor,org,branch);validateSelectedScope(scope);
+        return jdbc.query("SELECT id,created_at,actor_email,filename,status,inserted_count,error_count,summary FROM data_import_batches WHERE (CAST(? AS uuid) IS NULL OR organization_id=?) AND (CAST(? AS uuid) IS NULL OR branch_id=?) ORDER BY created_at DESC LIMIT 50",(rs,index)->new ImportHistoryItem(rs.getObject("id").toString(),rs.getTimestamp("created_at").toLocalDateTime().toString(),rs.getString("actor_email"),rs.getString("filename"),rs.getString("status"),rs.getInt("inserted_count"),rs.getInt("error_count"),rs.getString("summary")),scope.organizationId(),scope.organizationId(),scope.branchId(),scope.branchId());
+    }
+    private boolean exists(String sql,Object...values){return Optional.ofNullable(jdbc.queryForObject(sql,Integer.class,values)).orElse(0)>0;}
+    private static String cell(Cell cell){if(cell==null)return "";if(cell.getCellType()==CellType.NUMERIC&&DateUtil.isCellDateFormatted(cell)){var value=cell.getLocalDateTimeCellValue();return value.toLocalTime().equals(LocalTime.MIDNIGHT)?value.toLocalDate().toString():value.toString();}return new DataFormatter(Locale.ROOT).formatCellValue(cell).trim();}
+    private static boolean empty(Row row){if(row==null)return true;for(var cell:row)if(!cell(cell).isBlank())return false;return true;}
+    private static String nullable(String text){return text==null||text.isBlank()?null:text;}
+    private static String filename(MultipartFile file){String value=Objects.toString(file.getOriginalFilename(),"archivo.xlsx").replace('\\','/');value=value.substring(value.lastIndexOf('/')+1).replaceAll("[\\p{Cntrl}]","");return value.substring(0,Math.min(value.length(),180));}
+    private static String random(int size){byte[] bytes=new byte[size];RANDOM.nextBytes(bytes);return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);}
+    private static String sha(byte[] value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));}catch(Exception error){throw new IllegalStateException(error);}}
 }
