@@ -26,9 +26,24 @@ public final class ImageUploadPolicy {
                 if (width < 1 || height < 1 || width > 4096 || height > 4096 || (long) width * height > 12_000_000)
                     throw new IllegalArgumentException("Usa una imagen de hasta 4096 píxeles por lado y 12 megapíxeles.");
                 var image = reader.read(0);
+                int limit=Math.min(maximum,2*1024*1024);
                 var output = new ByteArrayOutputStream();
-                ImageIO.write(image, format, output);
-                if (output.size() > maximum) throw new IllegalArgumentException("Reduce el tamaño de la imagen.");
+                double scale=Math.min(1.0,1920.0/Math.max(width,height));
+                do {
+                    int targetWidth=Math.max(1,(int)Math.round(width*scale));
+                    int targetHeight=Math.max(1,(int)Math.round(height*scale));
+                    var normalized=new java.awt.image.BufferedImage(targetWidth,targetHeight,
+                        actual.equals("image/png")?java.awt.image.BufferedImage.TYPE_INT_ARGB:java.awt.image.BufferedImage.TYPE_INT_RGB);
+                    var graphics=normalized.createGraphics();
+                    try {
+                        graphics.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                        graphics.drawImage(image,0,0,targetWidth,targetHeight,null);
+                    } finally { graphics.dispose(); }
+                    output.reset();ImageIO.write(normalized,format,output);
+                    if(output.size()<=limit) break;
+                    scale*=0.75;
+                    if(targetWidth<16 || targetHeight<16) throw new IllegalArgumentException("Reduce el tamaño de la imagen.");
+                } while(true);
                 return new Image(output.toByteArray(), actual);
             } finally { reader.dispose(); }
         } catch (java.io.IOException ex) {
