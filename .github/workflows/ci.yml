@@ -43,6 +43,10 @@ jobs:
         shell: pwsh
         run: ./infra/azure/Test-AzureReadiness.Tests.ps1
 
+      - name: Validar prerrequisitos de integraciones sin envíos
+        shell: pwsh
+        run: ./scripts/Test-GymVipIntegrations.Tests.ps1
+
       - name: Configurar Java 21 LTS (Temurin)
         uses: actions/setup-java@v4
         with:

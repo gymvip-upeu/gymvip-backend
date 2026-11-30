@@ -52,6 +52,21 @@ class IndividualClientReadScopeIntegrationTest {
         }
     }
 
+    @Test void branchDirectoryMayBeEmptyWithoutGrantingAccessToOtherBranches() throws Exception {
+        String manager=account(company,first,"GERENTE_SEDE");
+        mvc.perform(get("/api/v1/clients").with(user(manager).roles("GERENTE_SEDE")))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totalElements").value(1))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.content[0].id").value(local.getId().toString()));
+        String empty=account(company,branch(company),"GERENTE_SEDE");
+        mvc.perform(get("/api/v1/clients").with(user(empty).roles("GERENTE_SEDE")))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totalElements").value(0))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.content").isEmpty());
+        mvc.perform(get("/api/v1/clients").param("branchId",first.toString()).with(user(empty).roles("GERENTE_SEDE")))
+                .andExpect(status().isForbidden());
+    }
+
     @Test void branchRolesCannotReadOrSelectAnotherBranch() throws Exception {
         for (String role : List.of("GERENTE_SEDE", "RECEPCION")) {
             String actor = account(company, first, role);
