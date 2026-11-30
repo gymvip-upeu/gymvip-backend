@@ -39,6 +39,10 @@ jobs:
       - name: Checkout Código Fuente
         uses: actions/checkout@v4
 
+      - name: Validar preparación Azure sin despliegue
+        shell: pwsh
+        run: ./infra/azure/Test-AzureReadiness.Tests.ps1
+
       - name: Configurar Java 21 LTS (Temurin)
         uses: actions/setup-java@v4
         with:

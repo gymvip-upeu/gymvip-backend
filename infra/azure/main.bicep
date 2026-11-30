@@ -14,6 +14,19 @@ param commsPrivateUrl string
 param allowedOrigins string
 param staticLocation string
 param staticPrefix string
+@allowed(['simulation', 'production'])
+param commsMode string = 'simulation'
+@allowed(['simulation', 'production'])
+param emailMode string = 'simulation'
+@allowed(['simulation', 'resend'])
+param emailProvider string = 'simulation'
+param emailFrom string = ''
+@allowed(['Free', 'Standard'])
+param staticSku string = environment == 'production' ? 'Standard' : 'Free'
+param publicAllowedOrigins string = 'https://gymvip.vercel.app'
+@minValue(0)
+@maxValue(3)
+param minReplicas int = environment == 'production' ? 1 : 0
 
 module core './runtime.bicep' = {
   name: 'gymvip-api-${environment}'
@@ -26,12 +39,14 @@ module core './runtime.bicep' = {
     healthPath: '/api/v1/health/readiness'
     registryServer: registryServer
     identityId: identityId
+    minReplicas: minReplicas
     secretUrls: coreSecretUrls
     publicConfig: {
       PORT: '8080'
       SPRING_PROFILES_ACTIVE: 'prod'
       APP_SEED_DEV_DEFAULTS_ENABLED: 'false'
       CORS_ALLOWED_ORIGINS: allowedOrigins
+      CORS_PUBLIC_ALLOWED_ORIGINS: publicAllowedOrigins
       APP_COMMS_URL: commsPrivateUrl
       GYMVIP_MANAGEMENT_ENDPOINTS: 'health,info,prometheus'
       GYMVIP_OPERATIONS_METRICS_ENABLED: 'true'
@@ -51,11 +66,14 @@ module comms './runtime.bicep' = {
     healthPath: '/actuator/health'
     registryServer: registryServer
     identityId: identityId
+    minReplicas: minReplicas
     secretUrls: commsSecretUrls
     publicConfig: {
       PORT: '8085'
-      COMMS_MODE: 'simulation'
-      EMAIL_MODE: 'simulation'
+      COMMS_MODE: commsMode
+      EMAIL_MODE: emailMode
+      EMAIL_PROVIDER: emailProvider
+      EMAIL_FROM: emailFrom
       GYMVIP_MANAGEMENT_ENDPOINTS: 'health,info,prometheus'
       GYMVIP_OPERATIONS_METRICS_ENABLED: 'true'
     }
@@ -65,7 +83,7 @@ module comms './runtime.bicep' = {
 resource staticSites 'Microsoft.Web/staticSites@2023-12-01' = [for site in ['portal', 'publico']: {
   name: '${staticPrefix}-${site}-${environment}'
   location: staticLocation
-  sku: { name: 'Standard', tier: 'Standard' }
+  sku: { name: staticSku, tier: staticSku }
   properties: { stagingEnvironmentPolicy: 'Disabled' }
 }]
 
