@@ -25,6 +25,15 @@ class ConsolePrivacyTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):tool.safe_report(valid+valid+"MIGRATION_DONE\n")
         self.assertEqual(2,tool.safe_report(valid+"MIGRATION_DONE\n")["changedRows"])
 
+    def test_reports_destination_counts_without_record_values(self):
+        value='MIGRATION_REPORT {"state":"PREVIEW","targetCounts":{"clients":1}}\nMIGRATION_DONE\n'
+        self.assertEqual({"clients":1},tool.safe_report(value)["targetCounts"])
+
+    def test_terminal_utf8_is_not_corrupted_at_packet_boundary(self):
+        text=tool.ConsoleText()
+        self.assertEqual("España",text.feed(b'\x00\x01Espa\xc3')+text.feed(b'\x00\x01\xb1a'))
+        self.assertEqual("",text.feed(b'\x01private-provider-info'))
+
     def test_source_file_last_assignment_wins_without_uploading_other_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             path=pathlib.Path(directory)/"private.env"

@@ -58,4 +58,12 @@ class PilotDataMigrationTest {
                 "accounts",Set.of("branches"),"branches",Set.of("organizations"),"organizations",Set.of())));
         assertThrows(IllegalStateException.class,()->PilotDataMigration.orderTables(Map.of("a",Set.of("b"),"b",Set.of("a"))));
     }
+    @Test void reviewProtectsCredentialsAndPersonalIdentifiers() {
+        assertEquals("[PROTEGIDO]",PilotDataMigration.reviewValue("accounts","password_hash","never-display"));
+        assertEquals("[PROTEGIDO]",PilotDataMigration.reviewValue("accounts","totp_secret","never-display"));
+        assertFalse(PilotDataMigration.reviewValue("accounts","email","persona@example.test").contains("persona@"));
+        assertEquals("****1234",PilotDataMigration.reviewValue("documents","document_number","00001234"));
+        assertEquals("129.90",PilotDataMigration.reviewValue("plans","price_pen",new java.math.BigDecimal("129.90")));
+        assertEquals("[texto: 18 caracteres]",PilotDataMigration.reviewValue("audit_events","details","private-event-body"));
+    }
 }
