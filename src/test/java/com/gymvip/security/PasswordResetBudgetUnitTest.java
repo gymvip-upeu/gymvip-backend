@@ -1,11 +1,21 @@
 package com.gymvip.security;
 
 import com.gymvip.exception.TooManyRequestsException;
-import com.gymvip.features.auth.application.impl.PasswordResetServiceImpl;
-import com.gymvip.features.auth.dto.PasswordResetRequest;
-import com.gymvip.features.communications.application.CommsServiceClient;
-import com.gymvip.features.reporting.application.AuditService;
-import com.gymvip.repository.*;
+import com.gymvip.service.PasswordResetServiceImpl;
+import com.gymvip.dto.PasswordResetRequest;
+import com.gymvip.integration.CommsServiceClient;
+import com.gymvip.service.AuditService;
+import com.gymvip.repository.AccountRepository;
+import com.gymvip.repository.AuditEventRepository;
+import com.gymvip.repository.ClientRepository;
+import com.gymvip.repository.CoverageRepository;
+import com.gymvip.repository.DocumentRepository;
+import com.gymvip.repository.FaqRepository;
+import com.gymvip.repository.MembershipRepository;
+import com.gymvip.repository.PasswordResetTokenRepository;
+import com.gymvip.repository.PlanRepository;
+import com.gymvip.repository.PlanVersionRepository;
+import com.gymvip.repository.SessionRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import static org.junit.jupiter.api.Assertions.*;

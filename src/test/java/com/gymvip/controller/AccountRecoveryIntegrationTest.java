@@ -1,14 +1,14 @@
 package com.gymvip.controller;
 
-import com.gymvip.features.auth.dto.LoginRequest;
-import com.gymvip.features.auth.dto.PasswordResetConfirmRequest;
-import com.gymvip.features.auth.dto.PasswordResetRequest;
-import com.gymvip.features.members.dto.RegisterClientRequest;
-import com.gymvip.features.auth.application.AuthService;
-import com.gymvip.features.auth.application.PasswordResetService;
-import com.gymvip.features.communications.application.CommsServiceClient;
-import com.gymvip.features.members.application.MemberAccessService;
-import com.gymvip.features.members.application.MemberWorkspaceService;
+import com.gymvip.dto.LoginRequest;
+import com.gymvip.dto.PasswordResetConfirmRequest;
+import com.gymvip.dto.PasswordResetRequest;
+import com.gymvip.dto.RegisterClientRequest;
+import com.gymvip.service.AuthService;
+import com.gymvip.service.PasswordResetService;
+import com.gymvip.integration.CommsServiceClient;
+import com.gymvip.service.MemberAccessService;
+import com.gymvip.service.MemberWorkspaceService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;

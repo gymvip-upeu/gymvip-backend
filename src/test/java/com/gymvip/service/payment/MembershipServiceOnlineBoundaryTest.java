@@ -1,11 +1,11 @@
 package com.gymvip.service.payment;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.memberships.dto.MembershipQuoteRequest;
-import com.gymvip.features.memberships.dto.MembershipSaleRequest;
+import com.gymvip.dto.MembershipQuoteRequest;
+import com.gymvip.dto.MembershipSaleRequest;
 import com.gymvip.repository.MembershipRepository;
-import com.gymvip.features.reporting.application.AuditService;
-import com.gymvip.features.memberships.application.impl.MembershipServiceImpl;
+import com.gymvip.service.AuditService;
+import com.gymvip.service.MembershipServiceImpl;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;

@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.attendance.application.AttendanceProcessingService;
+import com.gymvip.service.AttendanceProcessingService;
 import com.gymvip.security.TenantScopeResolver.OperationalScope;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

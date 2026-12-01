@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.plans.application.PlanOwnershipPolicy;
+import com.gymvip.security.PlanOwnershipPolicy;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import java.util.UUID;

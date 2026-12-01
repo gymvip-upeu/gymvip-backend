@@ -1,6 +1,6 @@
 package com.gymvip.exception;
 
-import com.gymvip.shared.dto.ErrorResponse;
+import com.gymvip.dto.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;

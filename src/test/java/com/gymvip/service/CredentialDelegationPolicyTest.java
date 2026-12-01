@@ -1,6 +1,6 @@
 package com.gymvip.service;
 import com.gymvip.entity.Account;
-import com.gymvip.features.auth.application.CredentialDelegationPolicy;
+import com.gymvip.security.CredentialDelegationPolicy;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;

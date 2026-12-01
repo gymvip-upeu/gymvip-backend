@@ -1,7 +1,7 @@
 package com.gymvip.controller;
 
-import com.gymvip.features.communications.api.ChannelStatusController;
-import com.gymvip.features.communications.application.CommsServiceClient;
+import com.gymvip.controller.ChannelStatusController;
+import com.gymvip.integration.CommsServiceClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;

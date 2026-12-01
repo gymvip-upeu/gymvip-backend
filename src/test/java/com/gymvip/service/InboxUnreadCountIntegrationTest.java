@@ -1,8 +1,8 @@
 package com.gymvip.service;
 
-import com.gymvip.features.members.application.MemberWorkspaceService;
-import com.gymvip.features.support.application.SupportNoticeService;
-import com.gymvip.features.support.application.SupportTicketService;
+import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.service.SupportNoticeService;
+import com.gymvip.service.SupportTicketService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;

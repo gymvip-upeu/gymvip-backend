@@ -1,11 +1,11 @@
 package com.gymvip.service;
 
-import com.gymvip.features.members.application.MemberWorkspaceService;
-import com.gymvip.features.orders.application.SupplementOrderService;
-import com.gymvip.catalog.MemberSupplementStock;
-import com.gymvip.features.orders.api.AdminOrderController;
-import com.gymvip.features.orders.api.SupplementOrderController;
-import com.gymvip.features.orders.dto.SupplementOrderDtos.*;
+import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.service.SupplementOrderService;
+import com.gymvip.repository.MemberSupplementStock;
+import com.gymvip.controller.AdminOrderController;
+import com.gymvip.controller.SupplementOrderController;
+import com.gymvip.dto.SupplementOrderDtos.*;
 import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.ResourceNotFoundException;
 import com.gymvip.exception.InsufficientSupplementStockException;
@@ -58,7 +58,7 @@ class SupplementOrderUnitTest {
         clock = Clock.fixed(Instant.parse("2026-11-20T10:00:00Z"), ZoneId.of("America/Lima"));
         orderService = new SupplementOrderService(jdbc, workspaceService, clock);
         memberController = new SupplementOrderController(orderService);
-        adminController = new AdminOrderController(orderService, org.mockito.Mockito.mock(com.gymvip.features.orders.application.OrderScopeGuard.class));
+        adminController = new AdminOrderController(orderService, org.mockito.Mockito.mock(com.gymvip.security.OrderScopeGuard.class));
 
         when(auth.getName()).thenReturn("socio@gymvip.pe");
     }

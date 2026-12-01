@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.training.ClassReservationsService;
+import com.gymvip.service.ClassReservationsService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

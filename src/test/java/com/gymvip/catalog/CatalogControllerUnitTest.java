@@ -1,7 +1,12 @@
 package com.gymvip.catalog;
 
+import com.gymvip.controller.CatalogController;
+import com.gymvip.dto.CatalogDtos;
+import com.gymvip.repository.MemberSupplementStock;
+import com.gymvip.service.CatalogService;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.communications.dto.ReminderConfigRequest;
+import com.gymvip.dto.ReminderConfigRequest;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.DisplayName;
@@ -11,7 +16,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.math.BigDecimal;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.features.supplements.application.SupplementStockService;
+import com.gymvip.service.SupplementStockService;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;

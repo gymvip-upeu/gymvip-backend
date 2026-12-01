@@ -1,8 +1,8 @@
 package com.gymvip.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.auth.application.OwnEmailChangeService;
-import com.gymvip.features.communications.application.CommsServiceClient;
+import com.gymvip.service.OwnEmailChangeService;
+import com.gymvip.integration.CommsServiceClient;
 import org.junit.jupiter.api.*;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;

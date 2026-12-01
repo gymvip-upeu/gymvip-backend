@@ -1,16 +1,16 @@
 package com.gymvip.controller;
 
-import com.gymvip.features.members.api.ClientController;
-import com.gymvip.features.members.api.ClientEditingController;
-import com.gymvip.features.memberships.api.CoverageController;
-import com.gymvip.features.members.dto.ClientChangeResponse;
-import com.gymvip.features.members.dto.ClientResponse;
-import com.gymvip.features.memberships.dto.CoverageResponse;
-import com.gymvip.shared.dto.PageResponse;
+import com.gymvip.controller.ClientController;
+import com.gymvip.controller.ClientEditingController;
+import com.gymvip.controller.CoverageController;
+import com.gymvip.dto.ClientChangeResponse;
+import com.gymvip.dto.ClientResponse;
+import com.gymvip.dto.CoverageResponse;
+import com.gymvip.dto.PageResponse;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.features.members.application.ClientEditingService;
-import com.gymvip.features.members.application.ClientService;
-import com.gymvip.features.memberships.application.CoverageService;
+import com.gymvip.service.ClientEditingService;
+import com.gymvip.service.ClientService;
+import com.gymvip.service.CoverageService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

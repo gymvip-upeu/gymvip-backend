@@ -1,7 +1,25 @@
 package com.gymvip.catalog;
 
+import com.gymvip.dto.CatalogDtos;
+import com.gymvip.service.CatalogService;
+import com.gymvip.validator.CatalogImageValidator;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.exception.*;
+import com.gymvip.exception.AccountEmailUnavailableException;
+import com.gymvip.exception.AccountNotFoundException;
+import com.gymvip.exception.ClientNotFoundException;
+import com.gymvip.exception.ClientValidationException;
+import com.gymvip.exception.ConflictException;
+import com.gymvip.exception.DocumentDuplicateException;
+import com.gymvip.exception.DuplicatePlanNameException;
+import com.gymvip.exception.GlobalExceptionHandler;
+import com.gymvip.exception.InsufficientSupplementStockException;
+import com.gymvip.exception.InvalidCredentialsException;
+import com.gymvip.exception.InvalidPlanException;
+import com.gymvip.exception.LastAdminProtectionException;
+import com.gymvip.exception.PlanNotFoundException;
+import com.gymvip.exception.ResourceNotFoundException;
+import com.gymvip.exception.TooManyRequestsException;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -19,7 +37,7 @@ import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
-import static com.gymvip.catalog.CatalogDtos.*;
+import static com.gymvip.dto.CatalogDtos.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -33,7 +51,7 @@ class CatalogIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired MutableClock clock;
-    @Autowired com.gymvip.features.members.application.MemberWorkspaceService workspace;
+    @Autowired com.gymvip.service.MemberWorkspaceService workspace;
     static final String ACTOR="admin@vipcenterfit.pe";
     static class MutableClock extends Clock {
         Instant now=Instant.parse("2026-11-02T17:00:00Z");
@@ -135,9 +153,9 @@ class CatalogIntegrationTest {
     @Test @org.springframework.transaction.annotation.Transactional
     void publishedLifecycleReachesMobileApiWithoutMembershipOrDuplicates() throws Exception {
         String memberEmail="catalog-member-"+UUID.randomUUID()+"@example.test";
-        var registration=new com.gymvip.features.members.dto.RegisterClientRequest("Socio","Catálogo",LocalDate.of(1990,1,1),"PE","DNI",
+        var registration=new com.gymvip.dto.RegisterClientRequest("Socio","Catálogo",LocalDate.of(1990,1,1),"PE","DNI",
             String.valueOf(10000000+new java.security.SecureRandom().nextInt(89999999)),null,memberEmail);
-        workspace.register(new com.gymvip.features.members.application.MemberWorkspaceService.Registration(registration,"Prueba de catálogo sin plan",true),ACTOR);
+        workspace.register(new com.gymvip.service.MemberWorkspaceService.Registration(registration,"Prueba de catálogo sin plan",true),ACTOR);
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM memberships m JOIN clients c ON c.id=m.client_id WHERE c.email=?",Integer.class,memberEmail));
         var body=new SupplementInput("Barra proteica Apple Pie 60 g","Quest","OTROS","Barra individual","60 g","Apple Pie",
             "Barra individual sabor Apple Pie.","Consultar el rotulado del envase.",new BigDecimal("14.00"),"DISPONIBLE",false,true,null,List.of(),"upload:0");

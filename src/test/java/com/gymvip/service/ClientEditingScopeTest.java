@@ -1,10 +1,10 @@
 package com.gymvip.service;
 
 import com.gymvip.exception.ClientNotFoundException;
-import com.gymvip.features.members.application.ClientEditingService;
-import com.gymvip.features.members.dto.UpdateClientRequest;
-import com.gymvip.features.members.mapper.ClientMapper;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.service.ClientEditingService;
+import com.gymvip.dto.UpdateClientRequest;
+import com.gymvip.mapper.ClientMapper;
+import com.gymvip.service.AuditService;
 import com.gymvip.repository.ClientRepository;
 import com.gymvip.security.TenantScopeResolver.OperationalScope;
 import org.junit.jupiter.api.Test;

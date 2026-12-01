@@ -1,12 +1,17 @@
 package com.gymvip.catalog;
 
+import com.gymvip.controller.CatalogController;
+import com.gymvip.dto.CatalogDtos;
+import com.gymvip.repository.MemberSupplementStock;
+import com.gymvip.service.CatalogService;
+
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.SessionRepository;
 import com.gymvip.security.JwtService;
 import com.gymvip.security.SecurityConfig;
 import com.gymvip.security.TokenAuthenticationFilter;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.features.supplements.application.SupplementStockService;
+import com.gymvip.service.SupplementStockService;
 import org.springframework.security.core.Authentication;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,7 +31,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-import static com.gymvip.catalog.CatalogDtos.*;
+import static com.gymvip.dto.CatalogDtos.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;

@@ -1,9 +1,9 @@
 package com.gymvip.service;
 
 import com.gymvip.entity.Account;
-import com.gymvip.features.auth.application.OwnEmailChangeService;
-import com.gymvip.features.communications.application.CommsServiceClient;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.service.OwnEmailChangeService;
+import com.gymvip.integration.CommsServiceClient;
+import com.gymvip.service.AuditService;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.SessionRepository;
 import org.junit.jupiter.api.Test;

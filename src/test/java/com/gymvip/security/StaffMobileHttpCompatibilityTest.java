@@ -24,7 +24,7 @@ class StaffMobileHttpCompatibilityTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
-    @Autowired com.gymvip.features.attendance.application.AttendanceTerminalService terminals;
+    @Autowired com.gymvip.service.AttendanceTerminalService terminals;
     UUID org=UUID.randomUUID(),a=UUID.randomUUID(),b=UUID.randomUUID(),client;
     String member,operator,platform;
 
@@ -53,7 +53,7 @@ class StaffMobileHttpCompatibilityTest {
         return id;
     }
     UUID terminal(UUID branch) {
-        UUID id=terminals.createTerminal(new com.gymvip.features.attendance.dto.AttendanceDtos.TerminalCreateRequest("HTTP Terminal",branch),operator).id();
+        UUID id=terminals.createTerminal(new com.gymvip.dto.AttendanceDtos.TerminalCreateRequest("HTTP Terminal",branch),operator).id();
         terminals.activateTerminal(id,operator);return id;
     }
 

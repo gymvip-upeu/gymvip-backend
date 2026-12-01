@@ -1,7 +1,7 @@
 package com.gymvip.service;
 
 import com.gymvip.entity.Account;
-import com.gymvip.features.reporting.application.DataImportPolicy;
+import com.gymvip.model.DataImportPolicy;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;

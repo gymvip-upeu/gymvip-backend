@@ -1,7 +1,7 @@
 package com.gymvip.features.health;
 
-import com.gymvip.features.health.application.DeploymentRevision;
-import com.gymvip.features.health.api.HealthController;
+import com.gymvip.util.DeploymentRevision;
+import com.gymvip.controller.HealthController;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import javax.sql.DataSource;

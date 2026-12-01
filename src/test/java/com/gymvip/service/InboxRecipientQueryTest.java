@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.members.application.MemberWorkspaceService;
+import com.gymvip.service.MemberWorkspaceService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -34,7 +34,7 @@ class InboxRecipientQueryTest {
         var jdbc=mock(JdbcTemplate.class);
         var account=UUID.randomUUID();
         when(jdbc.queryForObject(anyString(),eq(UUID.class),any())).thenReturn(account);
-        var service=new MemberWorkspaceService(jdbc,mock(com.gymvip.features.members.application.ClientService.class),null,null,null,Clock.systemUTC());
+        var service=new MemberWorkspaceService(jdbc,mock(com.gymvip.service.ClientService.class),null,null,null,Clock.systemUTC());
         service.listGeneralAnnouncements("platform@example.test");
         service.unreadInboxCount("platform@example.test");
         assertThrows(com.gymvip.exception.ResourceNotFoundException.class,

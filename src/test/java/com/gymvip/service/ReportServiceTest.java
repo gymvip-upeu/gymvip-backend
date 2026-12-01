@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.reporting.application.ReportService;
+import com.gymvip.service.ReportService;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.text.PDFTextStripper;

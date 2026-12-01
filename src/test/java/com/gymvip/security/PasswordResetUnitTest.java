@@ -1,9 +1,9 @@
 package com.gymvip.security;
 
-import com.gymvip.features.auth.dto.PasswordResetConfirmRequest;
-import com.gymvip.features.auth.dto.PasswordResetRequest;
-import com.gymvip.features.auth.dto.PasswordResetConfirmResponse;
-import com.gymvip.features.auth.dto.PasswordResetResponse;
+import com.gymvip.dto.PasswordResetConfirmRequest;
+import com.gymvip.dto.PasswordResetRequest;
+import com.gymvip.dto.PasswordResetConfirmResponse;
+import com.gymvip.dto.PasswordResetResponse;
 import com.gymvip.entity.Account;
 import com.gymvip.entity.PasswordResetToken;
 import com.gymvip.exception.InvalidCredentialsException;
@@ -11,9 +11,9 @@ import com.gymvip.exception.TooManyRequestsException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.PasswordResetTokenRepository;
 import com.gymvip.repository.SessionRepository;
-import com.gymvip.features.reporting.application.AuditService;
-import com.gymvip.features.communications.application.CommsServiceClient;
-import com.gymvip.features.auth.application.impl.PasswordResetServiceImpl;
+import com.gymvip.service.AuditService;
+import com.gymvip.integration.CommsServiceClient;
+import com.gymvip.service.PasswordResetServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

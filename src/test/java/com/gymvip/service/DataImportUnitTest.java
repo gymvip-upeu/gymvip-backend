@@ -1,6 +1,6 @@
 package com.gymvip.service;
-import com.gymvip.features.reporting.application.DataImportTemplateService;
-import com.gymvip.features.reporting.application.DataImportPolicy;
+import com.gymvip.service.DataImportTemplateService;
+import com.gymvip.model.DataImportPolicy;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.ss.usermodel.CellType;
 import org.junit.jupiter.api.Test;

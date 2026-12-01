@@ -1,8 +1,8 @@
 package com.gymvip.service;
 
-import com.gymvip.features.communications.application.FaqService;
-import com.gymvip.features.reporting.application.AuditService;
-import com.gymvip.features.communications.dto.FaqDtos;
+import com.gymvip.service.FaqService;
+import com.gymvip.service.AuditService;
+import com.gymvip.dto.FaqDtos;
 import com.gymvip.exception.ConflictException;
 import com.gymvip.repository.FaqRepository;
 import org.junit.jupiter.api.BeforeEach;

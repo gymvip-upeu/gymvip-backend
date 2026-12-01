@@ -1,8 +1,15 @@
 package com.gymvip.service;
 import com.gymvip.entity.Account;
 import com.gymvip.repository.AccountRepository;
-import com.gymvip.features.auth.application.*;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.security.AccountPasswordPolicy;
+import com.gymvip.service.AuthService;
+import com.gymvip.security.CredentialDelegationPolicy;
+import com.gymvip.service.DelegatedRecoveryService;
+import com.gymvip.service.MemberAccessEmailDispatcher;
+import com.gymvip.service.OwnEmailChangeService;
+import com.gymvip.service.OwnProfileUpdateService;
+import com.gymvip.service.PasswordResetService;
+import com.gymvip.service.AuditService;
 import com.gymvip.security.TenantScopeResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;

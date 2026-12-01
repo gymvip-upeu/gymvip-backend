@@ -1,13 +1,15 @@
 package com.gymvip.enterprise;
 
+import com.gymvip.controller.EnterpriseOperationsController;
+
 import com.gymvip.entity.Account;
-import com.gymvip.features.supplements.application.SupplementStockService;
-import com.gymvip.features.supplements.dto.SupplementStockDtos.StockMovementDto;
-import com.gymvip.features.supplements.dto.SupplementStockDtos.StockMovementRequest;
+import com.gymvip.service.SupplementStockService;
+import com.gymvip.dto.SupplementStockDtos.StockMovementDto;
+import com.gymvip.dto.SupplementStockDtos.StockMovementRequest;
 import com.gymvip.exception.ConflictException;
 import java.time.Instant;
 import com.gymvip.security.TenantScopeResolver;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.service.AuditService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;

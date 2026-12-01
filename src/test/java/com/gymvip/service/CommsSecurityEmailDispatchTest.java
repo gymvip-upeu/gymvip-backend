@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.communications.application.CommsServiceClient;
+import com.gymvip.integration.CommsServiceClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;

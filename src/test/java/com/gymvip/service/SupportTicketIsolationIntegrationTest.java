@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.support.application.SupportTicketService;
+import com.gymvip.service.SupportTicketService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SupportTicketIsolationIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired SupportTicketService tickets;
-    @Autowired com.gymvip.features.support.application.SupportNoticeService notices;
+    @Autowired com.gymvip.service.SupportNoticeService notices;
 
     @Test
     void companiesAndBranchesCannotReadOrRespondToForeignTickets() {

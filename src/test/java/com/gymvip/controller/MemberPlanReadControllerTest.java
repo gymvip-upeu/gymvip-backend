@@ -1,8 +1,8 @@
 package com.gymvip.controller;
 
-import com.gymvip.features.memberships.api.MemberPlanReadController;
-import com.gymvip.features.plans.dto.PlanResponse;
-import com.gymvip.features.plans.application.PlanService;
+import com.gymvip.controller.MemberPlanReadController;
+import com.gymvip.dto.PlanResponse;
+import com.gymvip.service.PlanService;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;

@@ -1,6 +1,6 @@
 package com.gymvip.saas;
 
-import com.gymvip.saas.domain.SaasCalculations;
+import com.gymvip.model.SaasCalculations;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;

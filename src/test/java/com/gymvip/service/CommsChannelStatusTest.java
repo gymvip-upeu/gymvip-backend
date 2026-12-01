@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.communications.application.CommsServiceClient;
+import com.gymvip.integration.CommsServiceClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;

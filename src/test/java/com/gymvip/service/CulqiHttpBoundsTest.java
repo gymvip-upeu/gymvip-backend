@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.payments.application.HttpCulqiClient;
+import com.gymvip.integration.HttpCulqiClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;

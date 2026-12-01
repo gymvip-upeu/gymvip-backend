@@ -2,9 +2,9 @@ package com.gymvip.service;
 
 import com.gymvip.entity.Client;
 import com.gymvip.exception.ClientNotFoundException;
-import com.gymvip.features.members.application.impl.ClientServiceImpl;
-import com.gymvip.features.members.mapper.ClientMapper;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.service.ClientServiceImpl;
+import com.gymvip.mapper.ClientMapper;
+import com.gymvip.service.AuditService;
 import com.gymvip.repository.ClientRepository;
 import com.gymvip.repository.DocumentRepository;
 import com.gymvip.security.TenantScopeResolver.OperationalScope;

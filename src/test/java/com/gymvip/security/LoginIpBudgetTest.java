@@ -1,9 +1,9 @@
 package com.gymvip.security;
 
 import com.gymvip.exception.InvalidCredentialsException;
-import com.gymvip.features.auth.api.AuthController;
-import com.gymvip.features.auth.application.AuthService;
-import com.gymvip.features.auth.dto.LoginRequest;
+import com.gymvip.controller.AuthController;
+import com.gymvip.service.AuthService;
+import com.gymvip.dto.LoginRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import java.time.Clock;

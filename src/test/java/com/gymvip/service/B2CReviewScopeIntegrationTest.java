@@ -1,9 +1,9 @@
 package com.gymvip.service;
 
 import com.gymvip.entity.Account;
-import com.gymvip.features.members.application.MemberWorkspaceService;
+import com.gymvip.service.MemberWorkspaceService;
 import com.gymvip.repository.AccountRepository;
-import com.gymvip.saas.repository.B2CExperienceRepository;
+import com.gymvip.repository.B2CExperienceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

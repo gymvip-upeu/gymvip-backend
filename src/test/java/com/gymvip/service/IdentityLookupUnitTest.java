@@ -1,12 +1,12 @@
 package com.gymvip.service;
 
-import com.gymvip.features.identity.application.IdentityLookupProvider;
-import com.gymvip.features.identity.application.IdentityLookupService;
+import com.gymvip.integration.IdentityLookupProvider;
+import com.gymvip.service.IdentityLookupService;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.identity.dto.IdentityLookupResponse;
+import com.gymvip.dto.IdentityLookupResponse;
 import com.gymvip.enums.IdentityLookupStatus;
-import com.gymvip.features.identity.application.impl.ApiPeruDevIdentityProvider;
-import com.gymvip.features.identity.application.impl.IdentityLookupServiceImpl;
+import com.gymvip.integration.ApiPeruDevIdentityProvider;
+import com.gymvip.service.IdentityLookupServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

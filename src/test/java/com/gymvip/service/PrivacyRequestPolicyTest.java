@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.privacy.application.PrivacyRequestPolicy;
+import com.gymvip.model.PrivacyRequestPolicy;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 

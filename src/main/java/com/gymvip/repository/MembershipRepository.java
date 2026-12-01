@@ -1,6 +1,6 @@
 package com.gymvip.repository;
 
-import com.gymvip.features.memberships.dto.MembershipSaleResponse;
+import com.gymvip.dto.MembershipSaleResponse;
 import com.gymvip.exception.ResourceNotFoundException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -15,8 +15,8 @@ import java.util.*;
 @Repository
 public class MembershipRepository {
     private final JdbcTemplate jdbc;
-    private final com.gymvip.features.payments.application.MembershipFinancialService financials;
-    public MembershipRepository(JdbcTemplate jdbc, com.gymvip.features.payments.application.MembershipFinancialService financials) {
+    private final com.gymvip.service.MembershipFinancialService financials;
+    public MembershipRepository(JdbcTemplate jdbc, com.gymvip.service.MembershipFinancialService financials) {
         this.jdbc = jdbc;
         this.financials = financials;
     }
