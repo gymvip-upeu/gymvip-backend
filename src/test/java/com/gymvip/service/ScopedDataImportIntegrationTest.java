@@ -127,7 +127,8 @@ class ScopedDataImportIntegrationTest {
 
   UUID trainerId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,trainer);
   staffAccounts.updateStatus(trainerId,new UpdateStaffStatusRequest("ACTIVO"),actor);
-  assertEquals("PENDING_TRAINER",imports.previewImport(file,actor,null,null,null,scope).sampleRowsBySheet().get("CLASES").getFirst().status());
+  var waitingForCredential=imports.previewImport(file,actor,null,null,null,scope).sampleRowsBySheet().get("CLASES").getFirst();
+  assertEquals("PENDING_TRAINER",waitingForCredential.status(),()->"Synthetic fixture validation: "+waitingForCredential.issues());
   // Simulate possession verification after the independent recovery flow without contacting a provider.
   jdbc.update("UPDATE accounts SET must_change_password=false WHERE id=?",trainerId);
   var resumed=imports.previewImport(file,actor,null,null,null,scope);
