@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
-@WithMockUser(roles = "RECEPCION")
+@WithMockUser(username = "admin@vipcenterfit.pe", roles = "RECEPCION")
 class CommunicationsProxyIntegrationTest {
     private static final String PATH = "/api/v1/communications";
 

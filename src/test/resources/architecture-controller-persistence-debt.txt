@@ -5,7 +5,6 @@ com.gymvip.controller.AnnouncementController -> org.springframework.jdbc.core.Jd
 com.gymvip.controller.AuthController -> com.gymvip.repository.AccountRepository
 com.gymvip.controller.CatalogController -> com.gymvip.repository.MemberSupplementStock
 com.gymvip.controller.CommercialAndGroupController -> com.gymvip.repository.B2CExperienceRepository
-com.gymvip.controller.CommunicationsProxyController -> org.springframework.jdbc.core.JdbcTemplate
 com.gymvip.controller.EnterpriseController -> com.gymvip.repository.AccountRepository
 com.gymvip.controller.EnterpriseController -> com.gymvip.repository.BranchRepository
 com.gymvip.controller.EnterpriseController -> com.gymvip.repository.OrganizationRepository

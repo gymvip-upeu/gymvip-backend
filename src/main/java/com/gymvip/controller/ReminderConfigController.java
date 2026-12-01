@@ -21,9 +21,11 @@ import java.util.Map;
 public class ReminderConfigController {
 
     private final ReminderService reminderService;
+    private final com.gymvip.service.ScopedCommunicationsHistory communicationHistory;
 
-    public ReminderConfigController(ReminderService reminderService) {
+    public ReminderConfigController(ReminderService reminderService, com.gymvip.service.ScopedCommunicationsHistory communicationHistory) {
         this.reminderService = reminderService;
+        this.communicationHistory = communicationHistory;
     }
 
     @GetMapping("/config")
@@ -47,8 +49,10 @@ public class ReminderConfigController {
     }
 
     @GetMapping("/communications")
-    public ResponseEntity<List<Map<String, Object>>> getCommunicationHistory() {
-        return ResponseEntity.ok(reminderService.getCommunicationHistory());
+    public ResponseEntity<?> getCommunicationHistory(Authentication auth,
+            @RequestParam(required=false) java.util.UUID organizationId,
+            @RequestParam(required=false) java.util.UUID branchId) {
+        return ResponseEntity.ok(communicationHistory.list(auth, organizationId, branchId, null, null, "", 0, 100).get("content"));
     }
 
     @GetMapping("/cuts")
