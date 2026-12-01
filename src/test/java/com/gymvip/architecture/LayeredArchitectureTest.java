@@ -99,4 +99,14 @@ class LayeredArchitectureTest {
         known.removeIf(line -> line.isBlank() || line.startsWith("#"));
         assertEquals(known, violations, "Remove debt from the inventory after extracting a verified use case; never add exceptions without review.");
     }
+
+    @Test void membershipControllerHasNoDirectPersistenceDependency() throws Exception {
+        Node controller = classes().stream().filter(n -> n.name.equals("com.gymvip.controller.MembershipController"))
+                .findFirst().orElseThrow();
+        var persistence = new TreeSet<String>();
+        for (String dependency : controller.dependencies)
+            if (dependency.startsWith("com.gymvip.repository.") || dependency.equals("org.springframework.jdbc.core.JdbcTemplate"))
+                persistence.add(dependency);
+        assertEquals(Set.of(), persistence, "Membership HTTP entry points must delegate scope decisions to a service.");
+    }
 }

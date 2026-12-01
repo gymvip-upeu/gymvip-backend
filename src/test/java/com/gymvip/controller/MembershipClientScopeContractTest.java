@@ -5,8 +5,10 @@ import com.gymvip.entity.BranchEntity;
 import com.gymvip.exception.ResourceNotFoundException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.BranchRepository;
+import com.gymvip.repository.MembershipClientScopeRepository;
 import com.gymvip.security.TenantScopeResolver;
 import com.gymvip.service.MembershipService;
+import com.gymvip.service.MembershipClientScopeService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -38,7 +40,8 @@ class MembershipClientScopeContractTest {
         when(accounts.findByEmailIgnoreCase(auth.getName())).thenReturn(Optional.of(actor));
         registerBranch(branch, organization);
         var scopes = new TenantScopeResolver(accounts, branches);
-        controller = new MembershipController(memberships, scopes, jdbc);
+        controller = new MembershipController(memberships,
+                new MembershipClientScopeService(new MembershipClientScopeRepository(jdbc), scopes));
     }
 
     private void registerBranch(UUID id, UUID company) {
