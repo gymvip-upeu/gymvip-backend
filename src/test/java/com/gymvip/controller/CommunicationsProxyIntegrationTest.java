@@ -44,6 +44,9 @@ class CommunicationsProxyIntegrationTest {
                 "987654321", null);
         UUID client = members.register(new MemberWorkspaceService.Registration(profile, "", false),
                 "admin@vipcenterfit.pe").client().id();
+        // A dispatch fixture needs an assigned branch; unassigned members are not tenant history.
+        jdbc.update("UPDATE clients SET branch_id=? WHERE id=?",
+                com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID, client);
         for (String state : new String[]{"FALLIDO", "ENTREGADO"}) {
             jdbc.update("""
                     INSERT INTO sent_reminder_dispatches (
