@@ -50,6 +50,8 @@ data/
 # 5. Registros, logs y temporales del sistema
 logs/
 *.log
+__pycache__/
+*.pyc
 *.tmp
 .DS_Store
 Thumbs.db
