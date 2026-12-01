@@ -90,7 +90,7 @@ final class DataImportServiceBatches {
                     decisions,status,summary,staged_count)
                 VALUES (?,?,?,?,?,?,?,?,CAST(? AS jsonb),'PROCESSING','Confirmación recibida; lotes por procesar.',?)
                 """, id, actor.getId(), actor.getEmail(), scope.organizationId(), scope.branchId(), filename, identity,
-                json(decisions), rowCounts.values().stream().mapToInt(Integer::intValue).sum());
+                kind, json(decisions), rowCounts.values().stream().mapToInt(Integer::intValue).sum());
         rowCounts.forEach((code, count) -> jdbc.update("""
                 INSERT INTO data_import_units(batch_id,company_code,status,total_rows,pending_rows)
                 VALUES (?,?,'QUEUED',?,?)
