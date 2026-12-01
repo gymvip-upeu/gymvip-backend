@@ -204,7 +204,7 @@
                 <artifactId>jib-maven-plugin</artifactId>
                 <version>3.5.2</version>
                 <configuration>
-                    <from><image>eclipse-temurin:21-jre-alpine</image></from>
+                    <from><image>eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70</image></from>
                     <to><image>${env.GYMVIP_PILOT_IMAGE}</image><auth>
                         <username>00000000-0000-0000-0000-000000000000</username>
                         <password>${env.GYMVIP_ACR_ACCESS_TOKEN}</password>
