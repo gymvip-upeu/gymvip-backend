@@ -1,0 +1,8 @@
+{
+  "source": "ARM_AUTHORIZED_READ_ONLY",
+  "observedAt": "2026-12-01T16:21:32.0128579Z",
+  "expiresAt": "2026-12-02T16:21:32.0128579Z",
+  "resourceCount": 9,
+  "apps": 2,
+  "revision": "9ab6a97aaaff58eccdc71f0c01b67258fee11ec3"
+}
