@@ -140,6 +140,6 @@ class PilotDataMigrationPostgresTest {
         backupName=engine.apply(plan.fingerprint(),true);target.commit();
         assertEquals(1,count(target,ts,"plans"));
         try(var s=target.createStatement();var r=s.executeQuery("SELECT p.name,p.price_pen FROM "+ts+".memberships m JOIN "+ts+".plans p ON p.id=m.plan_id")){
-            assertTrue(r.next());assertEquals("Plan",r.getString(1));assertEquals(new java.math.BigDecimal("1.00"),r.getBigDecimal(2));
+            assertTrue(r.next());assertEquals("Plan",r.getString(1));assertEquals(new java.math.BigDecimal("100.00"),r.getBigDecimal(2));
         }
     }}
