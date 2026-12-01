@@ -25,7 +25,10 @@ $plan|ConvertTo-Json|Set-Content (Join-Path $out 'plan.json') -Encoding utf8
 # Update only one existing app. Never invoke deployment/create, secrets, ingress,
 # firewall, identity, scale or database mutations here. An image rollback does not
 # undo Flyway; the operator must approve data compatibility first.
-& az containerapp update -g rg-gymvip -n $name --image $Image --revision-suffix "v4-$($SourceSha.Substring(0,12))" --set-env-vars "APP_GIT_COMMIT=$SourceSha" -o none
+$payload=Join-Path $out 'image-patch.json'
+New-PilotImagePatch -App $app -Image $Image -SourceSha $SourceSha|ConvertTo-Json -Depth 40|Set-Content $payload -Encoding utf8
+# ARM PATCH avoids dependence on an optional local Azure CLI extension.
+& az rest --method patch --url "https://management.azure.com$($app.id)?api-version=2024-03-01" --body "@$payload" -o none
 if($LASTEXITCODE -ne 0){throw 'Actualizacion fallo; consultar antes de reintentar'}
 for($attempt=0;$attempt -lt 30;$attempt++){
   $state=& az resource show --ids $app.id --api-version 2024-03-01 --query '{state:properties.provisioningState,latest:properties.latestRevisionName,ready:properties.latestReadyRevisionName,image:properties.template.containers[0].image}' -o json

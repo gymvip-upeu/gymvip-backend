@@ -52,4 +52,14 @@ if(!$rejected){throw 'Ingreso publico exige autorizacion explicita'};$count++
 $app.properties.template.containers[0].env[-1].value='*'
 $rejected=$false;try{Assert-PilotUpdate -App $app -Service core -Image $coreImage -SourceSha $sha -AllowPublicApi|Out-Null}catch{$rejected=$true}
 if(!$rejected){throw 'API publica no admite CORS comodin'};$count++
+foreach($service in @('core','comms')){
+  $app=Fixture $service
+  $original=$app|ConvertTo-Json -Depth 40 -Compress
+  $patch=New-PilotImagePatch -App $app -Image 'approved-image' -SourceSha $sha
+  if($patch.properties.Keys.Count -ne 1 -or !$patch.properties.ContainsKey('template')){throw 'PATCH no debe cambiar red, secretos ni identidad'};$count++
+  if(($app|ConvertTo-Json -Depth 40 -Compress) -cne $original){throw 'PATCH altero el snapshot original'};$count++
+  if($patch.properties.template.containers[0].image -cne 'approved-image' -or
+     @($patch.properties.template.containers[0].env|Where-Object name -eq 'APP_GIT_COMMIT')[0].value -cne $sha){throw 'PATCH no conserva imagen/SHA'};$count++
+  if(@($patch.properties.template.containers[0].env|Where-Object name -eq 'COMMS_SERVICE_TOKEN')[0].secretRef -cne 'service-token'){throw 'PATCH cambio referencia privada'};$count++
+}
 Write-Output "APROBADO: $count escenarios de politica, sin Azure ni secretos"

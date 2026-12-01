@@ -30,3 +30,13 @@ function Assert-PilotUpdate {
   }
   return [pscustomobject]@{service=$Service;app=$name;previousImage=$p.template.containers[0].image;nextImage=$Image;sourceSha=$SourceSha;apply=$false}
 }
+
+function New-PilotImagePatch {
+  param([object]$App,[string]$Image,[string]$SourceSha)
+  $template=$App.properties.template|ConvertTo-Json -Depth 40|ConvertFrom-Json
+  $template.containers[0].image=$Image
+  $template|Add-Member -NotePropertyName revisionSuffix -NotePropertyValue "v4-$($SourceSha.Substring(0,12))" -Force
+  $revisionEnv=@($template.containers[0].env|Where-Object name -ne 'APP_GIT_COMMIT')
+  $template.containers[0].env=$revisionEnv+@([pscustomobject]@{name='APP_GIT_COMMIT';value=$SourceSha})
+  return @{properties=@{template=$template}}
+}
