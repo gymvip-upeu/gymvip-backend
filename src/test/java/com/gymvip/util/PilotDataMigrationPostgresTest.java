@@ -29,9 +29,6 @@ class PilotDataMigrationPostgresTest {
             s.execute("CREATE TABLE "+schema+".sessions(token text primary key,account_id uuid references "+schema+".accounts)");
             s.execute("CREATE TABLE "+schema+".managed_images(id uuid primary key,account_id uuid references "+schema+".accounts,image_bytes bytea not null,thumbnail bytea)");
         }
-        try(var p=source.prepareStatement("INSERT INTO "+ss+".managed_images VALUES ('88888888-8888-4888-8888-888888888888',?::uuid,?,?)")){
-            p.setString(1,sourceAccount);p.setBytes(2,new byte[1024*1024]);p.setBytes(3,new byte[]{1,2,3});p.executeUpdate();
-        }
         try(var s=source.createStatement()){
             s.execute("INSERT INTO "+ss+".accounts VALUES ('"+sourceAccount+"','owner@example.test','bcrypt-original',true,'totp-original')");
             s.execute("INSERT INTO "+ss+".account_roles VALUES ('"+sourceAccount+"','SUPER_ADMIN')");
@@ -40,6 +37,9 @@ class PilotDataMigrationPostgresTest {
             s.execute("INSERT INTO "+ss+".memberships VALUES ('55555555-5555-4555-8555-555555555555','33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444')");
             s.execute("INSERT INTO "+ss+".payment_records VALUES ('66666666-6666-4666-8666-666666666666','55555555-5555-4555-8555-555555555555',129.90)");
             s.execute("INSERT INTO "+ss+".sessions VALUES ('do-not-copy','"+sourceAccount+"')");
+        }
+        try(var p=source.prepareStatement("INSERT INTO "+ss+".managed_images VALUES ('88888888-8888-4888-8888-888888888888',?::uuid,?,?)")){
+            p.setString(1,sourceAccount);p.setBytes(2,new byte[1024*1024]);p.setBytes(3,new byte[]{1,2,3});p.executeUpdate();
         }
         try(var s=target.createStatement()){
             s.execute("INSERT INTO "+ts+".accounts VALUES ('"+targetAccount+"','owner@example.test','bootstrap',false,null)");
@@ -52,8 +52,8 @@ class PilotDataMigrationPostgresTest {
         try(var s=c.createStatement();var r=s.executeQuery("SELECT count(*) FROM "+schema+"."+table)){r.next();return r.getLong(1);}
     }
     @AfterEach void cleanup()throws Exception{
-        if(source!=null){source.rollback();source.close();source=null;}
-        if(target!=null){target.rollback();try(var s=target.createStatement()){
+        if(source!=null){if(!source.getAutoCommit())source.rollback();source.close();source=null;}
+        if(target!=null){if(target.getAutoCommit())target.setAutoCommit(false);else target.rollback();try(var s=target.createStatement()){
             s.execute("DROP SCHEMA "+ts+" CASCADE");s.execute("DROP SCHEMA "+ss+" CASCADE");
             if(backupName!=null)s.execute("DROP SCHEMA "+PilotDataMigration.q(backupName)+" CASCADE");
         }target.commit();target.close();}if(source!=null){source.rollback();source.close();}
