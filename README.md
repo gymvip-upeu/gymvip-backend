@@ -37,7 +37,7 @@ Constituye el núcleo transaccional, autoritativo y de persistencia del ecosiste
 ---
 
 ## 4. Arquitectura
-Implementa una **Arquitectura en Capas (Layered Architecture)** con separación estricta de responsabilidades e inyección de dependencias por constructor:
+Implementa una **Arquitectura en Capas (Layered Architecture) en consolidación**, con inyección de dependencias por constructor:
 - **Capa de Controladores (`controller`):** Exposición de contratos REST `/api/v1`, serialización DTO inmutable y control RBAC declarativo.
 - **Capa de Negocio y Servicios (`service`):** Orquestación transaccional (`@Transactional`), aplicación de reglas de negocio, cálculo de vigencias en zona horaria `America/Lima` (UTC-5).
 - **Capa de Persistencia (`repository`):** Spring Data JPA / Hibernate 6 optimizado y consultas nativas SQL de agregación con `JdbcTemplate`.
@@ -71,13 +71,13 @@ gymvip-backend/
 ├── src/
 │   ├── main/
 │   │   ├── java/com/gymvip/
-│   │   │   ├── config/          # CORS, Jackson, JdbcTemplate, TimeZone America/Lima
-│   │   │   ├── controller/      # 30+ Controladores RESTful (/api/v1/...)
+│   │   │   ├── config/          # Jackson, JdbcTemplate, TimeZone America/Lima
+│   │   │   ├── controller/      # 62 entradas HTTP centralizadas (/api/v1/...)
 │   │   │   ├── dto/             # Request y Response DTOs inmutables
 │   │   │   ├── entity/          # Entidades JPA (Client, Membership, Payment, etc.)
 │   │   │   ├── exception/       # GlobalExceptionHandler y excepciones de negocio
 │   │   │   ├── repository/      # Interfaces Spring Data JPA y consultas custom
-│   │   │   ├── security/        # JwtFilter, JwtTokenProvider, SecurityConfig, UserDetails
+│   │   │   ├── security/        # JWT, RBAC, contexto multitenant y CORS en SecurityConfig
 │   │   │   └── service/         # Interfaces e implementaciones de lógica de negocio
 │   │   └── resources/
 │   │       ├── application.properties      # Configuración productiva y placeholders
@@ -286,3 +286,11 @@ El servidor quedará escuchando en `http://localhost:8081`.
 - **Esquema Aditivo V31:** `V31__enterprise_rbac_hierarchy_and_training.sql` (`organizations`, `branches`, `account_branch_assignments`, `user_preferences`, `exercises`, `workout_routines*`, `workout_sessions`, `gym_classes`, `class_reservations`).
 - **APIs Enterprise & Training:** `/api/v1/preferences`, `/api/v1/enterprise/gyms|branches`, `/api/v1/training/**` y `/api/v1/accounts/audit`.
 - **Verificación:** `202/202` pruebas unitarias Maven aprobadas (`EnterpriseRbacAndProtectionTest` incluido). Documentación completa en `../documentos/INFORME_EVOLUCION_ENTERPRISE_MOBILE.md`.
+
+## Checkpoint V4 — 01/12/2026
+
+Los paquetes Java se centralizan por responsabilidad; no se declara Clean Architecture estricta. La política de ámbito de membresías sale del controlador hacia servicio/repositorio/proyección conservando sus consultas y permisos. Persisten 28 dependencias directas de persistencia en 18 controladores, inventariadas en `src/test/resources/architecture-controller-persistence-debt.txt`; la prueba de arquitectura impide ampliarlas inadvertidamente.
+
+Azure: se reutilizan los nueve recursos piloto. Los workflows de imagen por servicio y de actualización quedan **manuales y deshabilitados para publicar/aplicar por defecto**; no crean recursos ni actualizan Render. No se ejecutaron en este ciclo. Preparar OIDC de develop/entorno/comunicaciones y permisos limitados antes de habilitarlos. `Update-AzurePilotImage.ps1` devuelve un plan sin `-Apply`; `Verify-AzurePilot.ps1` recupera metadatos de recursos existentes si clean eliminó target.
+
+Documentación central: `../documentos/GYM-VIP-V4/AZURE/` (nueve guías, estado real, costos, Vercel, migración y rollback). Readiness externo actual403 y SQL timeout: no se acredita una nueva comprobación Flyway54/3 ni entrega de proveedores.

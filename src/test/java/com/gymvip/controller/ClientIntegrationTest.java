@@ -1,10 +1,10 @@
 package com.gymvip.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.auth.dto.LoginRequest;
-import com.gymvip.features.members.dto.RegisterClientRequest;
-import com.gymvip.features.auth.dto.AuthResponse;
-import com.gymvip.features.auth.application.AuthService;
+import com.gymvip.dto.LoginRequest;
+import com.gymvip.dto.RegisterClientRequest;
+import com.gymvip.dto.AuthResponse;
+import com.gymvip.service.AuthService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

@@ -1,7 +1,7 @@
 package com.gymvip.service;
 
 import com.gymvip.entity.Account;
-import com.gymvip.features.reporting.application.DataImportPolicy;
+import com.gymvip.model.DataImportPolicy;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,10 +27,26 @@ class DataImportPolicyTest {
         assertDoesNotThrow(()->global.requireOrganization(a));assertDoesNotThrow(()->global.requireOrganization(b));
         assertThrows(RuntimeException.class,()->DataImportPolicy.scope(actor("SUPER_ADMIN"),a,null).requireOrganization(b));
     }
+    @Test void choosingASiteRestrictsCompanyWritesEvenForPlatformAndCompanyAdministrators() {
+        for (String role : List.of("SUPER_ADMIN", "ADMIN_EMPRESA", "GERENTE_GENERAL")) {
+            var scope=DataImportPolicy.scope(actor(role),a,branch);
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,scope::requireCompanyWrite,role);
+            assertDoesNotThrow(()->scope.requireBranch(a,branch));
+        }
+    }
     @Test void importNeverDelegatesPlatformOrCompanyAdministratorRoles() {
         assertFalse(DataImportPolicy.canImportRole(actor("SUPER_ADMIN"),"SUPER_ADMIN"));
         assertFalse(DataImportPolicy.canImportRole(actor("SUPER_ADMIN"),"ADMIN_EMPRESA"));
         assertFalse(DataImportPolicy.canImportRole(actor("GERENTE_SEDE"),"GERENTE_GENERAL"));
         assertTrue(DataImportPolicy.canImportRole(actor("GERENTE_SEDE"),"RECEPCION"));
+    }
+    @Test void globalRequiresActualPlatformRoleAndRejectsClientSelectedIds() {
+        assertEquals(DataImportPolicy.Kind.GLOBAL_MULTIEMPRESA,DataImportPolicy.scope(actor("SUPER_ADMIN"),null,null,"GLOBAL_MULTIEMPRESA").kind());
+        for(String role:List.of("ADMIN_EMPRESA","GERENTE_SEDE","SOPORTE_PLATAFORMA")) {
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    ()->DataImportPolicy.scope(actor(role),null,null,"GLOBAL_MULTIEMPRESA"));
+        }
+        assertThrows(IllegalArgumentException.class,()->DataImportPolicy.scope(actor("SUPER_ADMIN"),a,null,"GLOBAL_MULTIEMPRESA"));
+        assertThrows(IllegalArgumentException.class,()->DataImportPolicy.scope(actor("SUPER_ADMIN"),null,null,"EMPRESA"));
     }
 }

@@ -1,9 +1,9 @@
 package com.gymvip.service;
 
-import com.gymvip.features.members.application.ClientService;
-import com.gymvip.features.members.application.MemberWorkspaceService;
-import com.gymvip.features.memberships.application.CoverageService;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.service.ClientService;
+import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.service.CoverageService;
+import com.gymvip.service.AuditService;
 import com.gymvip.exception.ConflictException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -122,7 +122,7 @@ class MemberWorkspaceUnitTest {
         UUID clientId = UUID.randomUUID();
         when(jdbc.query(contains("FOR UPDATE"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(clientId));
 
-        var coverageResponse = new com.gymvip.features.memberships.dto.CoverageResponse(
+        var coverageResponse = new com.gymvip.dto.CoverageResponse(
                 clientId, "MAR-123456", "Juan Perez", "DNI 12345678", "ACTIVO", "VIGENTE",
                 "VIGENTE", true, "Cobertura pagada confirmada para hoy.", UUID.randomUUID(), "Plan Mensual",
                 java.time.LocalDate.parse("2026-11-01"), java.time.LocalDate.parse("2026-11-30"),
@@ -146,7 +146,7 @@ class MemberWorkspaceUnitTest {
         UUID clientId = UUID.randomUUID();
         when(jdbc.query(contains("FOR UPDATE"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(clientId));
 
-        var coverageResponse = new com.gymvip.features.memberships.dto.CoverageResponse(
+        var coverageResponse = new com.gymvip.dto.CoverageResponse(
                 clientId, "MAR-123456", "Juan Perez", "DNI 12345678", "ACTIVO", "VIGENTE",
                 "VIGENTE", true, "Cobertura pagada confirmada para hoy.", UUID.randomUUID(), "Plan Mensual",
                 java.time.LocalDate.parse("2026-11-01"), java.time.LocalDate.parse("2026-11-30"),
@@ -171,7 +171,7 @@ class MemberWorkspaceUnitTest {
         UUID clientId = UUID.randomUUID();
         when(jdbc.query(contains("FOR UPDATE"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(clientId));
 
-        var coverageResponse = new com.gymvip.features.memberships.dto.CoverageResponse(
+        var coverageResponse = new com.gymvip.dto.CoverageResponse(
                 clientId, "MAR-123456", "Juan Perez", "DNI 12345678", "ACTIVO", "VENCIDO",
                 "VENCIDO", false, "Sin cobertura pagada para hoy. Requiere renovación.", UUID.randomUUID(), "Plan Mensual",
                 java.time.LocalDate.parse("2026-10-01"), java.time.LocalDate.parse("2026-10-31"),
@@ -189,7 +189,7 @@ class MemberWorkspaceUnitTest {
     @DisplayName("attendanceHistory debe retornar historial de asistencias ordenadas por fecha (HU-13 T10)")
     void testAttendanceHistoryReturnsRows() {
         UUID clientId = UUID.randomUUID();
-        when(clients.getClientById(clientId)).thenReturn(mock(com.gymvip.features.members.dto.ClientDetailResponse.class));
+        when(clients.getClientById(clientId)).thenReturn(mock(com.gymvip.dto.ClientDetailResponse.class));
 
         var mockRows = new ArrayList<Map<String, Object>>();
         mockRows.add(new HashMap<>(Map.of("id", UUID.randomUUID(), "attendance_date", "2026-11-01", "checked_at_utc", "2026-11-01T12:00:00", "recorded_by", "recepcion@vipcenterfit.pe")));

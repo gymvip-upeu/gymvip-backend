@@ -1,8 +1,8 @@
 package com.gymvip.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.auth.application.OwnEmailChangeService;
-import com.gymvip.features.communications.application.CommsServiceClient;
+import com.gymvip.service.OwnEmailChangeService;
+import com.gymvip.integration.CommsServiceClient;
 import org.junit.jupiter.api.*;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,7 +83,59 @@ class ManagedIdentityMediaIntegrationTest {
   assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sessions WHERE account_id=?",Integer.class,owner));
   assertNull(jdbc.queryForObject("SELECT code_hash FROM account_email_changes WHERE id=?",String.class,challenge.challengeId()));
   entities.clear();
-  assertThrows(RuntimeException.class,()->emails.confirm(admin,challenge.challengeId(),code));
+  assertEquals(OwnEmailChangeService.Problem.INVALID_CODE,
+      assertThrows(OwnEmailChangeService.Failure.class,()->emails.confirm(destination,challenge.challengeId(),code)).problem());
+ }
+ @Test void rejectsNormalizedSameAndUnavailableAddressesWithoutSending() throws Exception {
+  String path="/api/v1/auth/me/email-change";
+  mvc.perform(post(path).with(user(admin).roles("ADMIN_EMPRESA")).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(Map.of("newEmail"," "+admin.toUpperCase(Locale.ROOT)+" ","password","FixturePassword123!"))))
+    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("EMAIL_CHANGE_SAME_ADDRESS"));
+  mvc.perform(post(path).with(user(admin).roles("ADMIN_EMPRESA")).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(Map.of("newEmail",foreign,"password","FixturePassword123!"))))
+    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("EMAIL_CHANGE_DESTINATION_UNAVAILABLE"));
+  assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM account_email_changes WHERE new_email=?",Integer.class,foreign));
+  verifyNoInteractions(comms);
+ }
+ @Test void expiredChallengeDoesNotChangeAccountOrRevokeSession() {
+  when(comms.sendAccountSecurityEmail(anyString(),anyString(),anyString(),anyMap()))
+    .thenReturn(new CommsServiceClient.CommsDispatchResult(true,"provider-fixture","ACEPTADO_PROVEEDOR",null));
+  String destination=UUID.randomUUID()+"@example.test";
+  var challenge=emails.start(admin,destination,"FixturePassword123!");
+  UUID owner=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,admin);
+  jdbc.update("INSERT INTO sessions(token,account_id,expires_at,created_at) VALUES(?,?,NOW()+INTERVAL '1 hour',NOW())",UUID.randomUUID().toString(),owner);
+  jdbc.update("UPDATE account_email_changes SET expires_at=NOW()-INTERVAL '1 second',code_hash=? WHERE id=?",
+      passwords.encode("012345"),challenge.challengeId());
+  assertEquals(OwnEmailChangeService.Problem.INVALID_CODE,
+      assertThrows(OwnEmailChangeService.Failure.class,()->emails.confirm(admin,challenge.challengeId(),"012345")).problem());
+  assertEquals(admin,jdbc.queryForObject("SELECT email FROM accounts WHERE id=?",String.class,owner));
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sessions WHERE account_id=?",Integer.class,owner));
+ }
+ @SuppressWarnings({"unchecked","rawtypes"})
+ @Test void delayedCodeCanBeUsedAfterAnUnconfirmedDispatch() throws Exception {
+  when(comms.sendAccountSecurityEmail(anyString(),anyString(),anyString(),anyMap()))
+    .thenReturn(new CommsServiceClient.CommsDispatchResult(false,null,"DESCONOCIDO","test fixture"));
+  String destination=UUID.randomUUID()+"@example.test";
+  String path="/api/v1/auth/me/email-change";
+  String request=json.writeValueAsString(Map.of("newEmail",destination,"password","FixturePassword123!"));
+  var result=mvc.perform(post(path).with(user(admin).roles("ADMIN_EMPRESA")).contentType(MediaType.APPLICATION_JSON)
+        .content(request)).andExpect(status().isConflict())
+    .andExpect(jsonPath("$.code").value("EMAIL_CHANGE_DELIVERY_UNKNOWN"))
+    .andExpect(jsonPath("$.expiresInMinutes").isNumber())
+    .andReturn().getResponse().getContentAsString();
+  UUID challenge=UUID.fromString(json.readTree(result).get("challengeId").asText());
+  mvc.perform(post(path).with(user(admin).roles("ADMIN_EMPRESA")).contentType(MediaType.APPLICATION_JSON).content(request))
+    .andExpect(status().isConflict()).andExpect(jsonPath("$.challengeId").value(challenge.toString()));
+  var variables=ArgumentCaptor.forClass(Map.class);
+  verify(comms).sendAccountSecurityEmail(eq(destination),anyString(),eq("account_email_change"),variables.capture());
+  String code=(String)variables.getValue().get("code");
+  String differentCode="000000".equals(code)?"000001":"000000";
+  assertEquals(OwnEmailChangeService.Problem.INVALID_CODE,
+      assertThrows(OwnEmailChangeService.Failure.class,()->emails.confirm(admin,challenge,differentCode)).problem());
+  assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM accounts WHERE email=?",Integer.class,admin));
+  emails.confirm(admin,challenge,code);
+  assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM accounts WHERE email=?",Integer.class,destination));
+  assertNull(jdbc.queryForObject("SELECT code_hash FROM account_email_changes WHERE id=?",String.class,challenge));
  }
  private MockMultipartFile image() throws Exception {var out=new ByteArrayOutputStream();ImageIO.write(new BufferedImage(8,8,BufferedImage.TYPE_INT_RGB),"png",out);return new MockMultipartFile("file","foto.png","image/png",out.toByteArray());}
  private UUID company(){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO organizations(id,code,name) VALUES (?,?,?)",id,id.toString(),"Empresa media QA");return id;}

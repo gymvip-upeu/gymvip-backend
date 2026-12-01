@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.privacy.application.PrivacyRequestService;
+import com.gymvip.service.PrivacyRequestService;
 import com.gymvip.exception.ConflictException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

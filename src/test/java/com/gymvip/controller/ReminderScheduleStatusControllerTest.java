@@ -1,6 +1,6 @@
 package com.gymvip.controller;
 
-import com.gymvip.features.communications.api.ReminderScheduleStatusController;
+import com.gymvip.controller.ReminderScheduleStatusController;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;

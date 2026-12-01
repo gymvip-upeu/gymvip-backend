@@ -1,7 +1,7 @@
 package com.gymvip.security;
 
-import com.gymvip.features.auth.application.AuthService;
-import com.gymvip.features.auth.dto.LoginRequest;
+import com.gymvip.service.AuthService;
+import com.gymvip.dto.LoginRequest;
 import com.gymvip.exception.InvalidCredentialsException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

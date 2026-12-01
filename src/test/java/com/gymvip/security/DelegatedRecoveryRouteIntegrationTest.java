@@ -1,6 +1,6 @@
 package com.gymvip.security;
-import com.gymvip.features.auth.application.DelegatedRecoveryService;
-import com.gymvip.features.auth.dto.PasswordResetResponse;
+import com.gymvip.service.DelegatedRecoveryService;
+import com.gymvip.dto.PasswordResetResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;

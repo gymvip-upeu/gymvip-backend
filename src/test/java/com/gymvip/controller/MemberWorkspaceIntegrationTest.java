@@ -1,17 +1,17 @@
 package com.gymvip.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.auth.dto.LoginRequest;
-import com.gymvip.features.members.dto.RegisterClientRequest;
-import com.gymvip.features.memberships.dto.MembershipQuoteRequest;
-import com.gymvip.features.memberships.dto.MembershipSaleRequest;
-import com.gymvip.features.plans.dto.CreatePlanRequest;
-import com.gymvip.features.auth.application.AuthService;
-import com.gymvip.features.members.application.ClientService;
-import com.gymvip.features.members.application.MemberWorkspaceService;
-import com.gymvip.features.memberships.application.CoverageService;
-import com.gymvip.features.memberships.application.MembershipService;
-import com.gymvip.features.plans.application.PlanService;
+import com.gymvip.dto.LoginRequest;
+import com.gymvip.dto.RegisterClientRequest;
+import com.gymvip.dto.MembershipQuoteRequest;
+import com.gymvip.dto.MembershipSaleRequest;
+import com.gymvip.dto.CreatePlanRequest;
+import com.gymvip.service.AuthService;
+import com.gymvip.service.ClientService;
+import com.gymvip.service.MemberWorkspaceService;
+import com.gymvip.service.CoverageService;
+import com.gymvip.service.MembershipService;
+import com.gymvip.service.PlanService;
 import com.gymvip.exception.ConflictException;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,7 +50,7 @@ class MemberWorkspaceIntegrationTest {
         member=workspace.register(new MemberWorkspaceService.Registration(request,"Nota inicial",false),ACTOR);
         plan=plans.createPlan(new CreatePlanRequest("Trimestral miembro "+UUID.randomUUID(),"",90,new BigDecimal("320.00"),"Pesas","Horario regular"),ACTOR).id();
     }
-    com.gymvip.features.memberships.dto.MembershipSaleResponse enroll() {
+    com.gymvip.dto.MembershipSaleResponse enroll() {
         var quote=memberships.quote(new MembershipQuoteRequest(member.client().id(),plan,MembershipQuoteRequest.Operation.ENROLL));
         return memberships.sell(new MembershipSaleRequest(member.client().id(),plan,MembershipQuoteRequest.Operation.ENROLL,quote.fingerprint(),quote.pricePen(),"EFECTIVO",null,"Pago de prueba",null),UUID.randomUUID().toString(),ACTOR);
     }

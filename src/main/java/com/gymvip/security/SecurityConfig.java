@@ -1,7 +1,7 @@
 package com.gymvip.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.shared.dto.ErrorResponse;
+import com.gymvip.dto.ErrorResponse;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;

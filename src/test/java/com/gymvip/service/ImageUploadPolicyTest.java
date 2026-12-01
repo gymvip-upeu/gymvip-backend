@@ -1,6 +1,6 @@
 package com.gymvip.service;
 
-import com.gymvip.features.media.application.ImageUploadPolicy;
+import com.gymvip.validator.ImageUploadPolicy;
 import org.junit.jupiter.api.Test;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;

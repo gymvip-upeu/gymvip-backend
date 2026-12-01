@@ -1,8 +1,8 @@
 package com.gymvip.service;
 
-import com.gymvip.features.reporting.application.DashboardService;
-import com.gymvip.features.reporting.api.DashboardController;
-import com.gymvip.features.reporting.dto.DashboardMetricsResponse;
+import com.gymvip.service.DashboardService;
+import com.gymvip.controller.DashboardController;
+import com.gymvip.dto.DashboardMetricsResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;

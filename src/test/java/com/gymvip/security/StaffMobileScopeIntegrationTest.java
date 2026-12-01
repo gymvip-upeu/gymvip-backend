@@ -1,7 +1,7 @@
 package com.gymvip.security;
 
-import com.gymvip.features.memberships.application.MembershipPlanRequestService;
-import com.gymvip.features.orders.application.OrderScopeGuard;
+import com.gymvip.service.MembershipPlanRequestService;
+import com.gymvip.security.OrderScopeGuard;
 import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.ResourceNotFoundException;
 import org.junit.jupiter.api.*;
@@ -20,7 +20,7 @@ class StaffMobileScopeIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MembershipPlanRequestService requests;
     @Autowired OrderScopeGuard orders;
-    @Autowired com.gymvip.features.orders.application.SupplementOrderService supplementOrders;
+    @Autowired com.gymvip.service.SupplementOrderService supplementOrders;
     @Autowired jakarta.persistence.EntityManager entities;
     UUID organization=UUID.randomUUID(),a=UUID.randomUUID(),b=UUID.randomUUID();
     String member,operator;

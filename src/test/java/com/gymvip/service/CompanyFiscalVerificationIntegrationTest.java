@@ -1,9 +1,9 @@
 package com.gymvip.service;
 
 import com.gymvip.exception.ConflictException;
-import com.gymvip.features.organization.application.ApiPeruDevRucClient;
-import com.gymvip.features.organization.application.CompanyFiscalVerificationService;
-import com.gymvip.saas.repository.SaasPlatformRepository;
+import com.gymvip.integration.ApiPeruDevRucClient;
+import com.gymvip.service.CompanyFiscalVerificationService;
+import com.gymvip.repository.SaasPlatformRepository;
 import com.gymvip.security.TenantScopeResolver;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

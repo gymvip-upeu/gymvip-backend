@@ -1,7 +1,7 @@
 package com.gymvip.service;
 
-import com.gymvip.features.organization.application.CommercialChangeService;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.service.CommercialChangeService;
+import com.gymvip.service.AuditService;
 import com.gymvip.security.TenantScopeResolver;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

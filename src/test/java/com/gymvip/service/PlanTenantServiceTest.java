@@ -1,10 +1,10 @@
 package com.gymvip.service;
 
 import com.gymvip.entity.Plan;
-import com.gymvip.features.plans.application.impl.PlanServiceImpl;
-import com.gymvip.features.plans.dto.UpdatePlanRequest;
-import com.gymvip.features.plans.mapper.PlanMapper;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.service.PlanServiceImpl;
+import com.gymvip.dto.UpdatePlanRequest;
+import com.gymvip.mapper.PlanMapper;
+import com.gymvip.service.AuditService;
 import com.gymvip.repository.PlanRepository;
 import com.gymvip.repository.PlanVersionRepository;
 import org.junit.jupiter.api.Test;

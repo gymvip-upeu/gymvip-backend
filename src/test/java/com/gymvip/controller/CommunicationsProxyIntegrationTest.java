@@ -1,8 +1,8 @@
 package com.gymvip.controller;
 
-import com.gymvip.features.members.dto.RegisterClientRequest;
-import com.gymvip.features.communications.application.CommsServiceClient;
-import com.gymvip.features.members.application.MemberWorkspaceService;
+import com.gymvip.dto.RegisterClientRequest;
+import com.gymvip.integration.CommsServiceClient;
+import com.gymvip.service.MemberWorkspaceService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
-@WithMockUser(roles = "RECEPCION")
+@WithMockUser(username = "admin@vipcenterfit.pe", roles = "RECEPCION")
 class CommunicationsProxyIntegrationTest {
     private static final String PATH = "/api/v1/communications";
 
@@ -44,6 +44,9 @@ class CommunicationsProxyIntegrationTest {
                 "987654321", null);
         UUID client = members.register(new MemberWorkspaceService.Registration(profile, "", false),
                 "admin@vipcenterfit.pe").client().id();
+        // A dispatch fixture needs an assigned branch; unassigned members are not tenant history.
+        jdbc.update("UPDATE clients SET branch_id=? WHERE id=?",
+                com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID, client);
         for (String state : new String[]{"FALLIDO", "ENTREGADO"}) {
             jdbc.update("""
                     INSERT INTO sent_reminder_dispatches (

@@ -1,8 +1,8 @@
 package com.gymvip.service.payment;
 
-import com.gymvip.features.payments.application.CulqiClient;
-import com.gymvip.features.payments.application.MembershipFinancialService;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.integration.CulqiClient;
+import com.gymvip.service.MembershipFinancialService;
+import com.gymvip.service.AuditService;
 import com.gymvip.security.TenantScopeResolver;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;

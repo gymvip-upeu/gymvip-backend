@@ -1,9 +1,9 @@
 package com.gymvip.service;
 
 import com.gymvip.entity.Account;
-import com.gymvip.features.memberships.application.DirectoryMembershipService;
-import com.gymvip.features.memberships.application.MembershipPaymentLinkService;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.service.DirectoryMembershipService;
+import com.gymvip.service.MembershipPaymentLinkService;
+import com.gymvip.service.AuditService;
 import com.gymvip.security.TenantScopeResolver;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;

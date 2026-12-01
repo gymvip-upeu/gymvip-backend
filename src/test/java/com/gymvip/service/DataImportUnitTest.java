@@ -1,6 +1,6 @@
 package com.gymvip.service;
-import com.gymvip.features.reporting.application.DataImportTemplateService;
-import com.gymvip.features.reporting.application.DataImportPolicy;
+import com.gymvip.service.DataImportTemplateService;
+import com.gymvip.model.DataImportPolicy;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.ss.usermodel.CellType;
 import org.junit.jupiter.api.Test;
@@ -38,6 +38,15 @@ class DataImportUnitTest {
  @Test void emptyTemplateDoesNotInsertSyntheticPeople() throws Exception {
   try(var wb=WorkbookFactory.create(new ByteArrayInputStream(templates.generateWorkbook(DataImportTemplateService.TemplateVariant.EMPTY,new DataImportPolicy.Scope(false,true,org,null),context)))) {
    assertEquals(0,wb.getSheet("MIEMBROS").getLastRowNum());assertEquals(0,wb.getSheet("PERSONAL").getLastRowNum());
+  }
+ }
+ @Test void globalTemplateSuppliesDocumentTypesAndRequiresNoSelectedCompany() throws Exception {
+  try(var wb=WorkbookFactory.create(new ByteArrayInputStream(templates.generateWorkbook(DataImportTemplateService.TemplateVariant.EMPTY,new DataImportPolicy.Scope(true,true,null,null),context)))) {
+   var catalog=wb.getSheet("00_CATALOGOS");
+   assertNotNull(catalog);
+   assertTrue(java.util.stream.StreamSupport.stream(catalog.spliterator(),false)
+     .anyMatch(row->"DNI".equals(row.getCell(1).getStringCellValue())));
+   assertEquals("empresa-a",wb.getSheet("00_CONTEXTO").getRow(1).getCell(0).getStringCellValue());
   }
  }
 }

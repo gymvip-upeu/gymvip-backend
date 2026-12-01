@@ -2,8 +2,8 @@ package com.gymvip.service;
 
 import com.gymvip.entity.Account;
 import com.gymvip.exception.ResourceNotFoundException;
-import com.gymvip.features.support.application.SupportNoticeService;
-import com.gymvip.features.support.application.SupportTicketService;
+import com.gymvip.service.SupportNoticeService;
+import com.gymvip.service.SupportTicketService;
 import com.gymvip.security.TenantScopeResolver;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;

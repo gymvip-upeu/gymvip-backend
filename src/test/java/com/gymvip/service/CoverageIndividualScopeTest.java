@@ -1,7 +1,7 @@
 package com.gymvip.service;
 
 import com.gymvip.exception.ClientNotFoundException;
-import com.gymvip.features.memberships.application.CoverageService;
+import com.gymvip.service.CoverageService;
 import com.gymvip.repository.CoverageRepository;
 import com.gymvip.security.TenantScopeResolver.OperationalScope;
 import org.junit.jupiter.api.Test;

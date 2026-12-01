@@ -1,10 +1,10 @@
 package com.gymvip.service.payment;
 
-import com.gymvip.features.memberships.application.MembershipPaymentLinkService;
-import com.gymvip.features.payments.application.CulqiClient;
-import com.gymvip.features.payments.application.HttpCulqiClient;
+import com.gymvip.service.MembershipPaymentLinkService;
+import com.gymvip.integration.CulqiClient;
+import com.gymvip.integration.HttpCulqiClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.memberships.application.impl.MembershipServiceImpl;
+import com.gymvip.service.MembershipServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.client.RestClient;
@@ -23,7 +23,7 @@ class MembershipPaymentLinkServiceTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final MembershipPaymentLinkService service = new MembershipPaymentLinkService(
             jdbc, memberships, culqi, mapper, Clock.systemUTC(), transactions,
-            mock(com.gymvip.features.payments.application.MembershipFinancialService.class));
+            mock(com.gymvip.service.MembershipFinancialService.class));
 
     @Test void unconfiguredProviderNeverCreatesAPendingLink() {
         assertThrows(IllegalStateException.class, () -> service.create(null, "staff@gymvip.pe"));

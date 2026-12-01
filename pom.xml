@@ -196,4 +196,29 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>azure-pilot-image</id>
+            <build><plugins><plugin>
+                <groupId>com.google.cloud.tools</groupId>
+                <artifactId>jib-maven-plugin</artifactId>
+                <version>3.5.2</version>
+                <configuration>
+                    <from><image>eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70</image></from>
+                    <to><image>${env.GYMVIP_PILOT_IMAGE}</image><auth>
+                        <username>00000000-0000-0000-0000-000000000000</username>
+                        <password>${env.GYMVIP_ACR_ACCESS_TOKEN}</password>
+                    </auth></to>
+                    <container>
+                        <user>10001:10001</user>
+                        <mainClass>com.gymvip.GymVipApplication</mainClass>
+                        <jvmFlags><jvmFlag>-XX:MaxRAMPercentage=75.0</jvmFlag><jvmFlag>-XX:InitialRAMPercentage=25.0</jvmFlag><jvmFlag>-XX:+ExitOnOutOfMemoryError</jvmFlag><jvmFlag>-Duser.timezone=America/Lima</jvmFlag></jvmFlags>
+                        <environment><PORT>8080</PORT><SERVER_ADDRESS>0.0.0.0</SERVER_ADDRESS><SPRING_PROFILES_ACTIVE>prod</SPRING_PROFILES_ACTIVE><TZ>America/Lima</TZ></environment>
+                        <ports><port>8080</port></ports>
+                    </container>
+                    <allowInsecureRegistries>false</allowInsecureRegistries>
+                </configuration>
+            </plugin></plugins></build>
+        </profile>
+    </profiles>
 </project>

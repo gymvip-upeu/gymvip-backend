@@ -21,7 +21,7 @@ class TechnicalDiagnosticsSecurityTest {
     @ValueSource(strings={"ADMIN","ADMIN_EMPRESA","GERENTE","GERENTE_GENERAL","GERENTE_SEDE","RECEPCION","AUDITOR",
             "AUDITOR_EMPRESA","SOPORTE_PLATAFORMA","CONTADOR","RECURSOS_HUMANOS","ENTRENADOR","CLIENTE"})
     void otherRolesCannotCallTechnicalEndpointsEvenWithOldIntegrationAuthority(String role) throws Exception {
-        for (String path:new String[]{"/api/v1/system/status","/system/status","/api/v1/channels/status"}) {
+        for (String path:new String[]{"/api/v1/system/status","/system/status","/api/v1/channels/status","/api/v1/system/integrations"}) {
             mvc.perform(get(path).with(user("security@example.test").authorities(
                     new SimpleGrantedAuthority("ROLE_"+role),new SimpleGrantedAuthority("integrations.read"),
                     new SimpleGrantedAuthority("facilities.update_status")))).andExpect(status().isForbidden());
@@ -30,6 +30,7 @@ class TechnicalDiagnosticsSecurityTest {
 
     @Test void superAdminReadsSystemStatusAndPublicLivenessRemainsAvailable() throws Exception {
         mvc.perform(get("/api/v1/system/status").with(user("platform@example.test").roles("SUPER_ADMIN"))).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/system/integrations").with(user("platform@example.test").roles("SUPER_ADMIN"))).andExpect(status().isOk());
         mvc.perform(get("/api/v1/health/liveness")).andExpect(status().isOk());
     }
 }

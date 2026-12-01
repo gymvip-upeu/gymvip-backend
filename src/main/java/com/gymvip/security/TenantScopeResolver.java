@@ -1,8 +1,8 @@
 package com.gymvip.security;
 
 import com.gymvip.entity.Account;
-import com.gymvip.enterprise.BranchEntity;
-import com.gymvip.enterprise.BranchRepository;
+import com.gymvip.entity.BranchEntity;
+import com.gymvip.repository.BranchRepository;
 import com.gymvip.repository.AccountRepository;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;

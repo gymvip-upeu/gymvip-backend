@@ -1,14 +1,14 @@
 package com.gymvip.security;
 
 import com.gymvip.entity.Account;
-import com.gymvip.enterprise.BranchEntity;
-import com.gymvip.enterprise.BranchRepository;
+import com.gymvip.entity.BranchEntity;
+import com.gymvip.repository.BranchRepository;
 import com.gymvip.repository.AccountRepository;
-import com.gymvip.features.organization.api.FacilityController;
-import com.gymvip.features.communications.api.AnnouncementController;
-import com.gymvip.features.reporting.api.ReportController;
-import com.gymvip.features.reporting.application.ReportService;
-import com.gymvip.features.reporting.application.AuditService;
+import com.gymvip.controller.FacilityController;
+import com.gymvip.controller.AnnouncementController;
+import com.gymvip.controller.ReportController;
+import com.gymvip.service.ReportService;
+import com.gymvip.service.AuditService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;

@@ -1,16 +1,16 @@
 package com.gymvip.security;
 
-import com.gymvip.features.auth.api.AccountSecurityController;
-import com.gymvip.features.auth.dto.LoginRequest;
-import com.gymvip.features.identity.dto.UpdateStaffRoleRequest;
-import com.gymvip.features.auth.dto.AuthResponse;
+import com.gymvip.controller.AccountSecurityController;
+import com.gymvip.dto.LoginRequest;
+import com.gymvip.dto.UpdateStaffRoleRequest;
+import com.gymvip.dto.AuthResponse;
 import com.gymvip.entity.Account;
 import com.gymvip.exception.InvalidCredentialsException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.SessionRepository;
-import com.gymvip.features.identity.application.AccountService;
-import com.gymvip.features.reporting.application.AuditService;
-import com.gymvip.features.auth.application.impl.AuthServiceImpl;
+import com.gymvip.service.AccountService;
+import com.gymvip.service.AuditService;
+import com.gymvip.service.AuthServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -123,16 +123,16 @@ class MfaAndPrivilegedSecurityTest {
     @Test
     void tenantScopeResolverBlocksCrossOrganizationAndCrossBranchAccess() {
         AccountRepository accountRepo = mock(AccountRepository.class);
-        var branchRepo = mock(com.gymvip.enterprise.BranchRepository.class);
+        var branchRepo = mock(com.gymvip.repository.BranchRepository.class);
         TenantScopeResolver resolver = new TenantScopeResolver(accountRepo, branchRepo);
 
         UUID org1 = UUID.randomUUID();
         UUID org2 = UUID.randomUUID();
         UUID branch1 = UUID.randomUUID();
         UUID branch2 = UUID.randomUUID();
-        var first = new com.gymvip.enterprise.BranchEntity();
+        var first = new com.gymvip.entity.BranchEntity();
         first.setOrganizationId(org1);
-        var second = new com.gymvip.enterprise.BranchEntity();
+        var second = new com.gymvip.entity.BranchEntity();
         second.setOrganizationId(org2);
         when(branchRepo.findById(branch1)).thenReturn(java.util.Optional.of(first));
         when(branchRepo.findById(branch2)).thenReturn(java.util.Optional.of(second));

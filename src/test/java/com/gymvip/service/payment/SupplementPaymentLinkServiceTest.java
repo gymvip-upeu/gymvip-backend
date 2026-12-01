@@ -1,9 +1,9 @@
 package com.gymvip.service.payment;
 
-import com.gymvip.features.orders.application.SupplementPaymentLinkService;
-import com.gymvip.features.payments.application.CulqiClient;
+import com.gymvip.service.SupplementPaymentLinkService;
+import com.gymvip.integration.CulqiClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.orders.application.SupplementOrderService;
+import com.gymvip.service.SupplementOrderService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;

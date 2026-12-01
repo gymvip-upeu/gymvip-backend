@@ -3,12 +3,12 @@ package com.gymvip.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.ResourceNotFoundException;
-import com.gymvip.features.memberships.application.DirectoryMembershipService;
-import com.gymvip.features.memberships.application.MembershipPaymentLinkService;
-import com.gymvip.features.payments.application.CommissionCollectionService;
-import com.gymvip.features.payments.application.CulqiClient;
-import com.gymvip.features.payments.application.MembershipFinancialService;
-import com.gymvip.saas.repository.SaasPlatformRepository;
+import com.gymvip.service.DirectoryMembershipService;
+import com.gymvip.service.MembershipPaymentLinkService;
+import com.gymvip.service.CommissionCollectionService;
+import com.gymvip.integration.CulqiClient;
+import com.gymvip.service.MembershipFinancialService;
+import com.gymvip.repository.SaasPlatformRepository;
 import com.gymvip.security.TenantScopeResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +31,7 @@ import static org.mockito.Mockito.*;
 class DirectoryPurchaseAndCollectionIntegrationTest {
     @Autowired DirectoryMembershipService directory;
     @Autowired MembershipPaymentLinkService links;
-    @Autowired com.gymvip.features.memberships.application.MembershipService memberships;
+    @Autowired com.gymvip.service.MembershipService memberships;
     @Autowired MembershipFinancialService financials;
     @Autowired CommissionCollectionService collections;
     @Autowired SaasPlatformRepository platform;
@@ -139,9 +139,9 @@ class DirectoryPurchaseAndCollectionIntegrationTest {
         String cashMember=account("CLIENTE",false);
         UUID account=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,cashMember),client=UUID.randomUUID();
         jdbc.update("INSERT INTO clients(id,first_name,last_name,birth_date,email,account_id,branch_id) VALUES (?,'Socio','Efectivo','1990-01-01',?,?,?)",client,cashMember,account,branch);
-        var operation=com.gymvip.features.memberships.dto.MembershipQuoteRequest.Operation.ENROLL;
-        var quote=memberships.quote(new com.gymvip.features.memberships.dto.MembershipQuoteRequest(client,plan,operation));
-        var sale=memberships.sell(new com.gymvip.features.memberships.dto.MembershipSaleRequest(client,plan,operation,
+        var operation=com.gymvip.dto.MembershipQuoteRequest.Operation.ENROLL;
+        var quote=memberships.quote(new com.gymvip.dto.MembershipQuoteRequest(client,plan,operation));
+        var sale=memberships.sell(new com.gymvip.dto.MembershipSaleRequest(client,plan,operation,
                 quote.fingerprint(),quote.pricePen(),"EFECTIVO","Recibo de prueba"),"cash_"+UUID.randomUUID(),operator);
         String reason="Devolución verificada en caja",reference="EFECTIVO-DEV-0001";
         var first=financials.refundCash(operator,sale.paymentId(),UUID.randomUUID(),new BigDecimal("10.00"),reason,reference);

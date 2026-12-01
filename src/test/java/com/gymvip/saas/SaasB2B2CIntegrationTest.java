@@ -2,11 +2,11 @@ package com.gymvip.saas;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.gymvip.features.auth.dto.LoginRequest;
+import com.gymvip.dto.LoginRequest;
 import com.gymvip.entity.Account;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.security.TotpService;
-import com.gymvip.features.auth.application.AuthService;
+import com.gymvip.service.AuthService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

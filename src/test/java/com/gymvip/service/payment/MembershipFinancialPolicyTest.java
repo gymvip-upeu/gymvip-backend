@@ -1,8 +1,8 @@
 package com.gymvip.service.payment;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymvip.exception.ConflictException;
-import com.gymvip.features.payments.application.MembershipFinancialService;
-import com.gymvip.features.organization.application.CommercialChangeService;
+import com.gymvip.service.MembershipFinancialService;
+import com.gymvip.service.CommercialChangeService;
 import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -11,12 +11,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class MembershipFinancialPolicyTest {
     @Test void collectionRequiresRealEvidenceAndRejectsFutureDates() {
         var now=Instant.parse("2026-11-29T00:00:00Z");
-        assertThrows(IllegalArgumentException.class,()->com.gymvip.features.payments.application.CommissionCollectionService.validate(
-            new com.gymvip.features.payments.application.CommissionCollectionService.Evidence(UUID.randomUUID(),BigDecimal.TEN,"ref",now,null),now));
-        assertThrows(IllegalArgumentException.class,()->com.gymvip.features.payments.application.CommissionCollectionService.validate(
-            new com.gymvip.features.payments.application.CommissionCollectionService.Evidence(UUID.randomUUID(),BigDecimal.TEN,"bank-12345",now.plusSeconds(1),null),now));
-        assertDoesNotThrow(()->com.gymvip.features.payments.application.CommissionCollectionService.validate(
-            new com.gymvip.features.payments.application.CommissionCollectionService.Evidence(UUID.randomUUID(),BigDecimal.TEN,"bank-12345",now,null),now));
+        assertThrows(IllegalArgumentException.class,()->com.gymvip.service.CommissionCollectionService.validate(
+            new com.gymvip.service.CommissionCollectionService.Evidence(UUID.randomUUID(),BigDecimal.TEN,"ref",now,null),now));
+        assertThrows(IllegalArgumentException.class,()->com.gymvip.service.CommissionCollectionService.validate(
+            new com.gymvip.service.CommissionCollectionService.Evidence(UUID.randomUUID(),BigDecimal.TEN,"bank-12345",now.plusSeconds(1),null),now));
+        assertDoesNotThrow(()->com.gymvip.service.CommissionCollectionService.validate(
+            new com.gymvip.service.CommissionCollectionService.Evidence(UUID.randomUUID(),BigDecimal.TEN,"bank-12345",now,null),now));
     }
     @Test void commissionUsesAmountAfterDiscountAndKeepsGatewaySeparate() {
         var result=MembershipFinancialService.calculate(new BigDecimal("100.00"),new BigDecimal("80.00"),new BigDecimal("0.03"),new BigDecimal("2.50"));
