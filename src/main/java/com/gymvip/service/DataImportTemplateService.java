@@ -6,6 +6,8 @@ import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 import java.io.*;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 
 @Service
@@ -24,41 +26,59 @@ public class DataImportTemplateService {
         COLUMNS=Collections.unmodifiableMap(columns);
     }
     public byte[] generateWorkbook(TemplateVariant variant,DataImportPolicy.Scope scope,List<Map<String,Object>> context) {
+        return generateWorkbook(variant,scope,context,List.of());
+    }
+    public byte[] generateWorkbook(TemplateVariant variant,DataImportPolicy.Scope scope,List<Map<String,Object>> context,List<String> roles) {
         try(var workbook=new XSSFWorkbook();var out=new ByteArrayOutputStream()) {
             var header=workbook.createCellStyle();var font=workbook.createFont();font.setBold(true);font.setColor(IndexedColors.WHITE.getIndex());header.setFont(font);header.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());header.setFillPattern(FillPatternType.SOLID_FOREGROUND);
             var text=workbook.createCellStyle();text.setDataFormat(workbook.createDataFormat().getFormat("@"));
             var instructions=workbook.createSheet("00_INSTRUCCIONES");
-            String[] help={"GYM VIP - Importacion jerarquica XLSX", "Solo creacion: no reemplaza registros existentes. Validar y confirmar son pasos separados.",
-                "Todas las filas deben usar empresa_codigo y, cuando corresponda, sede_codigo del contexto autorizado.",
-                "EMPRESAS nuevas: quedan PENDIENTE_APROBACION. No se activan ni se inventa aceptacion legal. Tramite de afiliacion independiente.",
-                "No importe hijos de una empresa pendiente. Termine primero su aprobacion y descargue el contexto actualizado.",
-                "PERSONAL: roles delegables, sin administradores de empresa/plataforma. Invitacion de activacion, nunca contrasenas en el Excel.",
+            String[] help={"GYM VIP - Alcance "+scope.kind(), "Solo creacion: los registros existentes se conservan. Validar y confirmar son pasos separados.",
+                "Usa los códigos de 00_CONTEXTO. El servidor determina qué empresas y sedes están autorizadas.",
+                "GLOBAL: declara nuevos códigos de empresa en EMPRESAS y úsalos en sus registros dependientes.",
+                "Las empresas nuevas y sus dependientes esperan la aprobación por afiliación. Guarda el archivo para continuar.",
+                "PERSONAL: elige un rol de 00_CATALOGOS. La activación se gestiona de forma individual.",
                 "MIEMBROS: mayores de 18; documento en TEXTO. Se registra ficha presencial sin inventar consentimiento ni habilitar cuenta de app.",
-                "CLASES: requieren entrenador ACTIVO de esa sede. Importe personal, active invitaciones y despues importe clases.",
+                "CLASES: requieren entrenador ACTIVO de esa sede. Si está pendiente, revalida después de activarlo.",
                 "PLANES y PERFIL_COMERCIAL son de empresa; un responsable de sede no puede modificarlos.",
                 "PERFIL_COMERCIAL se crea BORRADOR. servicios_json: [{\"title\":\"Yoga\",\"description\":\"Clase guiada\",\"imageUrl\":\"\",\"videoUrl\":\"\"}]. fotos_json: [\"https://...\"].",
                 "horarios_json: {\"monday\":\"06:00 - 12:00 | 14:00 - 22:00\",\"sunday\":\"Cerrado\"}. Fecha YYYY-MM-DD; inicio clase YYYY-MM-DDTHH:mm (Lima).",
                 "Solo .xlsx, maximo 5 MB / 2000 filas. No formulas, macros ni columnas desconocidas. Corrija errores o excluya filas y vuelva a validar.",
-                "La confirmacion revalida archivo, ambito y dependencias. Se aplica todo el lote o nada. Las filas existentes se omiten.",
+                "La confirmacion vuelve a validar. El historial identifica las unidades de empresa creadas, omitidas, pendientes o rechazadas.",
+                "Para continuar, vuelve a cargar el mismo archivo con las exclusiones registradas en el historial.",
                 "DEMO y EXAMPLE son ejemplos sinteticos para adaptar; no representan empresas, personas ni aprobaciones reales."};
             for(int i=0;i<help.length;i++) instructions.createRow(i).createCell(0).setCellValue(help[i]);instructions.setColumnWidth(0,24000);
             var ctx=workbook.createSheet("00_CONTEXTO");write(ctx,0,List.of("empresa_codigo","empresa","sede_codigo","sede"),header);
             int position=1;for(var item:context) write(ctx,position++,List.of(Objects.toString(item.get("empresa_codigo"),""),Objects.toString(item.get("empresa"),""),Objects.toString(item.get("sede_codigo"),""),Objects.toString(item.get("sede"),"")),null);
-            String company=context.isEmpty()?"empresa_aprobada":Objects.toString(context.getFirst().get("empresa_codigo"),"");
-            String branch=context.isEmpty()?"sede_existente":Objects.toString(context.getFirst().get("sede_codigo"),"");
+            var codes=workbook.createSheet("00_CATALOGOS");
+            write(codes,0,List.of("tipo","codigo","detalle"),header);
+            write(codes,1,List.of("DOCUMENTO","DNI","PE: 8 dígitos, usa texto para conservar ceros"),null);
+            write(codes,2,List.of("DOCUMENTO","CARNET_EXTRANJERIA","También se acepta el alias CE"),null);
+            write(codes,3,List.of("DOCUMENTO","PASAPORTE","Usa texto"),null);
+            write(codes,4,List.of("FORMATO","YYYY-MM-DD","Fecha de nacimiento"),null);
+            write(codes,5,List.of("FORMATO","YYYY-MM-DDTHH:mm","Inicio de clase en Lima"),null);
+            write(codes,6,List.of("EJEMPLO","00000001","Documento sintético de ejemplo"),null);
+            int roleRow=7;
+            for(String role:roles) write(codes,roleRow++,List.of("ROL",role,"Delegable por la cuenta que descargó esta plantilla"),null);
+            boolean global=scope.kind()==DataImportPolicy.Kind.GLOBAL_MULTIEMPRESA;
+            String company=global||context.isEmpty()?"empresa-sintetica":Objects.toString(context.getFirst().get("empresa_codigo"),"");
+            String authorizedBranch=global||context.isEmpty()?"":Objects.toString(context.getFirst().get("sede_codigo"),"");
+            String branch=authorizedBranch.isBlank()?"sede-sintetica":authorizedBranch;
+            String trainer=global?"entrenador@example.invalid":"entrenador-activo@example.invalid";
+            String exampleStart=LocalDate.now(ZoneId.of("America/Lima")).plusMonths(1)+"T18:00";
             for(var definition:COLUMNS.entrySet()) {
-                String name=definition.getKey();if(name.equals("EMPRESAS")&&!scope.platform())continue;
+                String name=definition.getKey();if(name.equals("EMPRESAS")&&scope.kind()!=DataImportPolicy.Kind.GLOBAL_MULTIEMPRESA)continue;
                 if(Set.of("SEDES","PLANES","PERFIL_COMERCIAL").contains(name)&&!scope.companyWide())continue;
                 var sheet=workbook.createSheet(name);write(sheet,0,definition.getValue(),header);sheet.createFreezePane(0,1);
                 for(int column=0;column<definition.getValue().size();column++){sheet.setColumnWidth(column,6200);sheet.setDefaultColumnStyle(column,text);}
                 if(variant!=TemplateVariant.EMPTY) {
                     List<String> example=switch(name) {
-                        case "EMPRESAS"->List.of(company,"Empresa existente o solicitud por revisar","20123456789","contacto@example.invalid");
-                        case "SEDES"->List.of(company,"nueva-sede","Nueva sede","Lima","Centro","Completar direccion real","", "80");
+                        case "EMPRESAS"->List.of(company,"Ejemplo sintético de empresa","99000000001","contacto@example.invalid");
+                        case "SEDES"->List.of(company,authorizedBranch.isBlank()?branch:"nueva-sede","Nueva sede","Lima","Centro","Completar direccion real","", "80");
                         case "PERSONAL"->List.of(company,branch,"entrenador@example.invalid","Nombre","Apellido","ENTRENADOR","");
                         case "MIEMBROS"->List.of(company,branch,"Nombre","Apellido","PE","DNI","00000001","1990-01-01","","");
                         case "PLANES"->List.of(company,"Plan de ejemplo","Adaptar antes de importar","30","100.00","","Revisar condiciones");
-                        case "CLASES"->List.of(company,branch,"Clase de ejemplo","FUNCIONAL","entrenador-activo@example.invalid","2027-01-15T18:00","60","20");
+                        case "CLASES"->List.of(company,branch,"Clase de ejemplo","FUNCIONAL",trainer,exampleStart,"60","20");
                         default->List.of(company,"gym-ejemplo","Nombre del gimnasio","Propuesta de valor","Descripcion para revisar","[]","{}","[]","Referencia real de ubicacion","","","");
                     };write(sheet,1,example,text);
                 }

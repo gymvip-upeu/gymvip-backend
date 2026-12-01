@@ -16,29 +16,43 @@ public class DataImportController {
     private final DataImportService imports;
     public DataImportController(DataImportService imports) { this.imports=imports; }
 
+    @GetMapping("/scopes")
+    public ImportScopes scopes(Authentication auth) {
+        return imports.getImportScopes(auth.getName());
+    }
+
     @GetMapping("/templates/{type}")
     public ResponseEntity<byte[]> template(@PathVariable String type, Authentication auth,
-            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId,
+            @RequestParam(required=false) String scope) {
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=GYMVIP_Importacion.xlsx")
+            .cacheControl(CacheControl.noStore())
             .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
-            .body(imports.getTemplate(type,auth.getName(),organizationId,branchId));
+            .body(imports.getTemplate(type,auth.getName(),organizationId,branchId,scope));
     }
     @PostMapping(value="/preview",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     public DataImportPreviewResponse preview(@RequestParam("file") MultipartFile file, Authentication auth,
             @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId,
-            @RequestParam(required=false) String decisions) {
-        return imports.previewImport(file,auth.getName(),organizationId,branchId,decisions);
+            @RequestParam(required=false) String decisions,@RequestParam(required=false) String scope) {
+        return imports.previewImport(file,auth.getName(),organizationId,branchId,decisions,scope);
     }
     @PostMapping(value="/confirm",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     public DataImportResultResponse confirm(@RequestParam("file") MultipartFile file, Authentication auth,
             @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId,
             @RequestParam(defaultValue="CREATE_ONLY") String mode,@RequestParam(required=false) String decisions,
-            @RequestParam String previewHash,@RequestParam(defaultValue="false") boolean sendInvitations) {
-        return imports.confirmImport(file,auth.getName(),organizationId,branchId,mode,decisions,previewHash,sendInvitations);
+            @RequestParam String previewHash,@RequestParam(defaultValue="false") boolean sendInvitations,
+            @RequestParam(required=false) String scope) {
+        return imports.confirmImport(file,auth.getName(),organizationId,branchId,mode,decisions,previewHash,sendInvitations,scope);
     }
     @GetMapping("/history")
     public List<ImportHistoryItem> history(Authentication auth,@RequestParam(required=false) UUID organizationId,
-            @RequestParam(required=false) UUID branchId) {
-        return imports.getImportHistory(auth.getName(),organizationId,branchId);
+            @RequestParam(required=false) UUID branchId,@RequestParam(required=false) String scope) {
+        return imports.getImportHistory(auth.getName(),organizationId,branchId,scope);
+    }
+    @GetMapping("/history/{batchId}")
+    public ImportHistoryDetail detail(@PathVariable UUID batchId, Authentication auth,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId,
+            @RequestParam(required=false) String scope) {
+        return imports.getImportHistoryDetail(auth.getName(),organizationId,branchId,scope,batchId);
     }
 }
