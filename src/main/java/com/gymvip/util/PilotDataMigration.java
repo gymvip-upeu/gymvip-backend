@@ -15,7 +15,7 @@ public final class PilotDataMigration {
     private static final ObjectMapper JSON=new ObjectMapper()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
-    private static final Set<String> EXCLUDED=Set.of("flyway_schema_history","sessions","password_reset_tokens",
+    private static final Set<String> EXCLUDED=Set.of("flyway_schema_history","sessions","password_reset_tokens","audit_events",
             "member_signup_challenges","account_email_changes","member_access_invitations",
             "company_activation_invitations","attendance_terminal_challenges","member_dynamic_qr_tokens",
             "member_device_tokens","notification_outbox","sent_reminder_dispatches","evaluated_reminder_cuts",
@@ -62,16 +62,34 @@ public final class PilotDataMigration {
         }
         return ordered;
     }
+    public static String reviewValue(String table,String field,Object value){
+        if(value==null)return "—";
+        if(field.matches(".*(password|secret|token|recovery|hash).*"))return "[PROTEGIDO]";
+        String text=value.toString();
+        if(field.contains("email")||field.contains("correo"))return text.isEmpty()?"":text.substring(0,1)+"***@***";
+        if(field.contains("phone")||field.equals("document_number"))return text.length()>4?"****"+text.substring(text.length()-4):"[PROTEGIDO]";
+        if(value instanceof Number||value instanceof Boolean)return text;
+        if(field.equals("id")||field.endsWith("_id"))return "ref:"+text.substring(0,Math.min(8,text.length()));
+        if(field.endsWith("_at")||field.endsWith("_date")||Set.of("code","name","title","status","role_id","publish_status","country_code","document_type","member_code").contains(field))return text.substring(0,Math.min(300,text.length()));
+        if(table.equals("organization_commercial_profiles")&&Set.of("headline","tagline","about_text","slug").contains(field))return text.substring(0,Math.min(1500,text.length()));
+        if(value instanceof Map<?,?> map&&map.containsKey("sha256"))return "[binario: "+map.get("length")+" bytes]";
+        return "[texto: "+text.length()+" caracteres]";
+    }
     static String q(String name){if(!name.matches("[a-z][a-z0-9_]*"))throw new IllegalArgumentException("UNSAFE_IDENTIFIER");return '"'+name+'"';}
     public record Fk(String column,String parent,String parentColumn){}
     public record Table(String name,List<String> columns,List<String> pk,List<List<String>> unique,List<Fk> fks){}
     public record Plan(String fingerprint,long changedRows,int remappedIdentities,Map<String,Integer> sourceCounts,
                        Map<String,Table> tables,Map<String,List<Map<String,Object>>> rows,
-                       Map<String,List<Map<String,Object>>> sourceRows){}
+                       Map<String,List<Map<String,Object>>> sourceRows,Map<String,Integer> targetCounts,
+                       List<Map<String,String>> differences){}
 
     public static final class Engine {
         private final Connection source,target;
         private final String ss,ts;
+        private int legacyAuditArchived;
+        private final Map<String,Integer> insertedCounts=new TreeMap<>();
+        public int legacyAuditArchived(){return legacyAuditArchived;}
+        public Map<String,Integer> insertedCounts(){return Map.copyOf(insertedCounts);}
         public Engine(Connection source,Connection target,String sourceSchema,String targetSchema){
             this.source=source;this.target=target;this.ss=sourceSchema;this.ts=targetSchema;q(ss);q(ts);
         }
@@ -136,7 +154,7 @@ public final class PilotDataMigration {
                 var parents=new HashSet<String>();for(var f:t.fks)parents.add(f.parent);deps.put(t.name,parents);
             }
             var aliases=new HashMap<String,Map<String,String>>();aliases.put("accounts",accountAliases(inputs.getOrDefault("accounts",List.of()),current.getOrDefault("accounts",List.of())));
-            var transformed=new LinkedHashMap<String,List<Map<String,Object>>>();long changes=0;int mapped=0;
+            var transformed=new LinkedHashMap<String,List<Map<String,Object>>>();var differences=new ArrayList<Map<String,String>>();long changes=0;int mapped=0;
             for(String name:orderTables(deps)){
                 Table t=tables.get(name);var rows=new ArrayList<Map<String,Object>>();
                 Map<String,String> own=aliases.computeIfAbsent(name,k->new HashMap<>());
@@ -149,6 +167,7 @@ public final class PilotDataMigration {
                     if(t.pk.equals(List.of("id"))){
                         Object originalId=original.get("id");Object resolved=own.containsKey(originalId.toString())?own.get(originalId.toString()):originalId;
                         for(var existing:current.get(name))for(var keys:t.unique)if(!keys.equals(t.pk)&&sameKey(row,existing,keys,name.equals("accounts"))){
+                            if(name.equals("documents")&&!Objects.equals(row.get("client_id"),existing.get("client_id")))throw new IllegalStateException("DOCUMENT_OWNER_COLLISION");
                             Object candidate=existing.get("id");
                             if(!resolved.equals(originalId)&&!resolved.equals(candidate))throw new IllegalStateException("AMBIGUOUS_IDENTITY");resolved=candidate;
                         }
@@ -157,7 +176,12 @@ public final class PilotDataMigration {
                     }
                     List<String> key=t.pk.isEmpty()?new ArrayList<>(row.keySet()):t.pk;
                     var existing=current.get(name).stream().filter(x->sameKey(row,x,key,false)).findFirst();
+                    if(name.equals("documents")&&existing.isPresent()&&!Objects.equals(row.get("client_id"),existing.get().get("client_id")))throw new IllegalStateException("DOCUMENT_OWNER_COLLISION");
                     if(existing.isEmpty()||row.entrySet().stream().anyMatch(e->!Objects.equals(e.getValue(),existing.get().get(e.getKey()))))changes++;
+                    if(existing.isPresent())for(var cell:row.entrySet())if(!Objects.equals(cell.getValue(),existing.get().get(cell.getKey()))){
+                        String record=key.stream().map(k->reviewValue(name,k,row.get(k))).reduce((a,b)->a+" / "+b).orElse("");
+                        differences.add(Map.of("table",name,"record",record,"field",cell.getKey(),"source",reviewValue(name,cell.getKey(),cell.getValue()),"target",reviewValue(name,cell.getKey(),existing.get().get(cell.getKey()))));
+                    }
                     rows.add(row);
                 }
                 mapped+=own.size();transformed.put(name,rows);
@@ -168,9 +192,13 @@ public final class PilotDataMigration {
                 Collections.sort(encoded);for(String row:encoded)digest.update(row.getBytes(StandardCharsets.UTF_8));
             }
             var counts=new TreeMap<String,Integer>();inputs.forEach((k,v)->counts.put(k,v.size()));
-            return new Plan(HexFormat.of().formatHex(digest.digest()),changes,mapped,counts,tables,transformed,inputs);
+            var targetCounts=new TreeMap<String,Integer>();current.forEach((k,v)->targetCounts.put(k,v.size()));
+            return new Plan(HexFormat.of().formatHex(digest.digest()),changes,mapped,counts,tables,transformed,inputs,targetCounts,differences);
         }
         public String apply(String expected)throws Exception{
+            return apply(expected,false);
+        }
+        public String apply(String expected,boolean preserveAzure)throws Exception{
             if(target.getAutoCommit())throw new IllegalStateException("TARGET_TRANSACTION_REQUIRED");
             // Lock before re-reading the snapshot. Never apply a stale preview.
             try(var s=target.createStatement()){
@@ -181,9 +209,23 @@ public final class PilotDataMigration {
             }
             Plan plan=plan();if(!plan.fingerprint.equals(expected))throw new IllegalStateException("STALE_MIGRATION_PREVIEW");
             if(plan.changedRows==0)return "NO_CHANGES";
+            if(preserveAzure){
+                boolean additions=false;
+                var existingAccounts=plan.tables.containsKey("accounts")?read(target,ts,"accounts"):List.<Map<String,Object>>of();
+                for(var item:plan.rows.entrySet()){
+                    Table t=plan.tables.get(item.getKey());var current=read(target,ts,t.name);
+                    for(var row:item.getValue()){
+                        if(current.stream().anyMatch(r->sameKey(row,r,t.pk,false)))continue;
+                        if(Set.of("account_roles","account_branch_assignments","staff_profiles").contains(t.name)
+                                &&existingAccounts.stream().anyMatch(r->Objects.equals(r.get("id"),row.get("account_id"))))continue;
+                        additions=true;
+                    }
+                }
+                if(!additions)return "NO_CHANGES";
+            }
             // This command is a one-time cutover from seed-only Azure, not an unrestricted overwrite tool.
-            for(String table:List.of("clients","memberships","payment_records"))if(names(target,ts).contains(table)){
-                try(var s=target.createStatement();var r=s.executeQuery("SELECT count(*) FROM "+q(ts)+"."+q(table))){r.next();if(r.getLong(1)!=0)throw new IllegalStateException("DESTINATION_HAS_BUSINESS_DATA");}
+            for(String table:List.of("clients","memberships","payment_records"))if(!preserveAzure&&names(target,ts).contains(table)){
+                try(var s=target.createStatement();var r=s.executeQuery("SELECT count(*) FROM "+q(ts)+"."+q(table))){r.next();if(r.getLong(1)!=0)throw new IllegalStateException("DESTINATION_HAS_BUSINESS_DATA_"+table.toUpperCase(Locale.ROOT));}
             }
             String backup="gymvip_migration_backup_"+UUID.randomUUID().toString().replace("-","");
             try(var s=target.createStatement()){
@@ -193,17 +235,26 @@ public final class PilotDataMigration {
                     s.execute("REVOKE ALL ON TABLE "+q(backup)+"."+q(name)+" FROM PUBLIC");
                 }
             }
+            var baseline=new LinkedHashMap<String,List<Map<String,Object>>>();
+            for(String table:plan.tables.keySet())baseline.put(table,read(target,ts,table));
+            var verification=new LinkedHashMap<String,List<Map<String,Object>>>();
             for(var e:plan.rows.entrySet()){
                 Table t=plan.tables.get(e.getKey());
+                var expectedRows=new ArrayList<Map<String,Object>>();verification.put(t.name,expectedRows);
                 Set<String> binary=binaryColumns(t.name);int rowIndex=0;
                 for(var row:e.getValue()){
                     var original=plan.sourceRows.get(t.name).get(rowIndex++);
+                    var existing=baseline.get(t.name).stream().filter(r->sameKey(row,r,t.pk,false)).findFirst();
+                    if(preserveAzure&&existing.isPresent()){expectedRows.add(existing.get());continue;}
+                    if(preserveAzure&&Set.of("account_roles","account_branch_assignments","staff_profiles").contains(t.name)
+                            &&baseline.getOrDefault("accounts",List.of()).stream().anyMatch(r->Objects.equals(r.get("id"),row.get("account_id"))))continue;
+                    expectedRows.add(row);
                     var cols=new ArrayList<>(row.keySet());String columns=String.join(",",cols.stream().map(PilotDataMigration::q).toList());
                     String projection=String.join(",",cols.stream().map(k->binary.contains(k)?"?":q(k)).toList());
                     String sql="INSERT INTO "+q(ts)+"."+q(t.name)+" ("+columns+") SELECT "+projection+" FROM json_populate_record(NULL::"+q(ts)+"."+q(t.name)+",CAST(? AS json))";
                     if(t.pk.isEmpty())throw new IllegalStateException("PRIMARY_KEY_REQUIRED");
                     var updates=cols.stream().filter(k->!t.pk.contains(k)).map(k->q(k)+"=EXCLUDED."+q(k)).toList();
-                    sql+=" ON CONFLICT ("+String.join(",",t.pk.stream().map(PilotDataMigration::q).toList())+") "+(updates.isEmpty()?"DO NOTHING":"DO UPDATE SET "+String.join(",",updates));
+                    sql+=" ON CONFLICT ("+String.join(",",t.pk.stream().map(PilotDataMigration::q).toList())+") "+(preserveAzure||updates.isEmpty()?"DO NOTHING":"DO UPDATE SET "+String.join(",",updates));
                     var payload=new LinkedHashMap<>(row);binary.forEach(payload::remove);
                     try(var p=target.prepareStatement(sql)){
                         if(binary.isEmpty()){p.setString(1,JSON.writeValueAsString(payload));p.executeUpdate();}
@@ -228,17 +279,43 @@ public final class PilotDataMigration {
                             }
                         }
                     }
+                    insertedCounts.merge(t.name,1,Integer::sum);
                 }
             }
             // Verify every transferred value before commit, including password/MFA hashes, exact money and FK values.
-            for(var e:plan.rows.entrySet()){
+            for(var e:verification.entrySet()){
                 Table t=plan.tables.get(e.getKey());var actual=read(target,ts,e.getKey());
                 for(var expectedRow:e.getValue()){
                     var found=actual.stream().filter(r->sameKey(expectedRow,r,t.pk,false)).findFirst().orElseThrow(()->new IllegalStateException("MISSING_MIGRATED_ROW"));
                     if(expectedRow.entrySet().stream().anyMatch(x->!Objects.equals(x.getValue(),found.get(x.getKey()))))throw new IllegalStateException("MIGRATED_VALUE_MISMATCH");
                 }
+                if(preserveAzure)for(var before:baseline.get(e.getKey())){
+                    var after=actual.stream().filter(r->sameKey(before,r,t.pk,false)).findFirst().orElseThrow(()->new IllegalStateException("AZURE_ROW_REMOVED"));
+                    if(!before.equals(after))throw new IllegalStateException("AZURE_ROW_CHANGED");
+                }
             }
-            if(names(target,ts).contains("sessions"))try(var s=target.createStatement()){s.executeUpdate("DELETE FROM "+q(ts)+".sessions");}
+            // Audit IDs are independent BIGSERIAL sequences in each environment.
+            // Preserve Azure's live audit and archive Render's history in its own ID namespace.
+            if(names(source,ss).contains("audit_events")&&names(target,ts).contains("audit_events")){
+                try(var s=target.createStatement()){s.execute("CREATE TABLE "+q(backup)+".render_audit_events AS SELECT * FROM "+q(ts)+".audit_events WHERE false");}
+                var legacy=read(source,ss,"audit_events");
+                for(var row:legacy){
+                    String columns=String.join(",",row.keySet().stream().map(PilotDataMigration::q).toList());
+                    try(var p=target.prepareStatement("INSERT INTO "+q(backup)+".render_audit_events ("+columns+") SELECT "+columns+" FROM json_populate_record(NULL::"+q(ts)+".audit_events,CAST(? AS json))")){
+                        p.setString(1,JSON.writeValueAsString(row));p.executeUpdate();
+                    }
+                }
+                var copied=read(target,backup,"render_audit_events");
+                var before=new ArrayList<String>();var after=new ArrayList<String>();
+                for(var row:legacy)before.add(JSON.writeValueAsString(row));for(var row:copied)after.add(JSON.writeValueAsString(row));
+                Collections.sort(before);Collections.sort(after);if(!before.equals(after))throw new IllegalStateException("LEGACY_AUDIT_MISMATCH");
+                legacyAuditArchived=legacy.size();
+                try(var s=target.createStatement()){s.execute("REVOKE ALL ON TABLE "+q(backup)+".render_audit_events FROM PUBLIC");}
+            }
+            try(var p=target.prepareStatement("CREATE TABLE "+q(backup)+".migration_receipt AS SELECT CURRENT_TIMESTAMP AS committed_at,CAST(? AS text) AS preview_fingerprint,CAST(? AS text) AS policy")){
+                p.setString(1,expected);p.setString(2,preserveAzure?"KEEP_AZURE":"SEED_ONLY_CUTOVER");p.execute();
+            }
+            if(!preserveAzure&&names(target,ts).contains("sessions"))try(var s=target.createStatement()){s.executeUpdate("DELETE FROM "+q(ts)+".sessions");}
             return backup;
         }
     }
@@ -263,12 +340,13 @@ public final class PilotDataMigration {
                 try{
                     var engine=new Engine(source,target,"public","public");Plan plan=engine.plan();
                     if(args[0].equals("inspect")){
-                        System.out.println("MIGRATION_REPORT "+JSON.writeValueAsString(Map.of("state","PREVIEW","fingerprint",plan.fingerprint,"changedRows",plan.changedRows,"remappedIdentities",plan.remappedIdentities,"sourceCounts",plan.sourceCounts)));
+                        System.out.println("MIGRATION_REPORT "+JSON.writeValueAsString(Map.of("state","PREVIEW","fingerprint",plan.fingerprint,"changedRows",plan.changedRows,"remappedIdentities",plan.remappedIdentities,"sourceCounts",plan.sourceCounts,"targetCounts",plan.targetCounts,"differences",plan.differences)));
                         target.rollback();
                     }else{
-                        if(args.length!=2||!args[1].matches("[a-f0-9]{64}"))throw new IllegalArgumentException("PREVIEW_REQUIRED");
-                        String backup=engine.apply(args[1]);target.commit();
-                        System.out.println("MIGRATION_REPORT "+JSON.writeValueAsString(Map.of("state","COMMITTED","backupSchema",backup,"sourceCounts",plan.sourceCounts,"remappedIdentities",plan.remappedIdentities,"valuesVerified",true,"sourceReadOnly",source.isReadOnly())));
+                        if((args.length!=2&&args.length!=3)||!args[1].matches("[a-f0-9]{64}")||args.length==3&&!args[2].equals("KEEP_AZURE"))throw new IllegalArgumentException("PREVIEW_REQUIRED");
+                        boolean preserve=args.length==3;
+                        String backup=engine.apply(args[1],preserve);target.commit();
+                        System.out.println("MIGRATION_REPORT "+JSON.writeValueAsString(Map.of("state","COMMITTED","backupSchema",backup,"sourceCounts",plan.sourceCounts,"remappedIdentities",plan.remappedIdentities,"valuesVerified",true,"sourceReadOnly",source.isReadOnly(),"azurePreserved",preserve,"legacyAuditArchived",engine.legacyAuditArchived(),"insertedCounts",engine.insertedCounts())));
                     }
                 }catch(Exception e){target.rollback();throw e;}finally{source.rollback();}
             }

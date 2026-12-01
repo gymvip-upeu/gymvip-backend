@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import argparse
 import base64
+import codecs
+import csv
 import json
 import os
 import re
@@ -16,6 +18,16 @@ import sys
 import time
 import zipfile
 from urllib.parse import urlparse
+
+
+class ConsoleText:
+    def __init__(self):
+        self.decoder = codecs.getincrementaldecoder("utf-8")("strict")
+
+    def feed(self, packet):
+        if isinstance(packet, bytes) and len(packet) > 2 and packet[0] == 0 and packet[1] in (1, 2):
+            return self.decoder.decode(packet[2:])
+        return ""
 
 
 def source_credentials(path):
@@ -37,8 +49,8 @@ def source_credentials(path):
 
 def safe_report(output):
     reports = []
-    allowed = {"state", "fingerprint", "changedRows", "remappedIdentities", "sourceCounts",
-               "backupSchema", "valuesVerified", "sourceReadOnly"}
+    allowed = {"state", "fingerprint", "changedRows", "remappedIdentities", "sourceCounts", "targetCounts",
+               "backupSchema", "valuesVerified", "sourceReadOnly", "azurePreserved", "differences", "insertedCounts", "legacyAuditArchived"}
     for line in output.splitlines():
         if line.startswith("MIGRATION_FAILED "):
             code = line.removeprefix("MIGRATION_FAILED ")
@@ -49,19 +61,31 @@ def safe_report(output):
         if not isinstance(report, dict) or not set(report).issubset(allowed):
             raise RuntimeError("UNSAFE_REPORT_REJECTED")
         for key, value in report.items():
-            if key == "sourceCounts":
+            if key in ("sourceCounts", "targetCounts", "insertedCounts"):
                 if not isinstance(value, dict) or any(not re.fullmatch(r"[a-z][a-z0-9_]*", k)
                                                       or type(v) is not int or v < 0 for k, v in value.items()):
                     raise RuntimeError("UNSAFE_REPORT_REJECTED")
+            elif key == "differences":
+                if not isinstance(value, list) or len(value) > 20000:
+                    raise RuntimeError("UNSAFE_REPORT_REJECTED")
+                for item in value:
+                    if (not isinstance(item, dict) or set(item) != {"table", "record", "field", "source", "target"}
+                            or any(not isinstance(v, str) or len(v) > 2000 for v in item.values())
+                            or not re.fullmatch(r"[a-z][a-z0-9_]*", item["table"])
+                            or not re.fullmatch(r"[a-z][a-z0-9_]*", item["field"])):
+                        raise RuntimeError("UNSAFE_REPORT_REJECTED")
+                    if re.search(r"password|secret|token|recovery|hash", item["field"]):
+                        if item["source"] not in ("[PROTEGIDO]", "—") or item["target"] not in ("[PROTEGIDO]", "—"):
+                            raise RuntimeError("UNSAFE_REPORT_REJECTED")
             elif key == "fingerprint" and not re.fullmatch(r"[a-f0-9]{64}", str(value)):
                 raise RuntimeError("UNSAFE_REPORT_REJECTED")
             elif key == "backupSchema" and not re.fullmatch(r"gymvip_migration_backup_[a-f0-9]{32}|NO_CHANGES", str(value)):
                 raise RuntimeError("UNSAFE_REPORT_REJECTED")
             elif key == "state" and value not in ("PREVIEW", "COMMITTED"):
                 raise RuntimeError("UNSAFE_REPORT_REJECTED")
-            elif key in ("changedRows", "remappedIdentities") and (type(value) is not int or value < 0):
+            elif key in ("changedRows", "remappedIdentities", "legacyAuditArchived") and (type(value) is not int or value < 0):
                 raise RuntimeError("UNSAFE_REPORT_REJECTED")
-            elif key in ("valuesVerified", "sourceReadOnly") and type(value) is not bool:
+            elif key in ("valuesVerified", "sourceReadOnly", "azurePreserved") and type(value) is not bool:
                 raise RuntimeError("UNSAFE_REPORT_REJECTED")
         reports.append(report)
     if len(reports) != 1 or "MIGRATION_DONE" not in output.splitlines():
@@ -73,6 +97,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("inspect", "apply"))
     parser.add_argument("--fingerprint")
+    parser.add_argument("--preserve-azure", action="store_true")
     args = parser.parse_args()
     if args.mode == "apply" and (os.environ.get("GYMVIP_MIGRATION_APPROVED") != "RENDER_TEST_DATA_TO_AZURE_KEEP_SOURCE"
                                 or not re.fullmatch(r"[a-f0-9]{64}", args.fingerprint or "")):
@@ -108,6 +133,7 @@ def main():
     nonce = secrets.token_hex(8)
     remote = "/tmp/gymvip-migration-" + nonce
     buffer = ""
+    console_text = ConsoleText()
 
     def send(text):
         connection.send(SSH_INPUT_PREFIX + text.encode("utf-8"))
@@ -127,9 +153,8 @@ def main():
                 continue
             if not packet:
                 break
-            if isinstance(packet, bytes) and len(packet) > 2 and packet[0] == 0:
-                buffer += packet[2:].decode("utf-8", "replace")
-            if len(buffer) > 200000:
+            buffer += console_text.feed(packet)
+            if len(buffer) > 4 * 1024 * 1024:
                 raise RuntimeError("CONSOLE_OUTPUT_LIMIT")
         raise RuntimeError("CONSOLE_MARKER_TIMEOUT")
 
@@ -148,6 +173,8 @@ def main():
         wait(marker)
         buffer = ""
         suffix = " " + args.fingerprint if args.mode == "apply" else ""
+        if args.mode == "apply" and args.preserve_azure:
+            suffix += " KEEP_AZURE"
         send("java -Xmx192m -cp '" + remote + ".jar:/app/libs/*' com.gymvip.util.PilotDataMigration "
              + args.mode + suffix + "; printf '\\nFINISHED_" + nonce + "\\n'\n")
         wait("MIGRATION_INPUT_READY")
@@ -157,10 +184,19 @@ def main():
         private_input = None
         wait("FINISHED_" + nonce, 240)
         report = safe_report(buffer)
-        print(json.dumps(report, separators=(",", ":")))
+        summary = {k: v for k, v in report.items() if k != "differences"}
+        summary["differenceCount"] = len(report.get("differences", []))
+        print(json.dumps(summary, separators=(",", ":")))
         # Metadata only: fingerprints/counts/schema name; never the copied rows.
         out = repo / ("target/pilot-migration-" + args.mode + ".json")
         out.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        if "differences" in report:
+            with (repo / "target/pilot-migration-differences.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.writer(stream, quoting=csv.QUOTE_ALL)
+                writer.writerow(["Tabla", "Registro", "Campo", "Render", "Azure"])
+                for item in report["differences"]:
+                    values = [item[k] for k in ("table", "record", "field", "source", "target")]
+                    writer.writerow(["'" + value if re.match(r"^[\s\x00-\x1f]*[=+\-@]", value) else value for value in values])
     finally:
         credentials.clear()
         try:

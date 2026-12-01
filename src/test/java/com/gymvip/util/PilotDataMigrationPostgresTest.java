@@ -28,6 +28,8 @@ class PilotDataMigrationPostgresTest {
             s.execute("CREATE TABLE "+schema+".payment_records(id uuid primary key,membership_id uuid references "+schema+".memberships,amount_pen numeric(12,2))");
             s.execute("CREATE TABLE "+schema+".sessions(token text primary key,account_id uuid references "+schema+".accounts)");
             s.execute("CREATE TABLE "+schema+".managed_images(id uuid primary key,account_id uuid references "+schema+".accounts,image_bytes bytea not null,thumbnail bytea)");
+            s.execute("CREATE TABLE "+schema+".documents(id uuid primary key,client_id uuid references "+schema+".clients,country_code text,document_type text,document_number text,unique(country_code,document_type,document_number))");
+            s.execute("CREATE TABLE "+schema+".audit_events(id bigint primary key,details text)");
         }
         try(var s=source.createStatement()){
             s.execute("INSERT INTO "+ss+".accounts VALUES ('"+sourceAccount+"','owner@example.test','bcrypt-original',true,'totp-original')");
@@ -37,6 +39,7 @@ class PilotDataMigrationPostgresTest {
             s.execute("INSERT INTO "+ss+".memberships VALUES ('55555555-5555-4555-8555-555555555555','33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444')");
             s.execute("INSERT INTO "+ss+".payment_records VALUES ('66666666-6666-4666-8666-666666666666','55555555-5555-4555-8555-555555555555',129.90)");
             s.execute("INSERT INTO "+ss+".sessions VALUES ('do-not-copy','"+sourceAccount+"')");
+            s.execute("INSERT INTO "+ss+".audit_events VALUES (1,'Render history')");
         }
         try(var p=source.prepareStatement("INSERT INTO "+ss+".managed_images VALUES ('88888888-8888-4888-8888-888888888888',?::uuid,?,?)")){
             p.setString(1,sourceAccount);p.setBytes(2,new byte[1024*1024]);p.setBytes(3,new byte[]{1,2,3});p.executeUpdate();
@@ -45,6 +48,7 @@ class PilotDataMigrationPostgresTest {
             s.execute("INSERT INTO "+ts+".accounts VALUES ('"+targetAccount+"','owner@example.test','bootstrap',false,null)");
             s.execute("INSERT INTO "+ts+".plans VALUES ('77777777-7777-4777-8777-777777777777','Plan',100.00)");
             s.execute("INSERT INTO "+ts+".sessions VALUES ('old-azure-session','"+targetAccount+"')");
+            s.execute("INSERT INTO "+ts+".audit_events VALUES (1,'Azure history')");
         }
         source.setReadOnly(true);source.setAutoCommit(false);source.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);target.setAutoCommit(false);
     }
@@ -89,5 +93,38 @@ class PilotDataMigrationPostgresTest {
     @Test void sourceConnectionRejectsWrites()throws Exception{
         var e=assertThrows(SQLException.class,()->{try(var s=source.createStatement()){s.execute("DELETE FROM "+ss+".accounts");}});
         assertEquals("25006",e.getSQLState());
+    }
+    @Test void preserveAzureAddsSourceDataWithoutChangingExistingRowsOrSessions()throws Exception{
+        try(var s=target.createStatement()){
+            s.execute("INSERT INTO "+ts+".clients VALUES ('99999999-9999-4999-8999-999999999999','"+targetAccount+"','Keep Azure')");
+        }target.commit();
+        var engine=new PilotDataMigration.Engine(source,target,ss,ts);var plan=engine.plan();
+        backupName=engine.apply(plan.fingerprint(),true);target.commit();
+        assertEquals(2,count(target,ts,"clients"));assertEquals(1,count(target,ts,"sessions"));
+        assertEquals(1,count(source,ss,"clients"));assertEquals(1,count(target,ts,"payment_records"));
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT first_name FROM "+ts+".clients WHERE id='99999999-9999-4999-8999-999999999999'")){
+            r.next();assertEquals("Keep Azure",r.getString(1));
+        }
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT password_hash,mfa_enabled FROM "+ts+".accounts")){
+            r.next();assertEquals("bootstrap",r.getString(1));assertFalse(r.getBoolean(2));
+        }
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT details FROM "+ts+".audit_events WHERE id=1")){r.next();assertEquals("Azure history",r.getString(1));}
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT details FROM "+backupName+".render_audit_events WHERE id=1")){r.next();assertEquals("Render history",r.getString(1));}
+        assertEquals(1,engine.legacyAuditArchived());
+        assertEquals("NO_CHANGES",engine.apply(engine.plan().fingerprint(),true));
+    }
+    @Test void documentCollisionNeverReassignsAnExistingPerson()throws Exception{
+        try(var s=source.createStatement()){
+            // Restore write access only for the synthetic fixture, before starting its readonly snapshot.
+            source.rollback();source.setAutoCommit(true);source.setReadOnly(false);
+            s.execute("INSERT INTO "+ss+".documents VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','33333333-3333-4333-8333-333333333333','PE','DNI','00001234')");
+            source.setReadOnly(true);source.setAutoCommit(false);
+        }
+        try(var s=target.createStatement()){
+            s.execute("INSERT INTO "+ts+".clients VALUES ('99999999-9999-4999-8999-999999999999','"+targetAccount+"','Keep Azure')");
+            s.execute("INSERT INTO "+ts+".documents VALUES ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','99999999-9999-4999-8999-999999999999','PE','DNI','00001234')");
+        }target.commit();
+        var e=assertThrows(IllegalStateException.class,()->new PilotDataMigration.Engine(source,target,ss,ts).plan());
+        assertEquals("DOCUMENT_OWNER_COLLISION",e.getMessage());assertEquals(1,count(target,ts,"clients"));
     }
 }
