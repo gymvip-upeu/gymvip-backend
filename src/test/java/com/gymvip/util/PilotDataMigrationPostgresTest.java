@@ -1,0 +1,93 @@
+package com.gymvip.util;
+
+import org.junit.jupiter.api.*;
+import java.sql.*;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.*;
+
+class PilotDataMigrationPostgresTest {
+    Connection source,target;
+    String ss,ts,backupName;
+    final String sourceAccount="11111111-1111-4111-8111-111111111111";
+    final String targetAccount="22222222-2222-4222-8222-222222222222";
+    @BeforeEach void setup() throws Exception {
+        String url=System.getenv("TEST_DB_JDBC_URL");
+        Assumptions.assumeTrue(url!=null&&url.startsWith("jdbc:postgresql://"),"Requires isolated CI PostgreSQL");
+        String host=java.net.URI.create(url.substring(5)).getHost();
+        assertTrue(java.util.Set.of("localhost","127.0.0.1","postgres").contains(host),"Refuse a shared database");
+        String suffix=UUID.randomUUID().toString().replace("-","");ss="mig_s_"+suffix;ts="mig_t_"+suffix;
+        source=DriverManager.getConnection(url,System.getenv("TEST_DB_USERNAME"),System.getenv("TEST_DB_PASSWORD"));
+        target=DriverManager.getConnection(url,System.getenv("TEST_DB_USERNAME"),System.getenv("TEST_DB_PASSWORD"));
+        for(var entry:java.util.Map.of(ss,source,ts,target).entrySet())try(var s=entry.getValue().createStatement()){
+            String schema=entry.getKey();s.execute("CREATE SCHEMA "+schema);
+            s.execute("CREATE TABLE "+schema+".accounts(id uuid primary key,email text unique not null,password_hash text not null,mfa_enabled boolean not null,totp_secret text)");
+            s.execute("CREATE TABLE "+schema+".account_roles(account_id uuid references "+schema+".accounts,role_id text,primary key(account_id,role_id))");
+            s.execute("CREATE TABLE "+schema+".clients(id uuid primary key,account_id uuid references "+schema+".accounts,first_name text)");
+            s.execute("CREATE TABLE "+schema+".plans(id uuid primary key,name text unique,price_pen numeric(12,2))");
+            s.execute("CREATE TABLE "+schema+".memberships(id uuid primary key,client_id uuid references "+schema+".clients,plan_id uuid references "+schema+".plans)");
+            s.execute("CREATE TABLE "+schema+".payment_records(id uuid primary key,membership_id uuid references "+schema+".memberships,amount_pen numeric(12,2))");
+            s.execute("CREATE TABLE "+schema+".sessions(token text primary key,account_id uuid references "+schema+".accounts)");
+            s.execute("CREATE TABLE "+schema+".managed_images(id uuid primary key,account_id uuid references "+schema+".accounts,image_bytes bytea not null,thumbnail bytea)");
+        }
+        try(var s=source.createStatement()){
+            s.execute("INSERT INTO "+ss+".accounts VALUES ('"+sourceAccount+"','owner@example.test','bcrypt-original',true,'totp-original')");
+            s.execute("INSERT INTO "+ss+".account_roles VALUES ('"+sourceAccount+"','SUPER_ADMIN')");
+            s.execute("INSERT INTO "+ss+".clients VALUES ('33333333-3333-4333-8333-333333333333','"+sourceAccount+"','Synthetic')");
+            s.execute("INSERT INTO "+ss+".plans VALUES ('44444444-4444-4444-8444-444444444444','Plan',129.90)");
+            s.execute("INSERT INTO "+ss+".memberships VALUES ('55555555-5555-4555-8555-555555555555','33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444')");
+            s.execute("INSERT INTO "+ss+".payment_records VALUES ('66666666-6666-4666-8666-666666666666','55555555-5555-4555-8555-555555555555',129.90)");
+            s.execute("INSERT INTO "+ss+".sessions VALUES ('do-not-copy','"+sourceAccount+"')");
+        }
+        try(var p=source.prepareStatement("INSERT INTO "+ss+".managed_images VALUES ('88888888-8888-4888-8888-888888888888',?::uuid,?,?)")){
+            p.setString(1,sourceAccount);p.setBytes(2,new byte[1024*1024]);p.setBytes(3,new byte[]{1,2,3});p.executeUpdate();
+        }
+        try(var s=target.createStatement()){
+            s.execute("INSERT INTO "+ts+".accounts VALUES ('"+targetAccount+"','owner@example.test','bootstrap',false,null)");
+            s.execute("INSERT INTO "+ts+".plans VALUES ('77777777-7777-4777-8777-777777777777','Plan',100.00)");
+            s.execute("INSERT INTO "+ts+".sessions VALUES ('old-azure-session','"+targetAccount+"')");
+        }
+        source.setReadOnly(true);source.setAutoCommit(false);source.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);target.setAutoCommit(false);
+    }
+    long count(Connection c,String schema,String table)throws Exception{
+        try(var s=c.createStatement();var r=s.executeQuery("SELECT count(*) FROM "+schema+"."+table)){r.next();return r.getLong(1);}
+    }
+    @AfterEach void cleanup()throws Exception{
+        if(source!=null){if(!source.getAutoCommit())source.rollback();source.close();source=null;}
+        if(target!=null){if(target.getAutoCommit())target.setAutoCommit(false);else target.rollback();try(var s=target.createStatement()){
+            s.execute("DROP SCHEMA "+ts+" CASCADE");s.execute("DROP SCHEMA "+ss+" CASCADE");
+            if(backupName!=null)s.execute("DROP SCHEMA "+PilotDataMigration.q(backupName)+" CASCADE");
+        }target.commit();target.close();}if(source!=null){source.rollback();source.close();}
+    }
+    @Test void copiesMoneyPasswordMfaAndRelationshipsWithoutSourceWritesAndIsIdempotent()throws Exception{
+        var engine=new PilotDataMigration.Engine(source,target,ss,ts);var plan=engine.plan();
+        assertEquals(2,plan.remappedIdentities());assertFalse(plan.sourceCounts().containsKey("sessions"));
+        String backup=engine.apply(plan.fingerprint());backupName=backup;target.commit();
+        assertTrue(backup.startsWith("gymvip_migration_backup_"));
+        assertEquals(1,count(target,ts,"accounts"));assertEquals(1,count(target,ts,"clients"));assertEquals(0,count(target,ts,"sessions"));
+        assertEquals(1,count(source,ss,"sessions"));assertEquals(1,count(source,ss,"accounts"));
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT password_hash,mfa_enabled,totp_secret FROM "+ts+".accounts")){
+            r.next();assertEquals("bcrypt-original",r.getString(1));assertTrue(r.getBoolean(2));assertEquals("totp-original",r.getString(3));
+        }
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT amount_pen FROM "+ts+".payment_records")){r.next();assertEquals(new java.math.BigDecimal("129.90"),r.getBigDecimal(1));}
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT octet_length(image_bytes),thumbnail FROM "+ts+".managed_images")){r.next();assertEquals(1024*1024,r.getInt(1));assertArrayEquals(new byte[]{1,2,3},r.getBytes(2));}
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT password_hash FROM "+backup+".accounts")){r.next();assertEquals("bootstrap",r.getString(1));}
+        assertEquals(0,engine.plan().changedRows());assertEquals("NO_CHANGES",engine.apply(engine.plan().fingerprint()));
+    }
+    @Test void failureRollsBackBackupAndEveryPartialWrite()throws Exception{
+        try(var s=target.createStatement()){s.execute("ALTER TABLE "+ts+".payment_records ADD CHECK(amount_pen<100)");}target.commit();
+        var engine=new PilotDataMigration.Engine(source,target,ss,ts);var plan=engine.plan();
+        assertThrows(SQLException.class,()->engine.apply(plan.fingerprint()));target.rollback();
+        assertEquals(0,count(target,ts,"clients"));assertEquals(1,count(target,ts,"sessions"));
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT password_hash FROM "+ts+".accounts")){r.next();assertEquals("bootstrap",r.getString(1));}
+    }
+    @Test void changedDestinationRejectsPreviewBeforeAnyBackup()throws Exception{
+        var engine=new PilotDataMigration.Engine(source,target,ss,ts);var plan=engine.plan();
+        try(var s=target.createStatement()){s.execute("UPDATE "+ts+".plans SET price_pen=99");}
+        var e=assertThrows(IllegalStateException.class,()->engine.apply(plan.fingerprint()));assertEquals("STALE_MIGRATION_PREVIEW",e.getMessage());
+        assertEquals(0,count(target,ts,"clients"));
+    }
+    @Test void sourceConnectionRejectsWrites()throws Exception{
+        var e=assertThrows(SQLException.class,()->{try(var s=source.createStatement()){s.execute("DELETE FROM "+ss+".accounts");}});
+        assertEquals("25006",e.getSQLState());
+    }
+}
