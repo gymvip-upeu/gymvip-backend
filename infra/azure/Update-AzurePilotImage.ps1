@@ -3,7 +3,8 @@ param(
   [Parameter(Mandatory)][ValidateSet('core','comms')][string]$Service,
   [Parameter(Mandatory)][string]$Image,
   [Parameter(Mandatory)][string]$SourceSha,
-  [switch]$Apply
+  [switch]$Apply,
+  [switch]$AllowPublicApi
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'PilotUpdatePolicy.ps1')
@@ -11,7 +12,7 @@ $name=if($Service -eq 'core'){'gymvip-api-pilot'}else{'gymvip-comms-pilot'}
 $raw=& az resource show -g rg-gymvip --resource-type Microsoft.App/containerApps -n $name --api-version 2024-03-01 -o json
 if($LASTEXITCODE -ne 0){throw 'La aplicacion debe existir; no se aprovisionara'}
 $app=$raw|ConvertFrom-Json
-$plan=Assert-PilotUpdate -App $app -Service $Service -Image $Image -SourceSha $SourceSha
+$plan=Assert-PilotUpdate -App $app -Service $Service -Image $Image -SourceSha $SourceSha -AllowPublicApi:$AllowPublicApi
 $repo=if($Service -eq 'core'){'gymvip-backend'}else{'gymvip-comunicaciones'}
 $tagDigest=& az acr repository show -n gymvippilot061cddc --image "${repo}:$SourceSha" --query digest -o tsv
 if($LASTEXITCODE -ne 0 -or $Image -cne "gymvippilot061cddc.azurecr.io/$repo@$tagDigest"){throw 'Digest no coincide con etiqueta SHA aprobada'}

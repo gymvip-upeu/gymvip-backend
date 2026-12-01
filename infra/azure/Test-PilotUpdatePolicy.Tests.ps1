@@ -38,4 +38,18 @@ foreach($service in @('core','comms')){
     if(!$rejected){throw 'Imagen insegura aceptada'};$count++
   }
 }
+$app=Fixture 'core'
+$app.properties.configuration.ingress.ipSecurityRestrictions=@()
+$app.properties.template.containers[0].env += @(
+  @{name='CORS_ALLOWED_ORIGINS';value='https://gymvip-frontend.vercel.app'},
+  @{name='CORS_PUBLIC_ALLOWED_ORIGINS';value='https://gymvip.vercel.app'}
+)
+$coreImage="gymvippilot061cddc.azurecr.io/gymvip-backend@sha256:$digest"
+Assert-PilotUpdate -App $app -Service core -Image $coreImage -SourceSha $sha -AllowPublicApi | Out-Null
+$count++
+$rejected=$false;try{Assert-PilotUpdate -App $app -Service core -Image $coreImage -SourceSha $sha|Out-Null}catch{$rejected=$true}
+if(!$rejected){throw 'Ingreso publico exige autorizacion explicita'};$count++
+$app.properties.template.containers[0].env[-1].value='*'
+$rejected=$false;try{Assert-PilotUpdate -App $app -Service core -Image $coreImage -SourceSha $sha -AllowPublicApi|Out-Null}catch{$rejected=$true}
+if(!$rejected){throw 'API publica no admite CORS comodin'};$count++
 Write-Output "APROBADO: $count escenarios de politica, sin Azure ni secretos"
