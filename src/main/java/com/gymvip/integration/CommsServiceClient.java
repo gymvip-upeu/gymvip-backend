@@ -99,32 +99,67 @@ public class CommsServiceClient {
             String deliveryId,
             String status,
             String errorMessage
-    ) {}
+    ) {
+        public boolean outcomeUnknown() {
+            return status == null || Set.of("DESCONOCIDO", "SOLICITADO", "INVALID_RESPONSE", "SERVICE_UNREACHABLE").contains(status);
+        }
+    }
+
+    private record SecurityEmailRequest(String to, String subject, String template, Map<String, Object> variables) {
+        @Override public String toString() { return "SecurityEmailRequest[datos privados omitidos]"; }
+    }
 
     public CommsDispatchResult sendAccountSecurityEmail(String email, String subject, String template, Map<String, Object> variables) {
         try {
             var result = restClient.post().uri("/api/v1/messages/email").contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("to", email, "subject", subject, "template", template, "variables", variables))
+                    .body(new SecurityEmailRequest(email, subject, template, variables))
                     .retrieve().body(Map.class);
-            if (result == null) return new CommsDispatchResult(false, null, "FAILED", "Respuesta vacía del proveedor.");
+            if (result == null) return securityEmailFailure("INVALID_RESPONSE", 0);
             String id = Objects.toString(result.get("deliveryId"), "");
             String status = Objects.toString(result.get("status"), "");
-            boolean accepted = status.equals("ACEPTADO_PROVEEDOR") && !id.isBlank() && !id.startsWith("sim_");
-            return new CommsDispatchResult(accepted, id, status, accepted ? null : "No se confirmó el envío real.");
+            if ("SIMULATED_DISPATCHED".equals(status) || id.startsWith("sim_")) {
+                return securityEmailFailure("SIMULATED_DISPATCHED", 0);
+            }
+            if ("ACEPTADO_PROVEEDOR".equals(status) && id.matches("[A-Za-z0-9_.:@-]{1,120}")) {
+                return new CommsDispatchResult(true, id, status, null);
+            }
+            return securityEmailFailure("INVALID_RESPONSE", 0);
         } catch (org.springframework.web.client.RestClientResponseException failure) {
             int httpStatus = failure.getStatusCode().value();
-            String status = httpStatus == 401 || httpStatus == 403 ? "SERVICE_AUTHENTICATION_FAILED" : "SERVICE_HTTP_ERROR";
-            // Never log the response body, recipient, variables, service key or exception message.
-            log.warn("Security email dispatch failed: status={}, httpStatus={}", status, httpStatus);
-            return new CommsDispatchResult(false, null, status,
-                    "Servicio de correo respondió HTTP " + httpStatus + ". Solicita a soporte revisar la integración de comunicaciones.");
+            if (httpStatus == 401 || httpStatus == 403) {
+                var headers = failure.getResponseHeaders();
+                var contentType = headers == null ? null : headers.getContentType();
+                if ((contentType != null && MediaType.TEXT_HTML.isCompatibleWith(contentType))
+                        || (httpStatus == 403 && (contentType == null || !MediaType.APPLICATION_JSON.isCompatibleWith(contentType)))) {
+                    return securityEmailFailure("UPSTREAM_ACCESS_BLOCKED", httpStatus);
+                }
+                return securityEmailFailure("SERVICE_AUTHENTICATION_FAILED", httpStatus);
+            }
+            if (httpStatus == 502) {
+                try {
+                    var body = failure.getResponseBodyAs(Map.class);
+                    String status = body == null ? "" : Objects.toString(body.get("status"), "");
+                    if (Set.of("FALLIDO", "DESCONOCIDO", "SOLICITADO").contains(status)) {
+                        return securityEmailFailure(status, httpStatus);
+                    }
+                } catch (RuntimeException ignored) {
+                    // An undecodable relay response leaves acceptance unknown.
+                }
+            }
+            return securityEmailFailure(httpStatus >= 500 ? "DESCONOCIDO" : "SERVICE_HTTP_ERROR", httpStatus);
         } catch (org.springframework.web.client.ResourceAccessException unavailable) {
-            log.warn("Security email dispatch failed: status=SERVICE_UNREACHABLE");
-            return new CommsDispatchResult(false, null, "SERVICE_UNREACHABLE", "No se pudo conectar con el servicio de correo.");
+            return securityEmailFailure("SERVICE_UNREACHABLE", 0);
         } catch (Exception ignored) {
-            log.warn("Security email dispatch failed: status=INVALID_RESPONSE");
-            return new CommsDispatchResult(false, null, "INVALID_RESPONSE", "No se pudo confirmar la respuesta del servicio de correo.");
+            return securityEmailFailure("INVALID_RESPONSE", 0);
         }
+    }
+
+    private CommsDispatchResult securityEmailFailure(String status, int httpStatus) {
+        // Provider payloads, credentials and recipient information stay out of logs and API errors.
+        log.warn("Security email dispatch failed: status={}, httpStatus={}", status, httpStatus);
+        return new CommsDispatchResult(false, null, status, httpStatus > 0
+                ? "Servicio de correo respondió HTTP " + httpStatus + "."
+                : "No se pudo confirmar el envío del correo.");
     }
 
     public boolean sendSignupWhatsAppCode(String phone, String code) {

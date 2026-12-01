@@ -38,12 +38,31 @@ class CommsSecurityEmailDispatchTest {
         assertFalse(send().dispatched());
         server.verify();
     }
+    @Test void intermediaryChallengeDoesNotMasqueradeAsBadServiceCredentials() {
+        server.expect(requestTo("http://comms.test/api/v1/messages/email"))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN).body("<html>private relay challenge</html>").contentType(MediaType.TEXT_HTML));
+        var result=send();
+        assertFalse(result.dispatched());
+        assertEquals("UPSTREAM_ACCESS_BLOCKED",result.status());
+        assertFalse(result.errorMessage().contains("private relay challenge"));
+        server.verify();
+    }
     @Test void realAcceptanceDoesNotClaimDeliveryToInbox() {
         server.expect(requestTo("http://comms.test/api/v1/messages/email"))
                 .andRespond(withSuccess("{\"status\":\"ACEPTADO_PROVEEDOR\",\"deliveryId\":\"provider-test\"}",MediaType.APPLICATION_JSON));
         var result=send();
         assertTrue(result.dispatched());
         assertEquals("ACEPTADO_PROVEEDOR",result.status());
+        server.verify();
+    }
+    @Test void unknownRelayOutcomeIsSanitizedAndDistinguishedFromRejection() {
+        server.expect(requestTo("http://comms.test/api/v1/messages/email")).andRespond(
+                withStatus(HttpStatus.BAD_GATEWAY).contentType(MediaType.APPLICATION_JSON)
+                .body("{\"status\":\"DESCONOCIDO\",\"message\":\"private-provider-body\"}"));
+        var result=send();
+        assertFalse(result.dispatched());
+        assertEquals("DESCONOCIDO",result.status());
+        assertFalse(result.errorMessage().contains("private-provider-body"));
         server.verify();
     }
     private CommsServiceClient.CommsDispatchResult send() {
