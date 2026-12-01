@@ -16,11 +16,11 @@ import java.util.Map;
 import java.util.UUID;
 
 final class DataImportServiceBatches {
-    enum Outcome { CREATED, EXISTING, EXCLUDED, STAGED }
+    enum Outcome { CREATED, EXISTING, EXCLUDED, STAGED, APPROVED }
 
     record Unit(String company, String status, int total, int pending, int errors, int attempts, Map<String, Outcome> outcomes) {
         int inserted() { return count(Outcome.CREATED); }
-        int skipped() { return count(Outcome.EXISTING) + count(Outcome.EXCLUDED); }
+        int skipped() { return count(Outcome.EXISTING) + count(Outcome.EXCLUDED) + count(Outcome.APPROVED); }
         private int count(Outcome outcome) { return (int) outcomes.values().stream().filter(outcome::equals).count(); }
     }
 

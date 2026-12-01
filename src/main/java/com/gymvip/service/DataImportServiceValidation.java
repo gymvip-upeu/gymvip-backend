@@ -72,7 +72,7 @@ final class DataImportServiceValidation {
             Outcome outcome = unit == null ? null : unit.outcomes().get(plan.key());
             if (exclusions.contains(plan.key())) {
                 plan = plan.with(State.EXCLUDED, "Fila excluida de la confirmación.");
-            } else if (outcome == Outcome.CREATED || outcome == Outcome.EXISTING) {
+            } else if (outcome == Outcome.CREATED || outcome == Outcome.EXISTING || outcome == Outcome.APPROVED) {
                 plan = plan.with(State.EXISTING, "Fila procesada previamente en este lote.");
             } else {
                 try {
@@ -119,8 +119,10 @@ final class DataImportServiceValidation {
     List<RowPlan> resolve(List<RowPlan> rows, Unit previous, Scope scope, String identity, boolean lockTargets) {
         if (rows.stream().noneMatch(row -> row.state() == State.VALID)) return rows;
         String company = rows.getFirst().company();
-        var declaration = rows.stream().filter(row -> row.sheet().equals("EMPRESAS") && row.state() == State.VALID).findFirst().orElse(null);
-        boolean alreadyStaged = declaration != null && previous != null && previous.outcomes().get(declaration.key()) == Outcome.STAGED;
+        var declaration = rows.stream().filter(row -> row.sheet().equals("EMPRESAS")
+                && (row.state() == State.VALID || row.state() == State.EXISTING)).findFirst().orElse(null);
+        Outcome declarationOutcome = declaration == null || previous == null ? null : previous.outcomes().get(declaration.key());
+        boolean alreadyStaged = declarationOutcome == Outcome.STAGED || declarationOutcome == Outcome.APPROVED;
         Organization org = organization(company, scope, lockTargets);
         boolean aliasConflict = false;
         if (alreadyStaged) {

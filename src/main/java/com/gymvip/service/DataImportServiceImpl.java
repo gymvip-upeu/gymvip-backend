@@ -238,7 +238,7 @@ public class DataImportServiceImpl implements DataImportService {
 
     private static boolean terminal(Unit unit, RowPlan row) {
         Outcome outcome = unit == null ? null : unit.outcomes().get(row.key());
-        return outcome == Outcome.CREATED || outcome == Outcome.EXISTING || outcome == Outcome.EXCLUDED;
+        return outcome == Outcome.CREATED || outcome == Outcome.EXISTING || outcome == Outcome.EXCLUDED || outcome == Outcome.APPROVED;
     }
 
     private static boolean staged(Unit unit, RowPlan row) {
@@ -360,7 +360,9 @@ public class DataImportServiceImpl implements DataImportService {
                         jdbc.update("UPDATE data_import_company_staging SET status='APROBADA_VINCULADA' WHERE company_code=? AND tax_id=?",
                                 company, row.data().get("ruc"));
                     }
-                    outcomes.put(row.key(), Outcome.EXISTING);
+                    // Retain the reviewed RUC link for subsequent resumes after staff activation.
+                    outcomes.put(row.key(), row.sheet().equals("EMPRESAS") && staged(prior, row)
+                            ? Outcome.APPROVED : Outcome.EXISTING);
                 }
                 case PENDING_APPROVAL -> {
                     if (row.sheet().equals("EMPRESAS") && !staged(prior, row)) {

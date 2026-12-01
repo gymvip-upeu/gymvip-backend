@@ -125,6 +125,12 @@ class ScopedDataImportIntegrationTest {
   assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM member_access_invitations i JOIN accounts a ON a.id=i.account_id WHERE a.email=?",Integer.class,trainer));
   assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM gym_classes WHERE organization_id=?",Integer.class,approved));
 
+  UUID aliasCollision=company();
+  jdbc.update("UPDATE organizations SET code=?,tax_id=NULL WHERE id=?",companyCode,aliasCollision);
+  assertEquals("ERROR",imports.previewImport(file,actor,null,null,null,scope).sampleRowsBySheet().get("CLASES").getFirst().status());
+  assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM gym_classes WHERE organization_id=?",Integer.class,aliasCollision));
+  jdbc.update("UPDATE organizations SET code=? WHERE id=?",aliasCollision.toString(),aliasCollision);
+
   UUID trainerId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,trainer);
   staffAccounts.updateStatus(trainerId,new UpdateStaffStatusRequest("ACTIVO"),actor);
   var waitingForCredential=imports.previewImport(file,actor,null,null,null,scope).sampleRowsBySheet().get("CLASES").getFirst();
