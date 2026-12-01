@@ -42,6 +42,11 @@ public final class PilotDataMigration {
         }
         return result;
     }
+    static boolean samePlanName(Map<String,Object> a,Map<String,Object> b){
+        return a.get("organization_id")!=null&&Objects.equals(a.get("organization_id"),b.get("organization_id"))
+                &&a.get("name") instanceof String name&&b.get("name") instanceof String existing
+                &&name.equalsIgnoreCase(existing);
+    }
     public static Map<String,Object> transform(String table,Map<String,Object> original,Map<String,String> aliases,Set<String> accountFk){
         var row=new LinkedHashMap<>(original);
         if(table.equals("accounts")&&row.get("id")!=null)row.computeIfPresent("id",(k,v)->aliases.containsKey(v.toString())?aliases.get(v.toString()):v);
@@ -76,6 +81,21 @@ public final class PilotDataMigration {
         return "[texto: "+text.length()+" caracteres]";
     }
     static String q(String name){if(!name.matches("[a-z][a-z0-9_]*"))throw new IllegalArgumentException("UNSAFE_IDENTIFIER");return '"'+name+'"';}
+    static String failureCode(Exception error) {
+        if(error instanceof SQLException sql){
+            String state=Objects.toString(sql.getSQLState(),"UNKNOWN");
+            // PostgreSQL detail contains row values; release only a validated constraint identifier.
+            try {
+                Object detail=sql.getClass().getMethod("getServerErrorMessage").invoke(sql);
+                Object name=detail.getClass().getMethod("getConstraint").invoke(detail);
+                if(name instanceof String constraint&&constraint.matches("[a-z][a-z0-9_]{0,62}"))
+                    return state+"_"+constraint.toUpperCase(Locale.ROOT);
+            } catch(ReflectiveOperationException|NullPointerException ignored) { }
+            return state;
+        }
+        return error instanceof IllegalStateException||error instanceof IllegalArgumentException
+                ?Objects.toString(error.getMessage(),"OPERATION_REJECTED"):error.getClass().getSimpleName();
+    }
     public record Fk(String column,String parent,String parentColumn){}
     public record Table(String name,List<String> columns,List<String> pk,List<List<String>> unique,List<Fk> fks){}
     public record Plan(String fingerprint,long changedRows,int remappedIdentities,Map<String,Integer> sourceCounts,
@@ -166,6 +186,12 @@ public final class PilotDataMigration {
                     }
                     if(t.pk.equals(List.of("id"))){
                         Object originalId=original.get("id");Object resolved=own.containsKey(originalId.toString())?own.get(originalId.toString()):originalId;
+                        // V47 uses an expression index; JDBC getIndexInfo cannot expose lower(name) as a column.
+                        if(name.equals("plans"))for(var existing:current.get(name))if(samePlanName(row,existing)){
+                            Object candidate=existing.get("id");
+                            if(!resolved.equals(originalId)&&!resolved.equals(candidate))throw new IllegalStateException("AMBIGUOUS_IDENTITY");
+                            resolved=candidate;
+                        }
                         for(var existing:current.get(name))for(var keys:t.unique)if(!keys.equals(t.pk)&&sameKey(row,existing,keys,name.equals("accounts"))){
                             if(name.equals("documents")&&!Objects.equals(row.get("client_id"),existing.get("client_id")))throw new IllegalStateException("DOCUMENT_OWNER_COLLISION");
                             Object candidate=existing.get("id");
@@ -352,7 +378,7 @@ public final class PilotDataMigration {
             }
             System.out.println("MIGRATION_DONE");
         }catch(Exception e){
-            String state=e instanceof SQLException sql?Objects.toString(sql.getSQLState(),"UNKNOWN"):e instanceof IllegalStateException||e instanceof IllegalArgumentException?Objects.toString(e.getMessage(),"OPERATION_REJECTED"):e.getClass().getSimpleName();
+            String state=failureCode(e);
             // Never print exception details, database rows, hashes, credentials or stack traces.
             if(!state.matches("[A-Z_0-9]{3,80}"))state="MIGRATION_FAILED";
             System.out.println("MIGRATION_FAILED "+state);System.exit(2);

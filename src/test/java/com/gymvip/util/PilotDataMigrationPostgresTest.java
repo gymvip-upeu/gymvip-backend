@@ -127,4 +127,19 @@ class PilotDataMigrationPostgresTest {
         var e=assertThrows(IllegalStateException.class,()->new PilotDataMigration.Engine(source,target,ss,ts).plan());
         assertEquals("DOCUMENT_OWNER_COLLISION",e.getMessage());assertEquals(1,count(target,ts,"clients"));
     }
-}
+    @Test void normalizedPlanNameReusesAzurePlanAndRemapsMembershipWithoutChangingPrice() throws Exception {
+        source.rollback();source.setAutoCommit(true);source.setReadOnly(false);
+        for(var entry:java.util.Map.of(ss,source,ts,target).entrySet())try(var s=entry.getValue().createStatement()){
+            String schema=entry.getKey();
+            s.execute("ALTER TABLE "+schema+".plans ADD COLUMN organization_id uuid DEFAULT 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'");
+            s.execute("CREATE UNIQUE INDEX normalized_plan_"+schema+" ON "+schema+".plans(organization_id,lower(name))");
+        }
+        try(var s=source.createStatement()){s.execute("UPDATE "+ss+".plans SET name='PLAN'");}
+        source.setReadOnly(true);source.setAutoCommit(false);target.commit();
+        var engine=new PilotDataMigration.Engine(source,target,ss,ts);var plan=engine.plan();
+        backupName=engine.apply(plan.fingerprint(),true);target.commit();
+        assertEquals(1,count(target,ts,"plans"));
+        try(var s=target.createStatement();var r=s.executeQuery("SELECT p.name,p.price_pen FROM "+ts+".memberships m JOIN "+ts+".plans p ON p.id=m.plan_id")){
+            assertTrue(r.next());assertEquals("Plan",r.getString(1));assertEquals(new java.math.BigDecimal("100.00"),r.getBigDecimal(2));
+        }
+    }}

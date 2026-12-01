@@ -66,4 +66,7 @@ class PilotDataMigrationTest {
         assertEquals("129.90",PilotDataMigration.reviewValue("plans","price_pen",new java.math.BigDecimal("129.90")));
         assertEquals("[texto: 18 caracteres]",PilotDataMigration.reviewValue("audit_events","details","private-event-body"));
     }
-}
+    @Test void sqlDiagnosticsNeverExposeRowValuesOrCredentials() {
+        var error=new java.sql.SQLException("private row and password", "23505");
+        assertEquals("23505",PilotDataMigration.failureCode(error));
+    }}
