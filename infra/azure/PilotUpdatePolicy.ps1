@@ -5,9 +5,10 @@ function Assert-PilotUpdate {
   $name=if($Service -eq 'core'){'gymvip-api-pilot'}else{'gymvip-comms-pilot'}
   $repository=if($Service -eq 'core'){'gymvip-backend'}else{'gymvip-comunicaciones'}
   if($Image -cnotmatch "^gymvippilot061cddc\.azurecr\.io/$repository@sha256:[a-f0-9]{64}$"){throw 'Imagen fuera del registro/repositorio piloto o sin digest'}
-  if($App.name -ne $name -or $App.id -notlike '*/resourceGroups/rg-gymvip/providers/Microsoft.App/containerApps/*'){throw 'Aplicacion fuera del piloto'}
+  $prefix='/subscriptions/061cddc6-f259-4a36-a20d-fc0cbda8d8c8/resourceGroups/rg-gymvip/providers/Microsoft.App'
+  if($App.name -ne $name -or $App.id -ne "$prefix/containerApps/$name"){throw 'Aplicacion fuera del piloto'}
   $p=$App.properties
-  if($p.provisioningState -ne 'Succeeded' -or $p.managedEnvironmentId -notlike '*/resourceGroups/rg-gymvip/providers/Microsoft.App/managedEnvironments/env-gymvip'){throw 'Entorno no verificado o actualizacion en curso'}
+  if($p.provisioningState -ne 'Succeeded' -or $p.managedEnvironmentId -ne "$prefix/managedEnvironments/env-gymvip"){throw 'Entorno no verificado o actualizacion en curso'}
   if($p.template.scale.minReplicas -ne 0 -or $p.template.scale.maxReplicas -ne 1){throw 'Escala fuera del presupuesto piloto'}
   if(@($p.template.containers).Count -ne 1){throw 'Topologia no revisada'}
   $ingress=$p.configuration.ingress

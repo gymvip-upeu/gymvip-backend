@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'PilotUpdatePolicy.ps1')
-$prefix='/subscriptions/synthetic/resourceGroups/rg-gymvip/providers/Microsoft.App'
+$prefix='/subscriptions/061cddc6-f259-4a36-a20d-fc0cbda8d8c8/resourceGroups/rg-gymvip/providers/Microsoft.App'
 function Fixture($service){
   $core=$service -eq 'core';$name=if($core){'gymvip-api-pilot'}else{'gymvip-comms-pilot'}
   [pscustomobject]@{name=$name;id="$prefix/containerApps/$name";properties=[pscustomobject]@{
@@ -19,10 +19,11 @@ foreach($service in @('core','comms')){
   $image="gymvippilot061cddc.azurecr.io/$repository@sha256:$digest"
   $plan=Assert-PilotUpdate (Fixture $service) $service $image $sha
   if($plan.apply -or $plan.previousImage -ne 'previous-digest'){throw 'Plan debe conservar imagen anterior sin aplicar'};$count++
-  foreach($mutation in @('otherApp','otherEnvironment','scaling','insecure','token','mode')){
+  foreach($mutation in @('otherApp','otherSubscription','otherEnvironment','scaling','insecure','token','mode')){
     $app=Fixture $service
     switch($mutation){
       otherApp {$app.name='other'}
+      otherSubscription {$app.id=$app.id.Replace('061cddc6-f259-4a36-a20d-fc0cbda8d8c8','00000000-0000-4000-8000-000000000001')}
       otherEnvironment {$app.properties.managedEnvironmentId='other'}
       scaling {$app.properties.template.scale.maxReplicas=2}
       insecure {$app.properties.configuration.ingress.allowInsecure=$true}
