@@ -1,0 +1,40 @@
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'PilotUpdatePolicy.ps1')
+$prefix='/subscriptions/synthetic/resourceGroups/rg-gymvip/providers/Microsoft.App'
+function Fixture($service){
+  $core=$service -eq 'core';$name=if($core){'gymvip-api-pilot'}else{'gymvip-comms-pilot'}
+  [pscustomobject]@{name=$name;id="$prefix/containerApps/$name";properties=[pscustomobject]@{
+    provisioningState='Succeeded';managedEnvironmentId="$prefix/managedEnvironments/env-gymvip"
+    configuration=[pscustomobject]@{ingress=[pscustomobject]@{external=$core;allowInsecure=$false;ipSecurityRestrictions=@(@{action='Allow';ipAddressRange='192.0.2.1/32'})}}
+    template=[pscustomobject]@{scale=[pscustomobject]@{minReplicas=0;maxReplicas=1};containers=@([pscustomobject]@{image='previous-digest';env=@(
+      @{name='COMMS_SERVICE_TOKEN';secretRef='service-token'},@{name='CULQI_LIVE_ENABLED';value='false'},
+      @{name='APP_COMMS_URL';value='https://gymvip-comms-pilot.internal.example.azurecontainerapps.io'},
+      @{name='COMMS_MODE';value='simulation'},@{name='EMAIL_MODE';value='simulation'}
+    )})}
+  }}
+}
+$sha='a'*40;$digest='b'*64;$count=0
+foreach($service in @('core','comms')){
+  $repository=if($service -eq 'core'){'gymvip-backend'}else{'gymvip-comunicaciones'}
+  $image="gymvippilot061cddc.azurecr.io/$repository@sha256:$digest"
+  $plan=Assert-PilotUpdate (Fixture $service) $service $image $sha
+  if($plan.apply -or $plan.previousImage -ne 'previous-digest'){throw 'Plan debe conservar imagen anterior sin aplicar'};$count++
+  foreach($mutation in @('otherApp','otherEnvironment','scaling','insecure','token','mode')){
+    $app=Fixture $service
+    switch($mutation){
+      otherApp {$app.name='other'}
+      otherEnvironment {$app.properties.managedEnvironmentId='other'}
+      scaling {$app.properties.template.scale.maxReplicas=2}
+      insecure {$app.properties.configuration.ingress.allowInsecure=$true}
+      token {$app.properties.template.containers[0].env[0].secretRef=$null}
+      mode {if($service -eq 'core'){$app.properties.template.containers[0].env[1].value='true'}else{$app.properties.configuration.ingress.external=$true}}
+    }
+    $rejected=$false;try{Assert-PilotUpdate $app $service $image $sha|Out-Null}catch{$rejected=$true}
+    if(!$rejected){throw "No rechazo $service/$mutation"};$count++
+  }
+  foreach($bad in @(('registry.example/repo@sha256:'+ $digest),('gymvippilot061cddc.azurecr.io/'+$repository+':latest'))){
+    $rejected=$false;try{Assert-PilotUpdate (Fixture $service) $service $bad $sha|Out-Null}catch{$rejected=$true}
+    if(!$rejected){throw 'Imagen insegura aceptada'};$count++
+  }
+}
+Write-Output "APROBADO: $count escenarios de politica, sin Azure ni secretos"

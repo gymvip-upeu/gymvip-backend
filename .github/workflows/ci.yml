@@ -43,6 +43,10 @@ jobs:
         shell: pwsh
         run: ./infra/azure/Test-AzureReadiness.Tests.ps1
 
+      - name: Validar politica de actualizacion piloto sin Azure
+        shell: pwsh
+        run: ./infra/azure/Test-PilotUpdatePolicy.Tests.ps1
+
       - name: Validar prerrequisitos de integraciones sin envíos
         shell: pwsh
         run: ./scripts/Test-GymVipIntegrations.Tests.ps1

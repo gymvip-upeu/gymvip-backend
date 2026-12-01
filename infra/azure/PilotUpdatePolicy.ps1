@@ -1,0 +1,26 @@
+function Assert-PilotUpdate {
+  param([object]$App,[string]$Service,[string]$Image,[string]$SourceSha)
+  if($Service -notin @('core','comms')){throw 'Servicio desconocido'}
+  if($SourceSha -cnotmatch '^[a-f0-9]{40}$'){throw 'Se exige SHA completo'}
+  $name=if($Service -eq 'core'){'gymvip-api-pilot'}else{'gymvip-comms-pilot'}
+  $repository=if($Service -eq 'core'){'gymvip-backend'}else{'gymvip-comunicaciones'}
+  if($Image -cnotmatch "^gymvippilot061cddc\.azurecr\.io/$repository@sha256:[a-f0-9]{64}$"){throw 'Imagen fuera del registro/repositorio piloto o sin digest'}
+  if($App.name -ne $name -or $App.id -notlike '*/resourceGroups/rg-gymvip/providers/Microsoft.App/containerApps/*'){throw 'Aplicacion fuera del piloto'}
+  $p=$App.properties
+  if($p.provisioningState -ne 'Succeeded' -or $p.managedEnvironmentId -notlike '*/resourceGroups/rg-gymvip/providers/Microsoft.App/managedEnvironments/env-gymvip'){throw 'Entorno no verificado o actualizacion en curso'}
+  if($p.template.scale.minReplicas -ne 0 -or $p.template.scale.maxReplicas -ne 1){throw 'Escala fuera del presupuesto piloto'}
+  if(@($p.template.containers).Count -ne 1){throw 'Topologia no revisada'}
+  $ingress=$p.configuration.ingress
+  if($ingress.allowInsecure -ne $false){throw 'TLS de ingreso obligatorio'}
+  if($Service -eq 'comms' -and $ingress.external -ne $false){throw 'Comunicaciones debe seguir interno'}
+  if($Service -eq 'core' -and ($ingress.external -ne $true -or @($ingress.ipSecurityRestrictions).Count -lt 1)){throw 'API sin restriccion IP'}
+  $envMap=@{};foreach($entry in $p.template.containers[0].env){$envMap[$entry.name]=$entry}
+  if(!$envMap.ContainsKey('COMMS_SERVICE_TOKEN') -or !$envMap['COMMS_SERVICE_TOKEN'].secretRef){throw 'Token interno debe ser secretRef'}
+  if($Service -eq 'core'){
+    if($envMap['CULQI_LIVE_ENABLED'].value -ne 'false'){throw 'Pagos reales no autorizados'}
+    if($envMap['APP_COMMS_URL'].value -notmatch '^https://gymvip-comms-pilot\.internal\.[a-z0-9.-]+\.azurecontainerapps\.io$'){throw 'Destino interno no verificado'}
+  }else{
+    foreach($key in @('COMMS_MODE','EMAIL_MODE')){if($envMap[$key].value -ne 'simulation'){throw 'Solo simulacion autorizada'}}
+  }
+  return [pscustomobject]@{service=$Service;app=$name;previousImage=$p.template.containers[0].image;nextImage=$Image;sourceSha=$SourceSha;apply=$false}
+}

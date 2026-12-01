@@ -1,55 +1,90 @@
-name: Azure pilot images
+name: Azure pilot core image
 on:
-  push:
-    branches: [ACOSTA-MEJORAS-Y-ACTUALIZACIONES]
-    paths: ['.github/workflows/azure-pilot-images.yml']
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full SHA already approved by CI and included in develop
+        required: true
+        type: string
+      publish:
+        description: Publish to existing ACR (requires separate authorization)
+        type: boolean
+        default: false
 permissions:
   contents: read
-  id-token: write
+  actions: read
 concurrency:
-  group: azure-pilot-images
+  group: azure-pilot-core-image
   cancel-in-progress: false
 jobs:
-  build-approved-revisions:
-    if: github.repository == 'gymvip-upeu/gymvip-backend'
+  approved-source:
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      REGISTRY: ${{ vars.AZURE_PILOT_REGISTRY }}
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9ab6a97aaaff58eccdc71f0c01b67258fee11ec3
-          path: gymvip-backend
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: gymvip-upeu/gymvip-ms-comunicaciones
-          ref: 56994012f323597cd3346056c90479f5541eb38b
-          path: gymvip-comunicaciones
-          persist-credentials: false
-      - name: Validate registry destination
+      - name: Require full SHA, develop ancestry and successful CI
+        id: gate
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
-          test -n "$REGISTRY"
-          [[ "$REGISTRY" =~ ^gymvippilot[a-f0-9]{7}\.azurecr\.io$ ]]
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/develop
+          gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&status=success&per_page=20" \
+            --jq '.workflow_runs | any(.event == "push" or .event == "pull_request")' | grep -qx true
+          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+  image:
+    needs: approved-source
+    if: inputs.publish && vars.AZURE_PILOT_PUBLISH_ENABLED == 'true'
+    environment: azure-pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      REGISTRY: gymvippilot061cddc.azurecr.io
+      SOURCE_SHA: ${{ needs.approved-source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.approved-source.outputs.sha }}
+          persist-credentials: false
+      - name: Build source pinned by SHA
+        run: docker build --pull --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$REGISTRY/gymvip-backend:$SOURCE_SHA" .
+      - name: Scan container (fail on HIGH or CRITICAL)
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.67.2 image --exit-code 1 --severity HIGH,CRITICAL "$REGISTRY/gymvip-backend:$SOURCE_SHA"
       - uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_PILOT_BUILD_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_PILOT_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_PILOT_SUBSCRIPTION_ID }}
-      - name: Authenticate registry with federated identity
+      - name: Publish immutable reference without deployment
         shell: bash
         run: |
-          az acr login --name "${REGISTRY%%.azurecr.io}"
-      - name: Build and publish approved sources
-        shell: bash
-        run: |
-          docker build --pull --label org.opencontainers.image.revision=9ab6a97aaaff58eccdc71f0c01b67258fee11ec3 -t "$REGISTRY/gymvip-backend:9ab6a97" gymvip-backend
-          docker push "$REGISTRY/gymvip-backend:9ab6a97"
-          docker build --pull --label org.opencontainers.image.revision=56994012f323597cd3346056c90479f5541eb38b -t "$REGISTRY/gymvip-comunicaciones:5699401" gymvip-comunicaciones
-          docker push "$REGISTRY/gymvip-comunicaciones:5699401"
+          set -euo pipefail
+          az acr login -n gymvippilot061cddc
+          # Do not overwrite an existing SHA tag with a second build.
+          if az acr repository show -n gymvippilot061cddc --image "gymvip-backend:$SOURCE_SHA" -o none 2>/dev/null; then
+            echo 'SHA tag exists; inspect its digest instead of replacing it.' >&2
+            exit 1
+          fi
+          docker push "$REGISTRY/gymvip-backend:$SOURCE_SHA"
+          digest="$(az acr repository show -n gymvippilot061cddc --image "gymvip-backend:$SOURCE_SHA" --query digest -o tsv)"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          jq -n --arg sha "$SOURCE_SHA" --arg image "$REGISTRY/gymvip-backend@$digest" '{sha:$sha,image:$image,deployed:false}' > pilot-image.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-core-image
+          path: pilot-image.json
       - name: Remove registry login
         if: always()
-        shell: bash
         run: docker logout "$REGISTRY" || true

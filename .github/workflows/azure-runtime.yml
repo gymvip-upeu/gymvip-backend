@@ -1,51 +1,88 @@
-name: Azure runtime
+name: Azure existing pilot revision
 on:
   workflow_dispatch:
     inputs:
-      destination:
-        description: GitHub and Azure environment
+      service:
         type: choice
-        options: [staging, production]
+        options: [core, comms]
+        required: true
+      source_sha:
+        description: Full source SHA already in service develop and passed CI
+        type: string
+        required: true
+      image:
+        description: Existing ACR image pinned by sha256 digest
+        type: string
         required: true
       apply:
-        description: Apply the previously reviewed infrastructure changes
+        description: Update one existing app after separate authorization
         type: boolean
         default: false
 permissions:
   contents: read
+  actions: read
   id-token: write
 concurrency:
-  group: azure-runtime-${{ inputs.destination }}
+  group: azure-pilot-${{ inputs.service }}-revision
+  cancel-in-progress: false
 jobs:
-  deploy:
+  reviewed-pilot:
     if: github.ref == 'refs/heads/develop'
+    environment: azure-pilot
     runs-on: ubuntu-latest
-    environment: ${{ inputs.destination }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check service CI and develop ancestry
+        env:
+          SERVICE: ${{ inputs.service }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if [ "$SERVICE" = core ]; then repository=gymvip-upeu/gymvip-backend; else repository=gymvip-upeu/gymvip-ms-comunicaciones; fi
+          gh api "repos/$repository/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&status=success&per_page=20" --jq '.workflow_runs | any(.event == "push" or .event == "pull_request")' | grep -qx true
+          state="$(gh api "repos/$repository/compare/$SOURCE_SHA...develop" --jq .status)"
+          [[ "$state" = identical || "$state" = ahead ]]
       - uses: azure/login@v2
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Validate and preview changes
+          client-id: ${{ vars.AZURE_PILOT_BUILD_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_PILOT_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_PILOT_SUBSCRIPTION_ID }}
+      - name: Plan or update existing app (never provisioning)
+        shell: pwsh
         env:
-          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
-          PARAMETERS: ${{ vars.AZURE_RUNTIME_PARAMETERS }}
+          PILOT_SERVICE: ${{ inputs.service }}
+          PILOT_SHA: ${{ inputs.source_sha }}
+          PILOT_IMAGE: ${{ inputs.image }}
+          APPLY_REQUESTED: ${{ inputs.apply }}
+          APPLY_ENABLED: ${{ vars.AZURE_PILOT_UPDATE_ENABLED }}
         run: |
-          printf '%s' "$PARAMETERS" > "$RUNNER_TEMP/azure-runtime.json"
-          environment_id="$(jq -er '.parameters.containerEnvironmentId.value' "$RUNNER_TEMP/azure-runtime.json")"
-          internal="$(az resource show --ids "$environment_id" --query 'properties.vnetConfiguration.internal' -o tsv)"
-          if [ "$internal" != "true" ]; then
-            echo 'Container Apps must use an internal VNet environment.' >&2
-            exit 1
-          fi
-          az deployment group what-if --resource-group "$RESOURCE_GROUP" \
-            --template-file infra/azure/main.bicep --parameters "@$RUNNER_TEMP/azure-runtime.json"
-      - name: Apply reviewed changes
+          $apply = $env:APPLY_REQUESTED -ceq 'true'
+          if($apply -and $env:APPLY_ENABLED -cne 'true'){throw 'Runtime updates remain disabled'}
+          if($apply){$env:GYMVIP_PILOT_APPLY_APPROVED='PILOT_ONLY_NO_RENDER'}
+          ./infra/azure/Update-AzurePilotImage.ps1 -Service $env:PILOT_SERVICE -SourceSha $env:PILOT_SHA -Image $env:PILOT_IMAGE -Apply:$apply
+      - name: Local process health after approved update
         if: inputs.apply
         env:
-          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          SERVICE: ${{ inputs.service }}
+        shell: bash
         run: |
-          az deployment group create --resource-group "$RESOURCE_GROUP" \
-            --template-file infra/azure/main.bicep --parameters "@$RUNNER_TEMP/azure-runtime.json"
+          set -euo pipefail
+          if [ "$SERVICE" = core ]; then
+            az containerapp exec -g rg-gymvip -n gymvip-api-pilot --command 'wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health/liveness'
+            az containerapp exec -g rg-gymvip -n gymvip-api-pilot --command 'wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health/readiness'
+          else
+            az containerapp exec -g rg-gymvip -n gymvip-comms-pilot --command 'wget -q -O /dev/null http://127.0.0.1:8085/api/v1/health'
+          fi
+          echo 'Local process checks only. Authorized browser CORS and authenticated core-to-comms checks are separate gates before cutover.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pilot-revision-${{ inputs.service }}
+          path: target/pilot-update/
+          if-no-files-found: ignore
