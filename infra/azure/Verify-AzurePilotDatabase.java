@@ -24,7 +24,7 @@ class VerifyAzurePilotDatabase {
                     p.setString(1,other);try(ResultSet r=p.executeQuery()){r.next();if(r.getBoolean(1))throw new IllegalStateException("Cross-database CONNECT allowed");}
                 }
                 String table=database.endsWith("core")?"public.flyway_schema_history":"comms.flyway_schema_history_comms";
-                int expected=database.endsWith("core")?54:3;
+                int expected=database.endsWith("core")?56:4;
                 try(Statement s=c.createStatement();ResultSet r=s.executeQuery("SELECT max(version::integer),bool_and(success) FROM "+table+" WHERE version IS NOT NULL")){
                     if(!r.next()||r.getInt(1)!=expected||!r.getBoolean(2))throw new IllegalStateException("Unexpected migration state");
                     System.out.println("PILOT_DATABASE_VERIFIED="+database+";flyway="+r.getInt(1)+";tls=true;privileged=false;crossConnect=false");
