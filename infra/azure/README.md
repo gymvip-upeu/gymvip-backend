@@ -1,5 +1,21 @@
 # Despliegue GYM VIP en Azure
 
+## Estado vigente — 01/12/2026
+
+Este apartado sustituye los estados históricos de preparación que siguen debajo.
+Se actualizaron las dos aplicaciones existentes, sin crear recursos ni modificar Render.
+El grupo conserva nueve recursos; ambas apps mantienen mínimo 0 / máximo 1 réplica.
+
+- API: revisión `gymvip-api-pilot--v4-43ceaf76912f`, fuente develop `43ceaf76912fc4fb9c31d26c58b169dda393dd9f`. Readiness y liveness HTTP 200; Flyway V56 confirmado en logs de arranque.
+- Comunicaciones: revisión `gymvip-comms-pilot--v4-c93037ed106f`, fuente develop `c93037ed106f2588bbf286d9b60e846160613a1e`. ARM indica revisión lista; ingreso interno. La entrega real de proveedores no se acredita con este estado.
+- API pública HTTPS autorizada expresamente por el propietario después de una denegación automática inicial. Se quitaron restricciones IP **solo** de `gymvip-api-pilot`. JWT, MFA, permisos y los dos orígenes CORS exactos permanecen. No se abrió PostgreSQL ni el microservicio a Internet.
+- URL pública: `https://gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io`. El sufijo es `.io`, nunca `.SSio`.
+- Cuenta inicial `superadmin@gymvip.pe`: contraseña en Key Vault `kv-gymvip-061cddc`, secreto `pilot-bootstrap-password`. No se muestra ni se copia a documentos. El login exige configurar MFA antes de permitir diagnóstico y administración; el 403 previo a ese paso es esperado.
+- `Verify-AzurePilotDatabase.java` espera core V56 y comunicaciones V4. La conexión SQL directa desde esta laptop agotó el tiempo: no se amplió el firewall para eludirlo ni se acredita esa comprobación SQL como aprobada.
+- Jib construye sobre el mismo ACR por digest. ACR Tasks no está permitido por esta suscripción. No repetir aprovisionamiento para reconstruir metadatos ni usar las plantillas completas de gateway/VM como receta del piloto económico.
+
+La documentación central en `documentos/GYM-VIP-V4/INTEGRACIONES-IMPORTACION/` distingue despliegue, autenticación y entrega. Budget US$25 sigue siendo una alerta, no un corte automático de facturación. Datos Render y Azure siguen separados.
+
 ## Piloto económico autorizado — 30/11/2026
 
 La autorización posterior permite desplegar **solo el piloto aislado**, guardar secretos en Key Vault y crear roles en sus bases nuevas, con presupuesto solicitado US$25/mes y sin tocar Render. Las secciones antiguas «sin despliegue» conservan la preparación histórica; no describen esta autorización posterior. La arquitectura completa con gateway, VM de métricas y bases privadas **no se despliega dentro de este piloto**.
