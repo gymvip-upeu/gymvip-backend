@@ -73,11 +73,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          check_local_health() {
+            local output
+            output="$(az containerapp exec -g rg-gymvip -n "$1" --command "wget -qO- http://127.0.0.1:$2$3")"
+            # exec transport success alone is not proof of HTTP/process health.
+            printf '%s' "$output" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"UP"'
+          }
           if [ "$SERVICE" = core ]; then
-            az containerapp exec -g rg-gymvip -n gymvip-api-pilot --command 'wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health/liveness'
-            az containerapp exec -g rg-gymvip -n gymvip-api-pilot --command 'wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health/readiness'
+            check_local_health gymvip-api-pilot 8080 /api/v1/health/liveness
+            check_local_health gymvip-api-pilot 8080 /api/v1/health/readiness
           else
-            az containerapp exec -g rg-gymvip -n gymvip-comms-pilot --command 'wget -q -O /dev/null http://127.0.0.1:8085/api/v1/health'
+            check_local_health gymvip-comms-pilot 8085 /api/v1/health
           fi
           echo 'Local process checks only. Authorized browser CORS and authenticated core-to-comms checks are separate gates before cutover.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
