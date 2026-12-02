@@ -102,14 +102,17 @@ public class MercadoPagoSandboxClient implements PaymentGatewayProvider {
         requireOrderIdentity(body,credential,id);
         if(!operationId.toString().equals(body.path("external_reference").asText()) || money(body.path("total_amount")).compareTo(amount)!=0)
             throw invalidResponse();
+        return new HostedCheckout(id,validatedCheckoutUrl(id,url));
+    }
+    private static String validatedCheckoutUrl(String id,String url) {
         try {
             URI target=MercadoPagoSandboxPolicy.requireCheckoutUrl(url);
             var refs=Arrays.stream(Optional.ofNullable(target.getRawQuery()).orElse("").split("&"))
                 .map(part->part.split("=",2)).filter(pair->pair.length==2&&pair[0].equals("order_id"))
                 .map(pair->URLDecoder.decode(pair[1],StandardCharsets.UTF_8)).toList();
             if(refs.size()!=1 || !id.equals(refs.getFirst()))throw invalidResponse();
+            return url;
         }catch(RuntimeException invalid){throw invalidResponse();}
-        return new HostedCheckout(id,url);
     }
     private static void requireOrderIdentity(JsonNode data,Credential credential,String id) {
         if(!MercadoPagoSandboxPolicy.testOrderId(id) || !id.equals(data.path("id").asText())
@@ -165,7 +168,9 @@ public class MercadoPagoSandboxClient implements PaymentGatewayProvider {
                         || money(payments.get(0).path("paid_amount")).compareTo(amount)!=0)throw invalidResponse();
                 status="approved";
             }
-            return new HostedPayment(orderId,operation,amount,"PEN",status,refunded,null,null);
+            String url=data.path("checkout_url").asText("");
+            return new HostedPayment(orderId,operation,amount,"PEN",status,refunded,null,null,
+                    url.isBlank()?null:validatedCheckoutUrl(orderId,url));
         }catch(RuntimeException invalid){throw invalidResponse();}
     }
     /** Full-order sandbox actions only. Never dispatch a real seller or a production ORD identifier. */

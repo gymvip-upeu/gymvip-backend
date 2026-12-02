@@ -30,7 +30,12 @@ public interface PaymentGatewayProvider {
     default void refundCheckout(UUID organizationId,String orderId,UUID requestId) { throw new IllegalStateException("Reembolso no soportado."); }
     record HostedCheckout(String id,String url) {}
     record HostedPayment(String id,UUID operationId,BigDecimal amountPen,String currency,String status,
-                         BigDecimal refundedAmountPen,BigDecimal gatewayFeePen,BigDecimal merchantNetPen) {}
+                         BigDecimal refundedAmountPen,BigDecimal gatewayFeePen,BigDecimal merchantNetPen,String checkoutUrl) {
+        public HostedPayment(String id,UUID operationId,BigDecimal amountPen,String currency,String status,
+                BigDecimal refundedAmountPen,BigDecimal gatewayFeePen,BigDecimal merchantNetPen) {
+            this(id,operationId,amountPen,currency,status,refundedAmountPen,gatewayFeePen,merchantNetPen,null);
+        }
+    }
 
     record PaymentVerificationResult(
             boolean isSuccessful,

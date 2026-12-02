@@ -34,8 +34,9 @@ public class SupplementSandboxPaymentController {
     }
     @PostMapping("/api/v1/admin/orders/{id}/sandbox-reconcile")
     @PreAuthorize("hasAuthority('orders.dispatch')")
-    public SupplementPaymentLinkService.LinkStatus reconcile(@PathVariable UUID id,
+    public SupplementPaymentLinkService.LinkStatus reconcile(@PathVariable UUID id,Authentication auth,
+            @RequestParam(required=false) String providerOrderId,
             @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
-        scope.requireOrder(id,organizationId,branchId);return payments.reconcileSandbox(id);
+        scope.requireOrder(id,organizationId,branchId);return payments.reconcileSandbox(id,providerOrderId,auth.getName());
     }
 }

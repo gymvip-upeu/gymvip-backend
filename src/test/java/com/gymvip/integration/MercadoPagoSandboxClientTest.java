@@ -59,4 +59,16 @@ class MercadoPagoSandboxClientTest {
   merchant("test_user","1234567");server.expect(requestTo("https://api.mercadopago.com/v1/orders/"+ORDER+"/refund")).andExpect(method(HttpMethod.POST)).andExpect(header("X-Idempotency-Key",refund.toString())).andRespond(withSuccess());
   c.cancelCheckout(ORG,ORDER,cancel);c.refundCheckout(ORG,ORDER,refund);server.verify();
  }
+
+ @Test void recoveryRejectsCheckoutUrlForAnotherOrderOrHost() throws Exception {
+  var c=client();UUID operation=UUID.randomUUID();
+  for(String url:List.of("https://attacker.example/checkout/v1/redirect?order_id="+ORDER,
+      "https://www.mercadopago.com.pe/checkout/v1/redirect?order_id=ORDTST00000000000000000000")){
+   merchant("test_user","1234567");
+   server.expect(requestTo("https://api.mercadopago.com/v1/orders/"+ORDER))
+       .andRespond(withSuccess(order(operation,"created").put("checkout_url",url).toString(),MediaType.APPLICATION_JSON));
+  }
+  assertThrows(IllegalStateException.class,()->c.lookupCheckoutPayment(ORG,ORDER));
+  assertThrows(IllegalStateException.class,()->c.lookupCheckoutPayment(ORG,ORDER));server.verify();
+ }
 }
