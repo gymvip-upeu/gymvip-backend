@@ -134,7 +134,8 @@ public final class PermissionCatalog {
     ));
 
     private static final Set<String> SUPER_ADMIN_PERMS = union(CORP_ADMIN_PERMS, Set.of(
-            "platform.manage", "security.permissions.manage", "integrations.read", "integrations.test"
+            "platform.manage", "security.permissions.manage", "integrations.read", "integrations.test",
+            "incidents.close", "training.sessions.log"
     ));
 
     private static final Set<String> CLIENT_PERMS = Set.of(

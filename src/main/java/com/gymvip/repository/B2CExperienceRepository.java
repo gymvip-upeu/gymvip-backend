@@ -48,23 +48,66 @@ public class B2CExperienceRepository {
 
     public List<Map<String, Object>> listPublicGymsShowcase(String q, String city, String district,
             BigDecimal minPrice, BigDecimal maxPrice, String amenity) {
-        List<Map<String, Object>> orgs = jdbc.queryForList(
+        return publicShowcase(readPublicOrganizations(null), q, city, district, minPrice, maxPrice, amenity);
+    }
+
+    private List<Map<String, Object>> readPublicOrganizations(String identifier) {
+        String sql =
                 "SELECT o.id, o.code, o.name, o.description, o.plan_tier, " +
                         "cp.slug, cp.headline, cp.tagline, cp.about_text, cp.amenities_json, cp.schedule_json, " +
                         "cp.reference_plans_json, cp.gallery_urls_json, cp.services_json, cp.location_reference, cp.contact_whatsapp, cp.instagram_handle, cp.website_url " +
                         "FROM organizations o " +
                         "JOIN organization_commercial_profiles cp ON cp.organization_id = o.id AND cp.publish_status = 'PUBLICADO' " +
-                        "WHERE UPPER(o.status) = 'ACTIVO' AND o.is_published = TRUE " +
-                        "ORDER BY o.name ASC"
-        );
+                        "WHERE UPPER(o.status) = 'ACTIVO' AND o.is_published = TRUE ";
+        if (identifier == null) return jdbc.queryForList(sql + "ORDER BY o.name ASC");
+
+        // A name/code/slug collision must not select a gym with no visible branch before LIMIT.
+        return jdbc.queryForList(sql +
+                "AND (LOWER(o.id::text) = LOWER(?) OR LOWER(o.code) = LOWER(?) OR LOWER(cp.slug) = LOWER(?)) " +
+                "AND EXISTS (SELECT 1 FROM branches b WHERE b.organization_id = o.id " +
+                "AND b.is_published = TRUE AND UPPER(b.status) = 'ACTIVO') " +
+                "ORDER BY o.name ASC LIMIT 1", identifier, identifier, identifier);
+    }
+
+    /** One candidate read plus three batch reads, with the existing public DTO and filter semantics. */
+    private List<Map<String, Object>> publicShowcase(List<Map<String, Object>> orgs, String q, String city, String district,
+            BigDecimal minPrice, BigDecimal maxPrice, String amenity) {
+        if (orgs.isEmpty()) return List.of();
+
+        // Bind a PostgreSQL UUID array rather than growing an IN placeholder list with the directory.
+        StringJoiner ids = new StringJoiner(",", "{", "}");
+        for (Map<String, Object> org : orgs) ids.add(((UUID) org.get("id")).toString());
+        String organizationIds = ids.toString();
+
+        List<Map<String, Object>> branchRows = jdbc.queryForList(
+                "SELECT b.id, b.organization_id, b.code, b.name, b.city, b.district, b.address, b.phone, " +
+                        "b.schedule_summary, b.services_summary, b.capacity " +
+                        "FROM branches b JOIN organizations o ON o.id = b.organization_id " +
+                        "JOIN organization_commercial_profiles cp ON cp.organization_id = o.id " +
+                        "WHERE b.organization_id = ANY(?::uuid[]) AND b.is_published = TRUE AND UPPER(b.status) = 'ACTIVO' " +
+                        "AND UPPER(o.status) = 'ACTIVO' AND o.is_published = TRUE AND cp.publish_status = 'PUBLICADO' " +
+                        "ORDER BY b.name ASC", organizationIds);
+        Map<UUID, List<Map<String, Object>>> branchesByOrg = new HashMap<>();
+        for (Map<String, Object> branch : branchRows) {
+            branchesByOrg.computeIfAbsent((UUID) branch.get("organization_id"), ignored -> new ArrayList<>()).add(branch);
+        }
 
         List<Map<String, Object>> reviewAggs = jdbc.queryForList(
                 "SELECT organization_id, COUNT(*) AS reviews_count, COALESCE(ROUND(AVG(rating_overall), 2), 0) AS avg_rating " +
-                        "FROM gym_reviews WHERE status = 'PUBLICADA' GROUP BY organization_id"
+                        "FROM gym_reviews WHERE organization_id = ANY(?::uuid[]) AND status = 'PUBLICADA' GROUP BY organization_id",
+                organizationIds
         );
         Map<String, Map<String, Object>> aggByOrg = new HashMap<>();
         for (Map<String, Object> r : reviewAggs) {
             aggByOrg.put(String.valueOf(r.get("organization_id")), r);
+        }
+
+        Map<UUID, Long> promotionsByOrg = new HashMap<>();
+        for (Map<String, Object> promotion : jdbc.queryForList(
+                "SELECT organization_id, COUNT(*) AS active_group_promos_count FROM group_promotions " +
+                        "WHERE organization_id = ANY(?::uuid[]) AND status = 'ACTIVA' " +
+                        "AND CURRENT_DATE BETWEEN valid_from AND valid_until GROUP BY organization_id", organizationIds)) {
+            promotionsByOrg.put((UUID) promotion.get("organization_id"), ((Number) promotion.get("active_group_promos_count")).longValue());
         }
 
         String query = q != null ? q.trim().toLowerCase(Locale.ROOT) : "";
@@ -74,11 +117,7 @@ public class B2CExperienceRepository {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> org : orgs) {
             UUID orgId = (UUID) org.get("id");
-            List<Map<String, Object>> branches = jdbc.queryForList(
-                    "SELECT id, organization_id, code, name, city, district, address, phone, schedule_summary, services_summary, capacity " +
-                            "FROM branches WHERE organization_id = ? AND is_published = TRUE AND UPPER(status) = 'ACTIVO' ORDER BY name ASC",
-                    orgId
-            ).stream().filter(b ->
+            List<Map<String, Object>> branches = branchesByOrg.getOrDefault(orgId, List.of()).stream().filter(b ->
                     (cityFilter.isEmpty() || String.valueOf(b.get("city")).toLowerCase(Locale.ROOT).contains(cityFilter))
                             && (districtFilter.isEmpty() || String.valueOf(b.get("district")).toLowerCase(Locale.ROOT).contains(districtFilter))
                             && (query.isEmpty()
@@ -101,10 +140,7 @@ public class B2CExperienceRepository {
                 Map<String, Object> agg = aggByOrg.get(String.valueOf(orgId));
                 dto.put("reviewsCount", agg != null ? ((Number) agg.get("reviews_count")).longValue() : 0L);
                 dto.put("avgRating", agg != null ? new BigDecimal(String.valueOf(agg.get("avg_rating"))) : BigDecimal.ZERO);
-                dto.put("activeGroupPromosCount", jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM group_promotions WHERE organization_id = ? AND status = 'ACTIVA' AND CURRENT_DATE BETWEEN valid_from AND valid_until",
-                        Long.class, orgId
-                ));
+                dto.put("activeGroupPromosCount", promotionsByOrg.getOrDefault(orgId, 0L));
                 result.add(dto);
             }
         }
@@ -144,11 +180,8 @@ public class B2CExperienceRepository {
     }
 
     public Map<String, Object> getPublicGymDetail(String slugOrId) {
-        List<Map<String, Object>> matches = listPublicGymsShowcase(null, null, null).stream()
-                .filter(g -> slugOrId.equalsIgnoreCase(String.valueOf(g.get("id")))
-                        || slugOrId.equalsIgnoreCase(String.valueOf(g.get("code")))
-                        || slugOrId.equalsIgnoreCase(String.valueOf(g.get("slug"))))
-                .toList();
+        if (slugOrId == null) throw new ResourceNotFoundException("Gimnasio no encontrado en el catálogo público.");
+        List<Map<String, Object>> matches = publicShowcase(readPublicOrganizations(slugOrId), null, null, null, null, null, null);
         if (matches.isEmpty()) {
             throw new ResourceNotFoundException("Gimnasio no encontrado en el catálogo público.");
         }

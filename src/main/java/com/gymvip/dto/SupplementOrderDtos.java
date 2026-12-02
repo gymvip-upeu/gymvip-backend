@@ -118,8 +118,76 @@ public class SupplementOrderDtos {
             String fulfilledAtUtc,
             String customerNotes,
             String createdAtUtc,
-            List<OrderItemDto> items
-    ) {}
+            List<OrderItemDto> items,
+            String paymentEnvironment,
+            boolean financialReviewRequired
+    ) {
+        public OrderDetailDto(UUID id,
+                String orderNumber,
+                UUID clientId,
+                String clientName,
+                String clientDocumentMasked,
+                String clientPhone,
+                String orderStatus,
+                String paymentStatus,
+                String fulfillmentStatus,
+                BigDecimal subtotalPen,
+                BigDecimal discountPen,
+                BigDecimal totalPen,
+                String paymentMethod,
+                String paymentReference,
+                String paymentEvidenceUrl,
+                String paymentEvidenceNotes,
+                String paymentEvidenceAtUtc,
+                String verifiedBy,
+                String verifiedAtUtc,
+                BigDecimal verifiedAmountPen,
+                String rejectionReason,
+                String cancellationReason,
+                String reservationExpiresAtUtc,
+                boolean stockReserved,
+                boolean hasPickupToken,
+                String fulfilledBy,
+                String fulfilledAtUtc,
+                String customerNotes,
+                String createdAtUtc,
+                List<OrderItemDto> items) {
+            this(id,orderNumber,clientId,clientName,clientDocumentMasked,clientPhone,orderStatus,paymentStatus,fulfillmentStatus,subtotalPen,discountPen,totalPen,paymentMethod,paymentReference,paymentEvidenceUrl,paymentEvidenceNotes,paymentEvidenceAtUtc,verifiedBy,verifiedAtUtc,verifiedAmountPen,rejectionReason,cancellationReason,reservationExpiresAtUtc,stockReserved,hasPickupToken,fulfilledBy,fulfilledAtUtc,customerNotes,createdAtUtc,items,"NOT_CLASSIFIED",false);
+        }
+        public OrderDetailDto(UUID id,
+                String orderNumber,
+                UUID clientId,
+                String clientName,
+                String clientDocumentMasked,
+                String clientPhone,
+                String orderStatus,
+                String paymentStatus,
+                String fulfillmentStatus,
+                BigDecimal subtotalPen,
+                BigDecimal discountPen,
+                BigDecimal totalPen,
+                String paymentMethod,
+                String paymentReference,
+                String paymentEvidenceUrl,
+                String paymentEvidenceNotes,
+                String paymentEvidenceAtUtc,
+                String verifiedBy,
+                String verifiedAtUtc,
+                BigDecimal verifiedAmountPen,
+                String rejectionReason,
+                String cancellationReason,
+                String reservationExpiresAtUtc,
+                boolean stockReserved,
+                boolean hasPickupToken,
+                String fulfilledBy,
+                String fulfilledAtUtc,
+                String customerNotes,
+                String createdAtUtc,
+                List<OrderItemDto> items,
+                String paymentEnvironment) {
+            this(id,orderNumber,clientId,clientName,clientDocumentMasked,clientPhone,orderStatus,paymentStatus,fulfillmentStatus,subtotalPen,discountPen,totalPen,paymentMethod,paymentReference,paymentEvidenceUrl,paymentEvidenceNotes,paymentEvidenceAtUtc,verifiedBy,verifiedAtUtc,verifiedAmountPen,rejectionReason,cancellationReason,reservationExpiresAtUtc,stockReserved,hasPickupToken,fulfilledBy,fulfilledAtUtc,customerNotes,createdAtUtc,items,paymentEnvironment,false);
+        }
+    }
 
     public record PickupTicketDto(
             String orderNumber,
@@ -135,6 +203,27 @@ public class SupplementOrderDtos {
             boolean isConsumed,
             String consumedAtUtc,
             String instructions,
-            String disclaimer
-    ) {}
+            String disclaimer,
+            String organizationName,
+            String branchName,
+            String expiresAtUtc,
+            String paymentEnvironment
+    ) {
+        public PickupTicketDto(String orderNumber,
+                String pickupToken,
+                String clientName,
+                String clientDocumentMasked,
+                List<OrderItemDto> items,
+                BigDecimal totalPen,
+                String orderStatus,
+                String paymentStatus,
+                String fulfillmentStatus,
+                String issuedAtUtc,
+                boolean isConsumed,
+                String consumedAtUtc,
+                String instructions,
+                String disclaimer) {
+            this(orderNumber,pickupToken,clientName,clientDocumentMasked,items,totalPen,orderStatus,paymentStatus,fulfillmentStatus,issuedAtUtc,isConsumed,consumedAtUtc,instructions,disclaimer,null,null,null,"NOT_CLASSIFIED");
+        }
+    }
 }

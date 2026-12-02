@@ -24,10 +24,17 @@ public class SaasPlatformController {
 
     private final SaasPlatformRepository repository;
     private final CompanyInvitationService invitations;
+    private final com.gymvip.service.CompanyFiscalVerificationService fiscalVerification;
 
     public SaasPlatformController(SaasPlatformRepository repository, CompanyInvitationService invitations) {
+        this(repository,invitations,null);
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public SaasPlatformController(SaasPlatformRepository repository,CompanyInvitationService invitations,
+            com.gymvip.service.CompanyFiscalVerificationService fiscalVerification) {
         this.repository = repository;
         this.invitations = invitations;
+        this.fiscalVerification = fiscalVerification;
     }
 
     @GetMapping("/metrics")
@@ -202,14 +209,24 @@ public class SaasPlatformController {
             @NotBlank @jakarta.validation.constraints.Pattern(regexp = "HABIDO|OBSERVADO") String fiscalCondition,
             @NotBlank @jakarta.validation.constraints.Size(max = 200) String verifiedBusinessName,
             @NotBlank @jakarta.validation.constraints.Size(max = 240) String representativeEvidence,
-            boolean contactConfirmed) {}
+            boolean contactConfirmed,
+            @jakarta.validation.constraints.Pattern(regexp="SUNAT_MANUAL") String fiscalSource,
+            java.time.Instant fiscalCheckedAt,
+            @jakarta.validation.constraints.Size(max=240) String fiscalEvidenceReference) {
+        public CompanyVerificationRequest(String fiscalStatus,String fiscalCondition,String verifiedBusinessName,
+                String representativeEvidence,boolean contactConfirmed){
+            this(fiscalStatus,fiscalCondition,verifiedBusinessName,representativeEvidence,contactConfirmed,null,null,null);
+        }
+    }
 
     @PutMapping("/company-requests/{id}/verification")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Map<String, Object>> verifyCompanyRequest(@PathVariable UUID id,
             @Valid @RequestBody CompanyVerificationRequest request, Authentication auth) {
-        return ResponseEntity.ok(repository.recordCompanyVerification(id, request.fiscalStatus(), request.fiscalCondition(),
-                request.verifiedBusinessName(), request.representativeEvidence(), request.contactConfirmed(), auth.getName()));
+        if(fiscalVerification==null)throw new com.gymvip.exception.ConflictException("Utiliza el flujo de revisión fiscal con evidencia.");
+        var review=new com.gymvip.service.CompanyFiscalVerificationService.Review(request.fiscalStatus(),request.fiscalCondition(),
+                request.verifiedBusinessName(),request.representativeEvidence(),request.contactConfirmed(),request.fiscalSource(),request.fiscalCheckedAt(),request.fiscalEvidenceReference());
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(fiscalVerification.recordReview(auth.getName(),id,review));
     }
 
     @PostMapping("/company-requests/{id}/approve")

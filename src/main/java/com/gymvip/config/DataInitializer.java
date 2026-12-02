@@ -90,14 +90,14 @@ public class DataInitializer implements CommandLineRunner {
         if (!adminExists) {
             String pwd = resolveInitialPassword(adminInitialPassword, isProd, "Admin123!", "APP_ADMIN_INITIAL_PASSWORD", "admin@vipcenterfit.pe");
             if (pwd != null) {
-                accountRepository.save(new Account(
+                accountRepository.save(demoStaffScope(new Account(
                         UUID.randomUUID(),
                         "admin@vipcenterfit.pe",
                         passwordEncoder.encode(pwd),
                         Set.of("ADMIN_EMPRESA"),
                         "ACTIVO",
                         false
-                ));
+                ), isProd));
                 log.info("Semilla de personal creada: admin@vipcenterfit.pe (Rol: ADMIN_EMPRESA)");
             }
         }
@@ -105,14 +105,14 @@ public class DataInitializer implements CommandLineRunner {
         if (!gerenteExists) {
             String pwd = resolveInitialPassword(gerenteInitialPassword, isProd, "Gerente123!", "APP_GERENTE_INITIAL_PASSWORD", "gerente@vipcenterfit.pe");
             if (pwd != null) {
-                accountRepository.save(new Account(
+                accountRepository.save(demoStaffScope(new Account(
                         UUID.randomUUID(),
                         "gerente@vipcenterfit.pe",
                         passwordEncoder.encode(pwd),
                         Set.of(Role.GERENTE.name()),
                         "ACTIVO",
                         false
-                ));
+                ), isProd));
                 log.info("Semilla de personal creada: gerente@vipcenterfit.pe (Rol: GERENTE / Dirección y Finanzas)");
             }
         }
@@ -120,17 +120,26 @@ public class DataInitializer implements CommandLineRunner {
         if (!recepcionExists) {
             String pwd = resolveInitialPassword(recepcionInitialPassword, isProd, "Recepcion123!", "APP_RECEPCION_INITIAL_PASSWORD", "recepcion@vipcenterfit.pe");
             if (pwd != null) {
-                accountRepository.save(new Account(
+                accountRepository.save(demoStaffScope(new Account(
                         UUID.randomUUID(),
                         "recepcion@vipcenterfit.pe",
                         passwordEncoder.encode(pwd),
                         Set.of(Role.RECEPCION.name()),
                         "ACTIVO",
                         false
-                ));
+                ), isProd));
                 log.info("Semilla de personal creada: recepcion@vipcenterfit.pe (Rol: RECEPCION)");
             }
         }
+    }
+
+    private Account demoStaffScope(Account account, boolean isProd) {
+        // This is an explicit development fixture, never an inferred production scope.
+        if (!isProd && devDefaultsEnabled) {
+            account.setOrganizationId(com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID);
+            account.setPrimaryBranchId(com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID);
+        }
+        return account;
     }
 
     private String resolveInitialPassword(String configured, boolean isProd, String devFallback, String envName, String email) {

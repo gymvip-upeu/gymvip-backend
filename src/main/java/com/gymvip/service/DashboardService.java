@@ -33,7 +33,7 @@ public class DashboardService {
             ), scoped_attendance AS (
                 SELECT a.* FROM member_attendance a JOIN scoped_clients c ON c.id=a.client_id
             ), scoped_orders AS (
-                SELECT o.* FROM supplement_orders o JOIN scoped_branches b ON b.id=o.branch_id
+                SELECT o.* FROM supplement_orders o JOIN scoped_branches b ON b.id=o.branch_id WHERE o.payment_environment<>'SANDBOX'
             ), scoped_payments AS (
                 SELECT r.* FROM payment_records r JOIN scoped_memberships m ON m.id=r.membership_id
             )

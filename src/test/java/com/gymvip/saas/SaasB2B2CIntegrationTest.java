@@ -128,6 +128,15 @@ public class SaasB2B2CIntegrationTest {
                 .andExpect(jsonPath("$.updateAvailable").doesNotExist());
     }
 
+    private String validSyntheticRuc() {
+        String prefix=String.format(java.util.Locale.ROOT,"20%08d",new java.security.SecureRandom().nextInt(100_000_000));
+        for(int digit=0;digit<10;digit++) {
+            String candidate=prefix+digit;
+            if(com.gymvip.integration.ApiPeruDevRucClient.validRuc(candidate))return candidate;
+        }
+        throw new IllegalStateException("No se pudo preparar el RUC sintético de la fixture.");
+    }
+
     private void verifyCompany(UUID requestId, String legalName) throws Exception {
         mockMvc.perform(put("/api/v1/platform/company-requests/{id}/verification", requestId)
                         .header("Authorization", "Bearer " + superAdminToken)
@@ -135,14 +144,16 @@ public class SaasB2B2CIntegrationTest {
                         .content(objectMapper.writeValueAsBytes(Map.of(
                                 "fiscalStatus", "ACTIVO", "fiscalCondition", "HABIDO",
                                 "verifiedBusinessName", legalName, "representativeEvidence", "Referencia QA de representación",
-                                "contactConfirmed", true))))
+                                "contactConfirmed", true, "fiscalSource", "SUNAT_MANUAL",
+                                "fiscalCheckedAt", java.time.Instant.now().toString(),
+                                "fiscalEvidenceReference", "QA-SUNAT-"+requestId))))
                 .andExpect(status().isOk());
     }
 
     @Test
     void approvedCompanyRemainsPrivateAndTemporaryPasswordExpiresAndIsSingleUse() throws Exception {
         String email = "empresa-" + UUID.randomUUID() + "@example.test";
-        String ruc = String.valueOf(20_000_000_000L + new java.security.SecureRandom().nextInt(100_000_000));
+        String ruc = validSyntheticRuc();
         var submitted = mockMvc.perform(post("/api/v1/public/company-requests")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsBytes(Map.of(
@@ -239,7 +250,7 @@ public class SaasB2B2CIntegrationTest {
 
     @Test
     void fullB2BOnboardingApprovalCommissionLedgerAndExportPortabilityFlow() throws Exception {
-        String ruc = "20" + String.format("%09d", Math.abs(UUID.randomUUID().hashCode()) % 1_000_000_000);
+        String ruc = validSyntheticRuc();
         Map<String, Object> reqPayload = Map.ofEntries(
                 Map.entry("businessName", "Power Zone Fitness SAC"),
                 Map.entry("commercialName", "Power Zone Lima"),

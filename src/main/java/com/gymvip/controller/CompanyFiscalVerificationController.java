@@ -24,11 +24,11 @@ public class CompanyFiscalVerificationController {
     @PostMapping("/verify-ruc")
     public ResponseEntity<ApiPeruDevRucClient.Lookup> verify(Authentication auth, @PathVariable UUID id) {
         var result = verification.verify(auth.getName(), id);
-        return ResponseEntity.status(ApiPeruDevRucClient.status(result)).body(result);
+        return ResponseEntity.status(ApiPeruDevRucClient.status(result)).cacheControl(org.springframework.http.CacheControl.noStore()).body(result);
     }
 
     @GetMapping("/fiscal-checks")
-    public List<Map<String, Object>> history(Authentication auth, @PathVariable UUID id) {
-        return verification.history(auth.getName(), id);
+    public ResponseEntity<List<Map<String, Object>>> history(Authentication auth, @PathVariable UUID id) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(verification.history(auth.getName(), id));
     }
 }

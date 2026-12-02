@@ -9,6 +9,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -35,6 +36,31 @@ final class DataImportServiceWorkbook {
     record Upload(String filename, byte[] bytes, List<InputRow> rows, List<String> issues) {}
 
     private DataImportServiceWorkbook() {}
+
+    /** Writes data cells as strings, never formulas; keeps source row coordinates for review. */
+    static byte[] corrected(List<InputRow> rows,Set<String> exclusions) {
+        try(var workbook=new XSSFWorkbook();var out=new ByteArrayOutputStream()) {
+            var text=workbook.createCellStyle();text.setDataFormat(workbook.createDataFormat().getFormat("@"));
+            var help=workbook.createSheet("00_INSTRUCCIONES");
+            help.createRow(0).createCell(0).setCellValue("Archivo corregido; no acredita aprobación ni activación. Para reanudar un lote previo usa el archivo original y las decisiones del historial.");
+            for(var definition:DataImportTemplateService.COLUMNS.entrySet()) {
+                var sheet=workbook.createSheet(definition.getKey());
+                var header=sheet.createRow(0);
+                for(int i=0;i<definition.getValue().size();i++) { header.createCell(i).setCellValue(definition.getValue().get(i));sheet.setDefaultColumnStyle(i,text); }
+            }
+            for(var input:rows) {
+                if(exclusions.contains(input.key()))continue;
+                var row=workbook.getSheet(input.sheet()).createRow(input.number()-1);
+                var columns=DataImportTemplateService.COLUMNS.get(input.sheet());
+                for(int i=0;i<columns.size();i++){var cell=row.createCell(i,CellType.STRING);cell.setCellValue(input.data().getOrDefault(columns.get(i),""));cell.setCellStyle(text);}
+            }
+            workbook.write(out);
+            byte[] bytes=out.toByteArray();
+            if(bytes.length>MAX_BYTES)throw new IllegalArgumentException("El archivo corregido supera 5 MB.");
+            checkZip(bytes);
+            return bytes;
+        } catch(IOException failure) { throw new IllegalArgumentException("No se pudo generar el XLSX corregido."); }
+    }
 
     static Upload read(MultipartFile file) {
         if (file == null || file.isEmpty() || file.getSize() > MAX_BYTES || file.getOriginalFilename() == null

@@ -107,12 +107,12 @@ public class ReportService {
                         """;
                 case "supplementOrders" -> """
                         SELECT count(*) FROM supplement_orders o JOIN branches b ON b.id=o.branch_id
-                        WHERE o.created_at_utc>=:startInstant AND o.created_at_utc<:endInstant
+                        WHERE o.payment_environment<>'SANDBOX' AND o.created_at_utc>=:startInstant AND o.created_at_utc<:endInstant
                         """;
                 case "supplementUnits" -> """
                         SELECT COALESCE(sum(i.quantity),0) FROM supplement_order_items i
                         JOIN supplement_orders o ON o.id=i.order_id JOIN branches b ON b.id=o.branch_id
-                        WHERE o.verified_at_utc>=:startInstant AND o.verified_at_utc<:endInstant AND o.payment_status='VERIFICADO'
+                        WHERE o.payment_environment<>'SANDBOX' AND o.verified_at_utc>=:startInstant AND o.verified_at_utc<:endInstant AND o.payment_status='VERIFICADO'
                         """;
                 case "lowStock" -> """
                         SELECT count(*) FROM supplements s JOIN branches b ON b.id=s.branch_id

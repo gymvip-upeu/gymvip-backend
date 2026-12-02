@@ -473,9 +473,17 @@ public class SupplementOrderService {
 
     /** Invocado únicamente después de verificar evento y cargo directamente con Culqi. */
     public OrderDetailDto confirmCulqiPayment(UUID orderId, BigDecimal amountPen, String chargeId) {
+        return confirmProviderPayment(orderId,amountPen,chargeId,"CULQI");
+    }
+
+    /** Internal callback: provider identity and amount must already be verified by the server adapter. */
+    public OrderDetailDto confirmProviderPayment(UUID orderId,BigDecimal amountPen,String chargeId,String provider) {
+        if(!Set.of("CULQI","MERCADOPAGO_SANDBOX").contains(provider)
+                || ("MERCADOPAGO_SANDBOX".equals(provider) && (chargeId==null || !chargeId.matches("mp_test_ORDTST[A-Z0-9]{10,60}"))))
+            throw new IllegalArgumentException("Proveedor de pago no autorizado.");
         var rows = jdbc.query("""
             SELECT order_number,order_status,payment_status,payment_method,total_pen,stock_released,
-                   reservation_expires_at_utc,client_id
+                   reservation_expires_at_utc,client_id,financial_review_required
             FROM supplement_orders WHERE id=? FOR UPDATE
         """, (rs, ignored) -> Map.of(
                 "order_number", rs.getString("order_number"),
@@ -485,11 +493,12 @@ public class SupplementOrderService {
                 "total_pen", rs.getBigDecimal("total_pen"),
                 "stock_released", rs.getBoolean("stock_released"),
                 "reservation_expires_at_utc", rs.getTimestamp("reservation_expires_at_utc").toLocalDateTime().toInstant(ZoneOffset.UTC),
-                "client_id", rs.getObject("client_id", UUID.class)
+                "client_id", rs.getObject("client_id", UUID.class),
+                "financial_review_required",rs.getBoolean("financial_review_required")
         ), orderId);
         if (rows.isEmpty()) throw new ConflictException("El pedido pagado ya no existe.");
         var data = rows.getFirst();
-        if (!"TARJETA_PASARELA".equals(data.get("payment_method")) ||
+        if (Boolean.TRUE.equals(data.get("financial_review_required")) || !"TARJETA_PASARELA".equals(data.get("payment_method")) ||
                 !"PENDIENTE".equals(data.get("payment_status")) ||
                 (boolean) data.get("stock_released") ||
                 !"PENDIENTE_PAGO".equals(data.get("order_status")) ||
@@ -499,15 +508,26 @@ public class SupplementOrderService {
         updateSql("""
             UPDATE supplement_orders
             SET order_status='CONFIRMADO_PREPARACION',payment_status='VERIFICADO',
-                fulfillment_status='EN_PREPARACION',payment_reference=?,verified_by='CULQI',
+                fulfillment_status='EN_PREPARACION',payment_reference=?,verified_by=?,
                 verified_at_utc=?,verified_amount_pen=?,updated_at_utc=?
             WHERE id=?
-        """, chargeId, now(), amountPen, now(), orderId);
-        recordOrderAudit(orderId, "CULQI_PAYMENT_VERIFIED", "PENDIENTE_PAGO", "CONFIRMADO_PREPARACION", "CULQI",
+        """, chargeId,provider, now(), amountPen, now(), orderId);
+        recordOrderAudit(orderId, provider+"_PAYMENT_VERIFIED", "PENDIENTE_PAGO", "CONFIRMADO_PREPARACION", provider,
                 "Cargo verificado por el proveedor: " + chargeId);
         queueOutboxPush((UUID) data.get("client_id"), "Pago confirmado: Pedido " + data.get("order_number"),
                 "Tu pago digital fue confirmado. Estamos preparando tu pedido.");
         return getOrderByIdInternal(orderId);
+    }
+
+    /** A refund/dispute holds delivery; stock and financial reversals require their own reviewed process. */
+    public void holdProviderPaymentForReview(UUID orderId,String paymentId,String provider,String reason) {
+        if(!"MERCADOPAGO_SANDBOX".equals(provider) || paymentId==null || !com.gymvip.integration.MercadoPagoSandboxPolicy.testOrderId(paymentId))
+            throw new IllegalArgumentException("Referencia de conciliación inválida.");
+        var rows=jdbc.query("SELECT order_status FROM supplement_orders WHERE id=? FOR UPDATE",(r,n)->r.getString(1),orderId);
+        if(rows.isEmpty())throw new ResourceNotFoundException("Pedido no encontrado.");
+        boolean refunded=Set.of("refunded","charged_back").contains(reason);
+        updateSql("UPDATE supplement_orders SET financial_review_required=true,payment_status=CASE WHEN ? THEN 'DEVUELTO' ELSE payment_status END,updated_at_utc=? WHERE id=?",refunded,now(),orderId);
+        recordOrderAudit(orderId,"GATEWAY_PAYMENT_REVIEW",rows.getFirst(),rows.getFirst(),provider,"Revisión financiera requerida: "+paymentId+" / "+reason);
     }
 
     public OrderDetailDto rejectPayment(UUID orderId, PaymentRejectionRequest req, String adminActor) {
@@ -563,7 +583,7 @@ public class SupplementOrderService {
 
     public OrderDetailDto markReadyForPickup(UUID orderId, String adminActor) {
         var order = jdbc.query("""
-            SELECT id, order_number, order_status, payment_status, fulfillment_status, pickup_token, client_id
+            SELECT id, order_number, order_status, payment_status, fulfillment_status,pickup_token,client_id,financial_review_required,pickup_token_issued_at_utc
             FROM supplement_orders
             WHERE id = ?
             FOR UPDATE
@@ -572,30 +592,35 @@ public class SupplementOrderService {
                 "payment_status", rs.getString("payment_status"),
                 "fulfillment_status", rs.getString("fulfillment_status"),
                 "pickup_token", rs.getString("pickup_token") != null ? rs.getString("pickup_token") : "",
-                "client_id", rs.getObject("client_id", UUID.class)
+                "client_id", rs.getObject("client_id", UUID.class),
+                "order_status",rs.getString("order_status"),"financial_review_required",rs.getBoolean("financial_review_required"),
+                "issued_at",rs.getTimestamp("pickup_token_issued_at_utc")!=null?rs.getTimestamp("pickup_token_issued_at_utc").toLocalDateTime().toInstant(ZoneOffset.UTC):Instant.EPOCH
         ), orderId);
 
         if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
 
         var data = order.get(0);
         String paymentStatus = (String) data.get("payment_status");
-        if (!"VERIFICADO".equalsIgnoreCase(paymentStatus)) {
+        if (!"VERIFICADO".equalsIgnoreCase(paymentStatus) || Boolean.TRUE.equals(data.get("financial_review_required"))
+                || !Set.of("CONFIRMADO_PREPARACION","LISTO_PARA_RETIRO").contains(data.get("order_status"))) {
             throw new ConflictException("No se puede marcar listo para retiro un pedido cuyo pago no ha sido verificado.");
         }
 
         String existingToken = (String) data.get("pickup_token");
-        String pickupToken = existingToken.isBlank() ? generateSecureToken("rtk_", 18) : existingToken;
+        boolean expired=!((Instant)data.get("issued_at")).plus(7,ChronoUnit.DAYS).isAfter(now());
+        if(!expired && !existingToken.isBlank() && "LISTO_PARA_RETIRO".equals(data.get("order_status")))return getOrderByIdInternal(orderId);
+        String pickupToken = existingToken.isBlank() || expired ? generateSecureToken("rtk_", 18) : existingToken;
         UUID clientId = (UUID) data.get("client_id");
 
         updateSql("""
             UPDATE supplement_orders
             SET order_status = 'LISTO_PARA_RETIRO', fulfillment_status = 'LISTO',
-                pickup_token = ?, pickup_token_issued_at_utc = COALESCE(pickup_token_issued_at_utc, ?),
+                pickup_token = ?, pickup_token_issued_at_utc = ?,
                 updated_at_utc = ?
             WHERE id = ?
         """, pickupToken, now(), now(), orderId);
 
-        recordOrderAudit(orderId, "ORDER_READY_FOR_PICKUP", "CONFIRMADO_PREPARACION", "LISTO_PARA_RETIRO", adminActor,
+        recordOrderAudit(orderId, expired && !existingToken.isBlank()?"PICKUP_TICKET_REISSUED":"ORDER_READY_FOR_PICKUP", (String)data.get("order_status"), "LISTO_PARA_RETIRO", adminActor,
                 "Pedido empaquetado y listo para retiro en mostrador.");
 
         queueOutboxPush(clientId, "¡Pedido Listo para Retiro!",
@@ -611,16 +636,22 @@ public class SupplementOrderService {
         var order = jdbc.query("""
             SELECT o.id, o.order_number, o.order_status, o.payment_status, o.fulfillment_status,
                    o.total_pen, o.pickup_token, o.pickup_token_issued_at_utc, o.pickup_token_consumed_at_utc,
-                   c.first_name, c.last_name
+                   c.first_name, c.last_name,o.financial_review_required,o.payment_environment,
+                   g.name AS organization_name,b.name AS branch_name
             FROM supplement_orders o
             JOIN clients c ON c.id = o.client_id
+            JOIN branches b ON b.id=o.branch_id JOIN organizations g ON g.id=b.organization_id
             WHERE o.id = ? AND o.account_id = ?
         """, (row, n) -> {
             String payStatus = row.getString("payment_status");
             String fulfillStatus = row.getString("fulfillment_status");
             String pickupToken = row.getString("pickup_token");
 
-            if (!"VERIFICADO".equalsIgnoreCase(payStatus) || !"LISTO".equalsIgnoreCase(fulfillStatus) || pickupToken == null || pickupToken.isBlank()) {
+            if (!"VERIFICADO".equalsIgnoreCase(payStatus) || !"LISTO".equalsIgnoreCase(fulfillStatus)
+                    || !"LISTO_PARA_RETIRO".equals(row.getString("order_status")) || row.getBoolean("financial_review_required")
+                    || row.getTimestamp("pickup_token_issued_at_utc")==null
+                    || !row.getTimestamp("pickup_token_issued_at_utc").toLocalDateTime().toInstant(ZoneOffset.UTC).plus(7,ChronoUnit.DAYS).isAfter(now())
+                    || pickupToken == null || pickupToken.isBlank()) {
                 throw new ConflictException("El ticket de retiro solo está disponible cuando el pago está verificado y el pedido está listo para entrega.");
             }
 
@@ -650,7 +681,9 @@ public class SupplementOrderService {
                     isConsumed,
                     consumedAt,
                     "Presente este código QR en el mostrador de recepción del gimnasio para reclamar sus suplementos.",
-                    "Este ticket es una credencial de entrega física y no constituye comprobante de pago electrónico SUNAT."
+                    "Este ticket es una credencial de entrega física y no constituye comprobante de pago electrónico SUNAT.",
+                    row.getString("organization_name"),row.getString("branch_name"),
+                    Instant.parse(issuedAt).plus(7,ChronoUnit.DAYS).toString(),row.getString("payment_environment")
             );
         }, orderId, accountId);
         if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
@@ -668,9 +701,11 @@ public class SupplementOrderService {
         var rows = jdbc.query("""
             SELECT o.id, o.order_number, o.order_status, o.payment_status, o.fulfillment_status,
                    o.total_pen, o.pickup_token, o.pickup_token_issued_at_utc, o.pickup_token_consumed_at_utc,
-                   c.first_name, c.last_name, c.member_code
+                   c.first_name, c.last_name, c.member_code,o.payment_environment,
+                   g.name AS organization_name,b.name AS branch_name
             FROM supplement_orders o
             JOIN clients c ON c.id = o.client_id
+            JOIN branches b ON b.id=o.branch_id JOIN organizations g ON g.id=b.organization_id
             WHERE o.pickup_token = ?
         """, (row, n) -> {
             UUID orderId = row.getObject("id", UUID.class);
@@ -703,7 +738,9 @@ public class SupplementOrderService {
                     isConsumed,
                     consumedAt,
                     "Verifique la identidad del socio y los suplementos listados antes de pulsar Confirmar Entrega.",
-                    "Este ticket es de control interno y no reemplaza comprobantes tributarios."
+                    "Este ticket es de control interno y no reemplaza comprobantes tributarios.",
+                    row.getString("organization_name"),row.getString("branch_name"),
+                    issuedAt.isBlank()?null:Instant.parse(issuedAt).plus(7,ChronoUnit.DAYS).toString(),row.getString("payment_environment")
             );
         }, token.trim());
         if (rows.isEmpty()) throw new ResourceNotFoundException("Ticket de retiro no válido o no encontrado en el servidor.");
@@ -715,7 +752,7 @@ public class SupplementOrderService {
 
         var rows = jdbc.query("""
             SELECT id, order_number, order_status, payment_status, fulfillment_status,
-                   pickup_token_consumed_at_utc, client_id
+                   pickup_token_consumed_at_utc,client_id,financial_review_required,pickup_token_issued_at_utc
             FROM supplement_orders
             WHERE pickup_token = ?
             FOR UPDATE
@@ -726,7 +763,9 @@ public class SupplementOrderService {
                 "payment_status", rs.getString("payment_status"),
                 "fulfillment_status", rs.getString("fulfillment_status"),
                 "consumed_at", rs.getTimestamp("pickup_token_consumed_at_utc") != null,
-                "client_id", rs.getObject("client_id", UUID.class)
+                "client_id", rs.getObject("client_id", UUID.class),
+                "financial_review_required",rs.getBoolean("financial_review_required"),
+                "issued_at",rs.getTimestamp("pickup_token_issued_at_utc")!=null?rs.getTimestamp("pickup_token_issued_at_utc").toLocalDateTime().toInstant(ZoneOffset.UTC):Instant.EPOCH
         ), token.trim());
 
         if (rows.isEmpty()) throw new ResourceNotFoundException("Ticket de retiro no encontrado.");
@@ -743,9 +782,14 @@ public class SupplementOrderService {
             throw new ConflictException("Este ticket de retiro ya fue consumido anteriormente. El pedido ya fue entregado.");
         }
 
-        if (!"LISTO".equalsIgnoreCase(fulfillStatus) && !"LISTO_PARA_RETIRO".equalsIgnoreCase(orderStatus)) {
+        if (!"VERIFICADO".equalsIgnoreCase((String)data.get("payment_status"))
+                || Boolean.TRUE.equals(data.get("financial_review_required"))
+                || !"LISTO".equalsIgnoreCase(fulfillStatus) || !"LISTO_PARA_RETIRO".equalsIgnoreCase(orderStatus)) {
             throw new ConflictException("El pedido no se encuentra en estado LISTO_PARA_RETIRO (Estado: " + orderStatus + ")");
         }
+
+        if(!((Instant)data.getOrDefault("issued_at",Instant.EPOCH)).plus(7,ChronoUnit.DAYS).isAfter(now()))
+            throw new ConflictException("El ticket de retiro venció. Solicita su reemisión al personal autorizado.");
 
         updateSql("""
             UPDATE supplement_orders
@@ -791,7 +835,7 @@ public class SupplementOrderService {
         if ("TARJETA_PASARELA".equals(data.get("payment_method"))) {
             Integer activeLinks = jdbc.queryForObject("""
                 SELECT count(*) FROM supplement_payment_links
-                WHERE order_id=? AND status='PENDING' AND expires_at_utc>?
+                WHERE order_id=? AND status IN ('CREATING','UNKNOWN','PENDING') AND expires_at_utc>?
             """, Integer.class, orderId, LocalDateTime.ofInstant(now(), ZoneOffset.UTC));
             if (activeLinks != null && activeLinks > 0)
                 throw new ConflictException("Espere a que venza el enlace Culqi antes de cancelar el pedido.");
@@ -943,7 +987,7 @@ public class SupplementOrderService {
                    o.verified_by, o.verified_at_utc, o.verified_amount_pen, o.rejection_reason,
                    o.cancellation_reason, o.reservation_expires_at_utc, o.stock_reserved,
                    o.pickup_token IS NOT NULL AS has_pickup_token, o.fulfilled_by, o.fulfilled_at_utc,
-                   o.customer_notes, o.created_at_utc
+                   o.customer_notes, o.created_at_utc,o.payment_environment,o.financial_review_required
             FROM supplement_orders o
             JOIN clients c ON c.id = o.client_id
             WHERE o.id = ?
@@ -981,7 +1025,8 @@ public class SupplementOrderService {
                     r.getTimestamp("fulfilled_at_utc") != null ? r.getTimestamp("fulfilled_at_utc").toLocalDateTime().toInstant(ZoneOffset.UTC).toString() : null,
                     r.getString("customer_notes"),
                     r.getTimestamp("created_at_utc") != null ? r.getTimestamp("created_at_utc").toLocalDateTime().toInstant(ZoneOffset.UTC).toString() : now().toString(),
-                    items
+                    items,
+                    r.getString("payment_environment"),r.getBoolean("financial_review_required")
             );
         }, orderId);
         if (rows.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");

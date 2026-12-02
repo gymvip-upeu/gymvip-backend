@@ -11,6 +11,11 @@ import com.gymvip.security.JwtService;
 import com.gymvip.security.SecurityConfig;
 import com.gymvip.security.TokenAuthenticationFilter;
 import com.gymvip.service.IdentityLookupService;
+import com.gymvip.service.AuditService;
+import com.gymvip.security.TenantScopeResolver;
+import com.gymvip.entity.Account;
+import org.junit.jupiter.api.BeforeEach;
+import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,8 +26,8 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -49,6 +54,39 @@ class IdentityControllerSecurityTest {
 
     @MockitoBean
     private JwtService jwt;
+    @MockitoBean private TenantScopeResolver scopes;
+    @MockitoBean private AuditService audit;
+    private final UUID company=UUID.randomUUID(),branch=UUID.randomUUID();
+    @BeforeEach void scope(){
+        when(scopes.resolveActor(any())).thenReturn(new Account());
+        when(scopes.operationalScopeForActor(any(),nullable(UUID.class),nullable(UUID.class)))
+                .thenReturn(new TenantScopeResolver.OperationalScope(company,branch));
+    }
+
+    @Test @WithMockUser(username="root@gymvip.pe",roles="SUPER_ADMIN")
+    void superAdminCanLookupOnlyWithExplicitContextAndAuditContainsNoDni() throws Exception {
+        when(identityLookupService.lookupDni("72819201")).thenReturn(IdentityLookupResponse.noEncontrado("72819201","Sin resultado"));
+        mvc.perform(post("/api/v1/identity/dni/lookup").param("organizationId",company.toString()).param("branchId",branch.toString())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"dni\":\"72819201\"}"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"));
+        verify(scopes).operationalScopeForActor(any(),eq(company),eq(branch));
+        verify(audit).recordEvent(eq("root@gymvip.pe"),eq("DNI_LOOKUP_REQUESTED"),eq("IdentityLookup"),eq(company.toString()),argThat(details->!details.contains("72819201")&&!details.contains("Sin resultado")));
+    }
+
+    @Test @WithMockUser(username="root@gymvip.pe",roles="SUPER_ADMIN")
+    void superAdminWithoutCompanyCannotCallIdentityProvider() throws Exception {
+        when(scopes.operationalScopeForActor(any(),isNull(),isNull())).thenThrow(new IllegalArgumentException("Selecciona una empresa."));
+        mvc.perform(get("/api/v1/identity/dni/lookup").param("dni","72819201")).andExpect(status().isBadRequest());
+        verifyNoInteractions(identityLookupService,audit);
+    }
+
+    @Test @WithMockUser(username="recepcion@gymvip.pe",roles="RECEPCION")
+    void foreignCompanyIsDeniedBeforeProviderOrAudit() throws Exception {
+        UUID foreign=UUID.randomUUID();
+        when(scopes.operationalScopeForActor(any(),eq(foreign),isNull())).thenThrow(new org.springframework.security.access.AccessDeniedException("Ámbito ajeno."));
+        mvc.perform(get("/api/v1/identity/dni/lookup").param("dni","72819201").param("organizationId",foreign.toString())).andExpect(status().isForbidden());
+        verifyNoInteractions(identityLookupService,audit);
+    }
 
     @Test
     @DisplayName("ADMIN puede consultar DNI y recibir 200 OK")

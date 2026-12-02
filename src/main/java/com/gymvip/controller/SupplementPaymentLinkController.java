@@ -29,8 +29,19 @@ public class SupplementPaymentLinkController {
     public record DigitalCheckoutRequest(String customerNotes, @NotBlank String idempotencyKey) {}
 
     @GetMapping("/payment-config")
-    public Map<String, Boolean> config() {
-        return Map.of("culqiEnabled", service.available());
+    public Map<String, Boolean> config(Authentication auth) {
+        return Map.of("culqiEnabled", service.available(),"mercadoPagoSandboxEnabled",service.mercadoPagoAvailable(auth.getName()));
+    }
+
+    public record ProviderCheckoutRequest(@NotBlank String provider,String customerNotes,@NotBlank String idempotencyKey) {}
+
+    @PostMapping("/checkout-digital")
+    public SupplementPaymentLinkService.LinkStatus checkoutProvider(@Valid @RequestBody ProviderCheckoutRequest request,Authentication auth) {
+        return switch(request.provider()) {
+            case "CULQI" -> service.checkoutDigital(auth.getName(),request.customerNotes(),request.idempotencyKey());
+            case "MERCADOPAGO_SANDBOX" -> service.checkoutMercadoPagoSandbox(auth.getName(),request.customerNotes(),request.idempotencyKey());
+            default -> throw new IllegalArgumentException("Proveedor de pago no autorizado.");
+        };
     }
 
     @PostMapping("/checkout-culqi")

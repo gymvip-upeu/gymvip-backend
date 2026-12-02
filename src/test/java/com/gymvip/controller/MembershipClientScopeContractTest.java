@@ -86,8 +86,16 @@ class MembershipClientScopeContractTest {
         verifyNoInteractions(memberships);
     }
 
-    @Test void historicalDefaultCompanyAccountRetainsItsDefaultBranch() {
+    @Test void unassignedHistoricalAccountCannotAcquireDefaultCompany() {
         actor.setOrganizationId(null); actor.setPrimaryBranchId(null);
+        registerBranch(TenantScopeResolver.DEFAULT_BRANCH_ID, TenantScopeResolver.DEFAULT_ORG_ID);
+        clientAt(TenantScopeResolver.DEFAULT_ORG_ID, null);
+        assertThrows(AccessDeniedException.class, () -> controller.history(client, auth));
+        verifyNoInteractions(memberships);
+    }
+
+    @Test void historicalAccountWithPersistedDefaultBranchRetainsItsCompany() {
+        actor.setOrganizationId(null); actor.setPrimaryBranchId(TenantScopeResolver.DEFAULT_BRANCH_ID);
         registerBranch(TenantScopeResolver.DEFAULT_BRANCH_ID, TenantScopeResolver.DEFAULT_ORG_ID);
         clientAt(TenantScopeResolver.DEFAULT_ORG_ID, null);
         when(memberships.history(client)).thenReturn(List.of());

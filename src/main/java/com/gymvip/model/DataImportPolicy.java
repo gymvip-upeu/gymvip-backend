@@ -27,10 +27,14 @@ public final class DataImportPolicy {
         return scope(actor, requestedOrganization, requestedBranch, null);
     }
     public static Scope scope(Account actor, UUID requestedOrganization, UUID requestedBranch, String requestedKind) {
+        return scope(actor,requestedOrganization,requestedBranch,requestedKind,actor.getOrganizationId());
+    }
+    public static Scope scope(Account actor,UUID requestedOrganization,UUID requestedBranch,String requestedKind,UUID resolvedActorOrganization) {
         boolean platform=actor.getRoles().contains("SUPER_ADMIN");
         boolean company=platform || StaffAccessPolicy.isCompanyAdmin(actor) || StaffAccessPolicy.hasRole(actor,"ADMIN") || StaffAccessPolicy.hasRole(actor,"GERENTE_GENERAL");
         if (!company && !StaffAccessPolicy.hasRole(actor,"GERENTE_SEDE")) throw denied();
-        UUID own=StaffAccessPolicy.organization(actor);
+        UUID own=resolvedActorOrganization;
+        if(!platform&&own==null)throw denied();
         if (!platform && requestedOrganization!=null && !own.equals(requestedOrganization)) throw denied();
         UUID org=platform ? requestedOrganization : own;
         UUID branch=company ? requestedBranch : actor.getPrimaryBranchId();

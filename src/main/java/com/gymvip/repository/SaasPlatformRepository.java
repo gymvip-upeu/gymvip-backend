@@ -35,14 +35,21 @@ public class SaasPlatformRepository {
     private final AccountRepository accountRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuditService audit;
+    private final com.gymvip.security.TenantScopeResolver tenants;
 
     public SaasPlatformRepository(JdbcTemplate jdbc,
                                   AccountRepository accountRepository,
                                   PasswordEncoder passwordEncoder, AuditService audit) {
+        this(jdbc,accountRepository,passwordEncoder,audit,null);
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public SaasPlatformRepository(JdbcTemplate jdbc,AccountRepository accountRepository,
+            PasswordEncoder passwordEncoder,AuditService audit,com.gymvip.security.TenantScopeResolver tenants) {
         this.jdbc = jdbc;
         this.accountRepository = accountRepository;
         this.passwordEncoder = passwordEncoder;
         this.audit = audit;
+        this.tenants = tenants;
     }
 
     public Map<String, Object> getGlobalPlatformMetrics() {
@@ -347,30 +354,33 @@ public class SaasPlatformRepository {
     }
 
     @Transactional
+    @Deprecated
     public Map<String, Object> recordCompanyVerification(UUID requestId, String fiscalStatus, String fiscalCondition,
             String businessName, String representativeEvidence, boolean contactConfirmed, String reviewer) {
-        if (jdbc.update("""
-                UPDATE organization_requests SET fiscal_status=?, fiscal_condition=?, verified_business_name=?,
-                    representative_evidence=?, verified_contact_at=CASE WHEN ? THEN NOW() ELSE NULL END,
-                    fiscal_reviewed_at=NOW(), fiscal_reviewed_by=?, updated_at_utc=NOW()
-                WHERE id=? AND approved_organization_id IS NULL AND status IN ('RECIBIDA','EN_REVISION','OBSERVADA')
-                """, fiscalStatus, fiscalCondition, businessName.trim(), representativeEvidence.trim(), contactConfirmed,
-                reviewer, requestId) != 1) {
-            throw new ConflictException("La solicitud no admite registrar una nueva validación.");
-        }
-        audit.recordEvent(reviewer, "REVIEW_COMPANY_IDENTITY", "OrganizationRequest", requestId.toString(),
-                "Consulta SUNAT registrada y representación revisada.");
-        return camelizeMap(jdbc.queryForMap("SELECT * FROM organization_requests WHERE id=?", requestId));
+        throw new ConflictException("Registra la revisión mediante el flujo de evidencia fiscal atribuida.");
     }
 
     private boolean canApproveVerifiedCompany(Map<String, Object> request) {
         if (!"ACTIVO".equals(request.get("fiscal_status")) || !"HABIDO".equals(request.get("fiscal_condition"))
                 || request.get("verified_contact_at") == null || request.get("fiscal_reviewed_at") == null
-                || request.get("representative_evidence") == null || request.get("verified_business_name") == null) {
+                || !Boolean.TRUE.equals(request.get("legal_accepted"))
+                || Objects.toString(request.get("representative_evidence"),"").isBlank()
+                || Objects.toString(request.get("fiscal_reviewed_by"),"").isBlank()
+                || request.get("verified_business_name") == null
+                || !com.gymvip.integration.ApiPeruDevRucClient.validRuc(Objects.toString(request.get("ruc"),""))) {
             return false;
         }
-        return String.valueOf(request.get("business_name")).trim().replaceAll("\\s+", " ")
-                .equalsIgnoreCase(String.valueOf(request.get("verified_business_name")).trim().replaceAll("\\s+", " "));
+        if(!String.valueOf(request.get("business_name")).trim().replaceAll("\\s+", " ")
+                .equalsIgnoreCase(String.valueOf(request.get("verified_business_name")).trim().replaceAll("\\s+", " ")))return false;
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM company_fiscal_checks f WHERE f.request_id=? AND f.ruc=? AND f.result_code='FOUND'
+                AND f.source IN ('APIPERUDEV','SUNAT_MANUAL') AND f.checked_at>=CURRENT_TIMESTAMP-INTERVAL '24 hours'
+                AND f.checked_at<=CURRENT_TIMESTAMP AND f.checked_at=? AND UPPER(f.fiscal_status)='ACTIVO' AND UPPER(f.fiscal_condition)='HABIDO'
+                AND UPPER(REGEXP_REPLACE(BTRIM(f.business_name),'[[:space:]]+',' ','g'))=?
+                AND (f.source='APIPERUDEV' OR EXISTS(SELECT 1 FROM audit_events a WHERE a.entity_name='CompanyFiscalCheck'
+                    AND a.entity_id=f.id::text AND a.action='RECORD_MANUAL_COMPANY_RUC')))
+                """,Boolean.class,request.get("id"),request.get("ruc"),request.get("fiscal_reviewed_at"),
+                String.valueOf(request.get("verified_business_name")).trim().replaceAll("\\s+"," ").toUpperCase(Locale.ROOT)));
     }
 
     @Transactional
@@ -439,27 +449,22 @@ public class SaasPlatformRepository {
     }
 
     public Map<String, Object> exportOrganizationPortableSummary(UUID organizationId, String actorEmail) {
-        Account actor = accountRepository.findByEmailIgnoreCase(actorEmail)
-                .orElseThrow(() -> new AccessDeniedException("Cuenta no autorizada para exportar datos."));
-        boolean isSuperAdmin = actor.getRoles().stream()
-                .anyMatch(r -> "SUPER_ADMIN".equalsIgnoreCase(r));
-        if (!isSuperAdmin) {
-            UUID actorOrgId = actor.getOrganizationId() != null
-                    ? actor.getOrganizationId()
-                    : UUID.fromString("11111111-1111-4111-8111-111111111111");
-            if (!actorOrgId.equals(organizationId)) {
-                throw new AccessDeniedException("No tienes autorización para exportar datos de otra organización.");
-            }
-        }
+        if(organizationId==null)throw new IllegalArgumentException("Selecciona una empresa para exportar sus datos.");
+        Account actor=com.gymvip.security.StaffAccessPolicy.actor(accountRepository,actorEmail);
+        if(actor.getRoles().stream().map(com.gymvip.security.PermissionCatalog::canonicalRole)
+                .noneMatch(role->Set.of("SUPER_ADMIN","ADMIN_EMPRESA","GERENTE_GENERAL","AUDITOR_EMPRESA").contains(role)))
+            throw com.gymvip.security.StaffAccessPolicy.denied();
+        if(tenants==null)throw new IllegalStateException("El contexto empresarial de exportación no está disponible.");
+        UUID selected=tenants.effectiveOrganizationId(actor,organizationId);
         Map<String, Object> org = camelizeMap(jdbc.queryForMap(
                 "SELECT id, code, name, tax_id, plan_tier, status, is_published, created_at FROM organizations WHERE id = ?",
-                organizationId
+                selected
         ));
         List<Map<String, Object>> branches = jdbc.queryForList(
                 "SELECT id, code, name, city, district, address, status FROM branches WHERE organization_id = ? ORDER BY name ASC",
-                organizationId
+                selected
         ).stream().map(this::camelizeMap).toList();
-        List<Map<String, Object>> ledger = listCommissionLedger(organizationId, null);
+        List<Map<String, Object>> ledger = listCommissionLedger(selected, null);
 
         Map<String, Object> export = new LinkedHashMap<>();
         export.put("exportedAtUtc", LocalDate.now().toString());

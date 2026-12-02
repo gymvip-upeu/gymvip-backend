@@ -15,6 +15,15 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     Optional<Account> findByEmailIgnoreCase(String email);
 
+    @Query(value="""
+            SELECT DISTINCT c.branch_id FROM clients c JOIN accounts a ON a.id=c.account_id
+            JOIN branches b ON b.id=c.branch_id AND b.status='ACTIVO'
+            WHERE a.id=:accountId AND LOWER(a.email)=LOWER(:email) AND a.status='ACTIVO' AND c.status='ACTIVO'
+            AND EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id='CLIENTE')
+            AND NOT EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id AND r.role_id<>'CLIENTE')
+            """,nativeQuery=true)
+    List<UUID> findActiveRegisteredMemberBranches(@Param("accountId") UUID accountId,@Param("email") String email);
+
     @Query("SELECT a FROM Account a WHERE a.id IN (SELECT c.accountId FROM Client c WHERE c.emailVerified = true AND lower(c.email) = lower(:email))")
     List<Account> findByVerifiedMemberEmail(@Param("email") String email);
 

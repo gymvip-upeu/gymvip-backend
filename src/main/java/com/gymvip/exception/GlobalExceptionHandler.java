@@ -18,6 +18,13 @@ import java.util.UUID;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<ErrorResponse> handleUnacceptableRepresentation(Exception ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body(new ErrorResponse(406,"Not Acceptable","REPRESENTATION_NOT_ACCEPTABLE",
+                        "Solicita el formato disponible para este recurso.",request.getRequestURI(),getCorrelationId(request)));
+    }
+
     @ExceptionHandler(org.springframework.orm.ObjectOptimisticLockingFailureException.class)
     public ResponseEntity<ErrorResponse> handleConcurrentEdit(Exception ex, HttpServletRequest request) {
         return ResponseEntity.status(409).body(new ErrorResponse(409, "Conflict", "STALE_CLIENT",

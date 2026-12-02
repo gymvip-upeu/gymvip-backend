@@ -1,6 +1,5 @@
 package com.gymvip.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymvip.dto.CreatePlanRequest;
 import com.gymvip.dto.DataImportDtos.*;
@@ -52,6 +51,7 @@ public class DataImportServiceImpl implements DataImportService {
     private final TransactionTemplate transaction;
     private final DataImportServiceBatches batches;
     private final DataImportServiceValidation validation;
+    private final com.gymvip.security.TenantScopeResolver tenants;
 
     private record ActorScope(Account actor, Scope scope) {}
     private record Request(ActorScope access, Upload upload, List<DataImportDecisionDto> decisions, Set<String> exclusions,
@@ -65,6 +65,13 @@ public class DataImportServiceImpl implements DataImportService {
             ClientService clients, PlanService plans, AuditService audit, DataImportFailureAudit failures,
             PasswordEncoder passwords, ObjectMapper mapper, Clock clock, EntityManager entityManager,
             PlatformTransactionManager transactionManager) {
+        this(jdbc,templates,accounts,clients,plans,audit,failures,passwords,mapper,clock,entityManager,transactionManager,null);
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public DataImportServiceImpl(JdbcTemplate jdbc,DataImportTemplateService templates,AccountRepository accounts,
+            ClientService clients,PlanService plans,AuditService audit,DataImportFailureAudit failures,
+            PasswordEncoder passwords,ObjectMapper mapper,Clock clock,EntityManager entityManager,
+            PlatformTransactionManager transactionManager,com.gymvip.security.TenantScopeResolver tenants) {
         this.jdbc = jdbc;
         this.templates = templates;
         this.accounts = accounts;
@@ -79,6 +86,7 @@ public class DataImportServiceImpl implements DataImportService {
         this.transaction = new TransactionTemplate(transactionManager);
         this.batches = new DataImportServiceBatches(jdbc, mapper);
         this.validation = new DataImportServiceValidation(jdbc, mapper, clock);
+        this.tenants=tenants;
     }
 
     @Override
@@ -136,9 +144,25 @@ public class DataImportServiceImpl implements DataImportService {
         return analyze(request, batches.find(request.access().actor().getId(), request.identity())).preview();
     }
 
+    @Override
+    @Transactional(readOnly=true)
+    public byte[] correctedWorkbook(MultipartFile file,String email,UUID org,UUID branch,String decisions,String previewHash,String requestedScope) {
+        var request=request(authorize(email,org,branch,requestedScope,true),file,decisions);
+        var analysis=analyze(request,batches.find(request.access().actor().getId(),request.identity()));
+        if(previewHash==null || !previewHash.equals(analysis.preview().previewHash()) || !request.upload().issues().isEmpty()) {
+            throw new IllegalArgumentException("El contenido, las correcciones o las dependencias cambiaron. Vuelve a validar antes de descargar.");
+        }
+        var rows=analysis.verified().values().stream().flatMap(Collection::stream)
+            .map(row->new DataImportServiceWorkbook.InputRow(row.sheet(),row.input().number(),row.data(),row.input().errors())).toList();
+        return DataImportServiceWorkbook.corrected(rows,request.exclusions());
+    }
+
     private ActorScope authorize(String email, UUID org, UUID branch, String requestedScope, boolean checkSelection) {
         Account actor = StaffAccessPolicy.actor(accounts, email);
-        Scope scope = DataImportPolicy.scope(actor, org, branch, requestedScope);
+        boolean platform=actor.getRoles().contains("SUPER_ADMIN");
+        UUID own=platform?null:tenants==null?actor.getOrganizationId():tenants.effectiveOrganizationId(actor,null);
+        if(!platform&&own==null)throw DataImportPolicy.denied();
+        Scope scope = DataImportPolicy.scope(actor, org, branch, requestedScope,own);
         if (checkSelection && scope.organizationId() != null
                 && !validation.exists("SELECT count(*) FROM organizations WHERE id=? AND status='ACTIVO'", scope.organizationId())) {
             throw DataImportPolicy.denied();
@@ -151,40 +175,21 @@ public class DataImportServiceImpl implements DataImportService {
 
     private Request request(ActorScope access, MultipartFile file, String decisionJson) {
         Upload upload = DataImportServiceWorkbook.read(file);
-        List<DataImportDecisionDto> choices = decisions(decisionJson);
-        var availableRows = new HashSet<String>();
-        upload.rows().forEach(row -> availableRows.add(row.key()));
+        List<DataImportDecisionDto> choices = DataImportDecisions.parse(decisionJson, mapper);
+        upload = new Upload(upload.filename(),upload.bytes(),DataImportDecisions.apply(upload.rows(),choices),upload.issues());
         var exclusions = new TreeSet<String>();
         for (var choice : choices) {
             String key = choice.sheetName() + ":" + choice.rowNumber();
-            if (!availableRows.contains(key)) throw new IllegalArgumentException("Una exclusión señala una fila fuera del archivo.");
-            exclusions.add(key);
+            if (choice.action().equals("EXCLUDE")) exclusions.add(key);
         }
         String identity = sha("v4|" + sha(upload.bytes()) + "|" + access.actor().getId()
                 + "|" + access.scope() + "|" + exclusions);
-        return new Request(access, upload, choices, exclusions, identity);
-    }
-
-    private List<DataImportDecisionDto> decisions(String json) {
-        if (json == null || json.isBlank()) return List.of();
-        if (json.length() > 250_000) throw new IllegalArgumentException("Las exclusiones exceden el límite.");
-        try {
-            List<DataImportDecisionDto> choices = mapper.readValue(json, new TypeReference<>() {});
-            var sorted = new TreeMap<String, DataImportDecisionDto>();
-            if (choices.size() > 2000) throw new IllegalArgumentException();
-            for (var choice : choices) {
-                if (!"EXCLUDE".equals(choice.action()) || !DataImportTemplateService.COLUMNS.containsKey(choice.sheetName())
-                        || choice.rowNumber() < 2 || choice.rowNumber() > 2001
-                        || choice.fieldOverrides() != null && !choice.fieldOverrides().isEmpty()) {
-                    throw new IllegalArgumentException();
-                }
-                sorted.put(choice.sheetName() + ":" + choice.rowNumber(),
-                        new DataImportDecisionDto(choice.sheetName(), choice.rowNumber(), "EXCLUDE", null));
-            }
-            return List.copyOf(sorted.values());
-        } catch (Exception invalid) {
-            throw new IllegalArgumentException("Decisiones inválidas: usa EXCLUDE en las filas que quieras omitir.");
+        // Preserve the v4 key for historical exclusion-only batches. Corrections get a canonical, deterministic key.
+        if (DataImportDecisions.hasCorrections(choices)) {
+            try { identity=sha("v5|"+identity+"|"+mapper.writeValueAsString(choices)); }
+            catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw new IllegalArgumentException("No se pudieron validar las correcciones."); }
         }
+        return new Request(access, upload, choices, exclusions, identity);
     }
 
     private Analysis analyze(Request request, Batch prior) {
@@ -213,7 +218,7 @@ public class DataImportServiceImpl implements DataImportService {
             int existing = count(rows, State.EXISTING);
             summaries.add(new SheetSummary(sheet, sheet, rows.size(), validRows, errors, duplicates, count(rows, State.VALID), existing));
             previews.put(sheet, rows.stream().map(row -> new RowPreview(row.input().number(), row.input().company(), row.state().name(),
-                    row.message() == null ? List.of() : List.of(row.message()), new LinkedHashMap<>(row.data()))).toList());
+                    row.message() == null ? List.of() : List.of(row.message()), new LinkedHashMap<>(row.data()), diagnostics(row))).toList());
             valid += validRows;
             invalid += errors;
             pending += count(rows, State.PENDING_APPROVAL) + count(rows, State.PENDING_TRAINER);
@@ -228,6 +233,15 @@ public class DataImportServiceImpl implements DataImportService {
 
     private static int count(List<RowPlan> rows, State state) {
         return (int) rows.stream().filter(row -> state == row.state()).count();
+    }
+
+    private static List<Diagnostic> diagnostics(RowPlan row) {
+        var issues=new ArrayList<Diagnostic>();
+        issues.add(row.diagnostic()!=null?row.diagnostic():DataImportDiagnostics.forState(row.state().name(),row.message()));
+        if (row.sheet().equals("MIEMBROS") && row.data().get("pais")!=null && !Objects.equals(row.input().data().get("pais"),row.data().get("pais"))) {
+            issues.add(new Diagnostic("pais","COUNTRY_NORMALIZED","País normalizado mediante el catálogo ISO reconocido.",row.data().get("pais"),"NONE","Revisar el país canónico; puede guardarse como corrección explícita antes de confirmar."));
+        }
+        return List.copyOf(issues);
     }
 
     private static boolean actionable(List<RowPlan> rows, Unit previous) {
@@ -250,7 +264,7 @@ public class DataImportServiceImpl implements DataImportService {
         int pending = count(rows, State.PENDING_APPROVAL) + count(rows, State.PENDING_TRAINER);
         int inserted = previous == null ? 0 : previous.inserted();
         int skipped = count(rows, State.EXCLUDED) + count(rows, State.EXISTING) - inserted;
-        String status = errors > 0 ? "FAILED" : actionable(rows, previous) ? "READY"
+        String status = errors > 0 ? "DATA_ERRORS" : actionable(rows, previous) ? "READY"
                 : unitStatus(inserted, pending, 0, count(rows, State.PENDING_APPROVAL) > 0);
         return new ImportUnit(company, status, rows.size(), inserted, skipped, pending, errors, unitMessage(status));
     }
@@ -561,6 +575,7 @@ public class DataImportServiceImpl implements DataImportService {
 
     private static String unitMessage(String status) {
         return switch (status) {
+            case "DATA_ERRORS" -> "Hay errores de datos en esta empresa. Las dependencias pendientes se muestran por separado en sus filas.";
             case "FAILED" -> "Unidad rechazada o revertida. Revisa esta empresa y vuelve a validar.";
             case "PENDING_APPROVAL" -> "Falta la aprobación de la empresa mediante afiliación.";
             case "PENDING_TRAINER" -> "Falta la activación de un entrenador de esta sede.";
