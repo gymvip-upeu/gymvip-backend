@@ -359,7 +359,8 @@ class SupplementOrderUnitTest {
                 "payment_status", "VERIFICADO",
                 "fulfillment_status", "LISTO",
                 "consumed_at", false,
-                "client_id", testClientId
+                "client_id", testClientId,
+                "issued_at",clock.instant()
         );
 
         when(jdbc.query(contains("pickup_token = ?"), any(RowMapper.class), eq("rtk_valid_token_123")))
