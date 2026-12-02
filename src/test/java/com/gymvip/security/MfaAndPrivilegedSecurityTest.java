@@ -51,7 +51,8 @@ class MfaAndPrivilegedSecurityTest {
         account.setTotpSecret(secret);
 
         when(accountRepo.findByIdentifierIgnoreCase("superadmin@vipcenterfit.pe")).thenReturn(Optional.of(account));
-        when(accountRepo.findById(account.getId())).thenReturn(Optional.of(account));
+        when(accountRepo.findByIdForMfaVerification(account.getId())).thenReturn(Optional.of(account));
+        when(sessionRepo.consumeMfaChallenge(any(), eq(account.getId()), any())).thenReturn(1);
 
         AuthResponse step1 = authService.login(new LoginRequest("superadmin@vipcenterfit.pe", "AdminFuerte2026!"), "127.0.0.1", "qa");
         assertTrue(step1.mfaRequired());

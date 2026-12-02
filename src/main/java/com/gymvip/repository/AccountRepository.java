@@ -15,6 +15,10 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     Optional<Account> findByEmailIgnoreCase(String email);
 
+    /** Serialize recovery-code consumption only during the short MFA verification transaction. */
+    @Query(value = "SELECT a.* FROM accounts a WHERE a.id = :id FOR UPDATE", nativeQuery = true)
+    Optional<Account> findByIdForMfaVerification(@Param("id") UUID id);
+
     @Query(value="""
             SELECT DISTINCT c.branch_id FROM clients c JOIN accounts a ON a.id=c.account_id
             JOIN branches b ON b.id=c.branch_id AND b.status='ACTIVO'

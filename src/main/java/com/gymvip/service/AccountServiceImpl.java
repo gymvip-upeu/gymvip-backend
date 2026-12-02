@@ -127,7 +127,7 @@ public class AccountServiceImpl implements AccountService {
         Account actor = StaffAccessPolicy.actor(accountRepository, actorEmail);
         StaffAccessPolicy.requirePermission(actor, "employees.create");
         String targetRole = requestedRole(request.role());
-        if (!StaffAccessPolicy.canDelegate(actor, targetRole)) throw StaffAccessPolicy.denied();
+        StaffAccessPolicy.requireOrdinaryDelegation(actor, targetRole);
 
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         if (accountRepository.existsByEmailIgnoreCase(normalizedEmail)) {
@@ -197,7 +197,7 @@ public class AccountServiceImpl implements AccountService {
         Account account = requireStaff(id);
         String targetRole = requestedRole(request.role());
         StaffAccessPolicy.requireTarget(actor, account, privileged);
-        if (!privileged && !StaffAccessPolicy.canDelegate(actor, targetRole)) throw StaffAccessPolicy.denied();
+        if (!privileged) StaffAccessPolicy.requireOrdinaryDelegation(actor, targetRole);
         if (privileged && account.isMustChangePassword()) throw StaffAccessPolicy.denied();
         protectLastAdministrator(account, targetRole);
         if ("BRANCH".equals(PermissionCatalog.resolveRoleDefinition(targetRole).level()) &&

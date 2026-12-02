@@ -62,6 +62,13 @@ public final class StaffAccessPolicy {
                 .filter(role -> canDelegate(actor, role.code())).toList();
     }
 
+    /** General delegation capability does not replace fresh privileged reauthentication. */
+    public static void requireOrdinaryDelegation(Account actor, String code) {
+        if ("ADMIN_EMPRESA".equals(PermissionCatalog.canonicalRole(code)) || !canDelegate(actor, code)) {
+            throw denied();
+        }
+    }
+
     public static void requirePermission(Account actor, String permission) {
         if (!PermissionCatalog.hasPermission(actor.getRoles(), permission)) throw denied();
     }

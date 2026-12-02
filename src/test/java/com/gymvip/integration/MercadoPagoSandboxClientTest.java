@@ -46,6 +46,46 @@ class MercadoPagoSandboxClientTest {
   var c=client();UUID operation=UUID.randomUUID();merchant("test_user","1234567");server.expect(requestTo("https://api.mercadopago.com/v1/orders/"+ORDER)).andRespond(withSuccess(order(operation,"processed").toString(),MediaType.APPLICATION_JSON));
   var proof=c.lookupCheckoutPayment(ORG,ORDER);assertEquals("approved",proof.status());assertEquals(operation,proof.operationId());assertEquals(new BigDecimal("120.50"),proof.amountPen());assertNull(proof.gatewayFeePen());assertNull(proof.merchantNetPen());server.verify();
  }
+ @Test void unpaidOrdersMayOmitPaidTotalWithoutBecomingApproved()throws Exception {
+  var c=client();UUID operation=UUID.randomUUID();
+  for(String status:List.of("created","canceled","expired")) {
+   ObjectNode body=order(operation,status);body.remove(List.of("total_paid_amount","status_detail","transactions"));
+   merchant("test_user","1234567");server.expect(requestTo("https://api.mercadopago.com/v1/orders/"+ORDER)).andRespond(withSuccess(body.toString(),MediaType.APPLICATION_JSON));
+  }
+  for(String status:List.of("created","canceled","expired")) {
+   var proof=assertDoesNotThrow(()->c.lookupCheckoutPayment(ORG,ORDER));assertEquals(status,proof.status());assertNotEquals("approved",proof.status());
+   assertEquals(operation,proof.operationId());assertEquals(new BigDecimal("120.50"),proof.amountPen());assertEquals(new BigDecimal("0.00"),proof.refundedAmountPen());
+  }
+  server.verify();
+ }
+ @Test void missingPaidTotalNeverConfirmsProcessedUnknownOrPaymentActivity()throws Exception {
+  var c=client();List<ObjectNode> invalid=new ArrayList<>();
+  ObjectNode paid=order(UUID.randomUUID(),"processed");paid.remove("total_paid_amount");invalid.add(paid);
+  ObjectNode unknown=order(UUID.randomUUID(),"processing");unknown.remove("total_paid_amount");invalid.add(unknown);
+  ObjectNode activity=order(UUID.randomUUID(),"created");activity.remove("total_paid_amount");activity.putObject("transactions").putArray("payments").addObject().put("status","processed");invalid.add(activity);
+  for(var body:invalid){merchant("test_user","1234567");server.expect(requestTo("https://api.mercadopago.com/v1/orders/"+ORDER)).andRespond(withSuccess(body.toString(),MediaType.APPLICATION_JSON));}
+  for(var ignored:invalid)assertThrows(IllegalStateException.class,()->c.lookupCheckoutPayment(ORG,ORDER));server.verify();
+ }
+ @Test void absentPaidTotalWithNullOrEmptyTransactionsStillRemainsCreated()throws Exception {
+  var c=client();UUID operation=UUID.randomUUID();
+  ObjectNode empty=order(operation,"created");empty.remove("total_paid_amount");empty.putObject("transactions");
+  ObjectNode nullable=order(operation,"created");nullable.remove("total_paid_amount");nullable.putNull("transactions");
+  for(var body:List.of(empty,nullable)){merchant("test_user","1234567");server.expect(requestTo("https://api.mercadopago.com/v1/orders/"+ORDER)).andRespond(withSuccess(body.toString(),MediaType.APPLICATION_JSON));}
+  for(int i=0;i<2;i++)assertEquals("created",c.lookupCheckoutPayment(ORG,ORDER).status());server.verify();
+ }
+ @Test void explicitlyNullPaidTotalIsNotEquivalentToAnOmittedTotal()throws Exception {
+  var c=client();ObjectNode body=order(UUID.randomUUID(),"created");body.putNull("total_paid_amount");
+  merchant("test_user","1234567");server.expect(requestTo("https://api.mercadopago.com/v1/orders/"+ORDER)).andRespond(withSuccess(body.toString(),MediaType.APPLICATION_JSON));
+  assertThrows(IllegalStateException.class,()->c.lookupCheckoutPayment(ORG,ORDER));server.verify();
+ }
+ @Test void rawGatewayApprovedStatusCannotBypassOrdersAccreditation()throws Exception {
+  var c=client();
+  for(var body:List.of(order(UUID.randomUUID(),"approved"),order(UUID.randomUUID(),"processed").put("status","approved"))){
+   merchant("test_user","1234567");server.expect(requestTo("https://api.mercadopago.com/v1/orders/"+ORDER)).andRespond(withSuccess(body.toString(),MediaType.APPLICATION_JSON));
+  }
+  assertThrows(IllegalStateException.class,()->c.lookupCheckoutPayment(ORG,ORDER));
+  assertThrows(IllegalStateException.class,()->c.lookupCheckoutPayment(ORG,ORDER));server.verify();
+ }
  @Test void productionOrderIdCannotReachProvider()throws Exception {
   var c=client();assertThrows(IllegalArgumentException.class,()->c.lookupCheckoutPayment(ORG,"ORD01KS5AJ6HTK2HRQ3XJ3C2JCKP9"));server.verify();
  }
