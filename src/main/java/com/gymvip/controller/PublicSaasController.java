@@ -21,12 +21,15 @@ public class PublicSaasController {
     private final SaasPlatformRepository saasPlatformRepository;
     private final B2CExperienceRepository b2cRepository;
     private final CompanyInvitationService invitations;
+    private final com.gymvip.service.AffiliationPushService affiliationPush;
 
     public PublicSaasController(SaasPlatformRepository saasPlatformRepository,
-                                B2CExperienceRepository b2cRepository, CompanyInvitationService invitations) {
+                                B2CExperienceRepository b2cRepository, CompanyInvitationService invitations,
+                                com.gymvip.service.AffiliationPushService affiliationPush) {
         this.saasPlatformRepository = saasPlatformRepository;
         this.b2cRepository = b2cRepository;
         this.invitations = invitations;
+        this.affiliationPush = affiliationPush;
     }
 
     @GetMapping("/api/v1/public/gyms")
@@ -103,6 +106,26 @@ public class PublicSaasController {
     @GetMapping("/api/v1/legal/documents")
     public ResponseEntity<List<Map<String, Object>>> legalDocuments() {
         return ResponseEntity.ok(b2cRepository.listActiveLegalDocuments());
+    }
+
+    @PostMapping("/api/v1/public/company-requests/{trackingCode}/devices")
+    public ResponseEntity<com.gymvip.service.AffiliationPushService.Subscription> subscribeCompanyRequest(
+            @PathVariable String trackingCode,@Valid @RequestBody com.gymvip.service.AffiliationPushService.RequestDevice device) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(affiliationPush.subscribe(trackingCode,device));
+    }
+
+    @GetMapping("/api/v1/public/company-requests/{trackingCode}/devices/{installationId}")
+    public ResponseEntity<com.gymvip.service.AffiliationPushService.Subscription> companyRequestSubscription(
+            @PathVariable String trackingCode,@PathVariable java.util.UUID installationId) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(affiliationPush.subscription(trackingCode,installationId));
+    }
+
+    @DeleteMapping("/api/v1/public/company-requests/{trackingCode}/devices/{installationId}")
+    public ResponseEntity<Void> unsubscribeCompanyRequest(@PathVariable String trackingCode,@PathVariable java.util.UUID installationId) {
+        affiliationPush.unsubscribe(trackingCode,installationId);
+        return ResponseEntity.noContent().cacheControl(org.springframework.http.CacheControl.noStore()).build();
     }
 
     public record CompanyActivationRequest(

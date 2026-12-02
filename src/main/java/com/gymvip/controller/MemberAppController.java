@@ -15,16 +15,22 @@ import java.util.*;
 public class MemberAppController {
     private final MemberWorkspaceService service;
     private final com.gymvip.service.SupportNoticeService supportNotices;
+    private final com.gymvip.service.AffiliationNoticeService affiliationNotices;
+    private final com.gymvip.service.AffiliationPushService affiliationPush;
     private final com.gymvip.service.AttendanceProcessingService attendanceProcessingService;
 
     public MemberAppController(
             MemberWorkspaceService service,
             com.gymvip.service.AttendanceProcessingService attendanceProcessingService,
-            com.gymvip.service.SupportNoticeService supportNotices
+            com.gymvip.service.SupportNoticeService supportNotices,
+            com.gymvip.service.AffiliationNoticeService affiliationNotices,
+            com.gymvip.service.AffiliationPushService affiliationPush
     ) {
         this.service = service;
         this.attendanceProcessingService = attendanceProcessingService;
         this.supportNotices = supportNotices;
+        this.affiliationNotices = affiliationNotices;
+        this.affiliationPush = affiliationPush;
     }
 
     @GetMapping("/session")
@@ -137,6 +143,7 @@ public class MemberAppController {
         }
         var items = new ArrayList<>(service.inboxForAccount(auth.getName(), archived));
         if (!archived) items.addAll(supportNotices.list(auth.getName()));
+        items.addAll(affiliationNotices.list(auth.getName(), archived));
         items.sort(Comparator.comparing(MemberWorkspaceService.MemberInboxItem::createdAt).reversed()
                 .thenComparing(MemberWorkspaceService.MemberInboxItem::id));
         return items;
@@ -148,7 +155,7 @@ public class MemberAppController {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
         }
-        return Map.of("unreadCount", service.unreadInboxCount(auth.getName()) + supportNotices.unreadCount(auth.getName()));
+        return Map.of("unreadCount", service.unreadInboxCount(auth.getName()) + supportNotices.unreadCount(auth.getName()) + affiliationNotices.unreadCount(auth.getName()));
     }
 
     @PostMapping("/inbox/{id}/archive")
@@ -157,7 +164,8 @@ public class MemberAppController {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
         }
-        service.archiveInboxItem(auth.getName(), id);
+        if (id.startsWith("affiliation:")) affiliationNotices.archive(auth.getName(), id);
+        else service.archiveInboxItem(auth.getName(), id);
         return ResponseEntity.noContent().build();
     }
 
@@ -168,6 +176,7 @@ public class MemberAppController {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
         }
         if (id.startsWith("support:")) return supportNotices.markRead(auth.getName(), id);
+        if (id.startsWith("affiliation:")) return affiliationNotices.markRead(auth.getName(), id);
         var clientOpt = service.findOwnClient(auth.getName());
         return clientOpt.isPresent()
                 ? service.markInboxRead(clientOpt.get(), id)
@@ -200,9 +209,13 @@ public class MemberAppController {
     }
 
     @PostMapping("/devices")
+    @PreAuthorize("hasAnyRole('CLIENTE','SUPER_ADMIN')")
     public ResponseEntity<?> registerDevice(@Valid @RequestBody MemberWorkspaceService.DeviceTokenRegistration request, Authentication auth) {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
+        }
+        if (auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_SUPER_ADMIN"))) {
+            return ResponseEntity.ok(affiliationPush.registerAdministrator(auth.getName(), request, (String) auth.getDetails()));
         }
         var clientOpt = service.findOwnClient(auth.getName());
         if (clientOpt.isPresent()) {
@@ -212,7 +225,11 @@ public class MemberAppController {
     }
 
     @PostMapping("/devices/unregister")
+    @PreAuthorize("hasAnyRole('CLIENTE','SUPER_ADMIN')")
     public ResponseEntity<?> unregisterDevice(@Valid @RequestBody MemberWorkspaceService.DeviceTokenRegistration request, Authentication auth) {
+        if (auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_SUPER_ADMIN"))) {
+            return ResponseEntity.ok(affiliationPush.unregisterAdministrator(auth.getName(), request, (String) auth.getDetails()));
+        }
         return ResponseEntity.ok(service.unregisterDeviceToken(auth.getName(), request, (String) auth.getDetails()));
     }
 
