@@ -348,14 +348,25 @@ public class SupplementPaymentLinkService {
             VALUES (?,?,?,'MERCADOPAGO_SANDBOX',?,?,?,?,'PROCESSING') ON CONFLICT DO NOTHING
             """,event,organization,link.orderId(),payment.id(),payment.status(),payment.amountPen(),payment.refundedAmountPen());
         if(claimed==0) {
-            if(validBinding)confirmObservedTerminalCommand(link.orderId(),payment.status());
+            if("canceled".equals(payment.status()) && payment.refundedAmountPen().signum()>0) {
+                orders.holdProviderPaymentForReview(link.orderId(),payment.id(),MP,validBinding?"canceled":"identity_or_amount_mismatch");
+                jdbc.update("UPDATE supplement_payment_links SET status='REVIEW',updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",link.id());
+                jdbc.update("""
+                    UPDATE supplement_gateway_events SET result='REVIEW'
+                    WHERE organization_id=? AND order_id=? AND provider='MERCADOPAGO_SANDBOX'
+                      AND provider_payment_id=? AND payment_status='canceled' AND refunded_amount_pen=?
+                    """,organization,link.orderId(),payment.id(),payment.refundedAmountPen());
+            }else if(validBinding && (!"canceled".equals(payment.status()) || payment.refundedAmountPen().signum()==0)) {
+                confirmObservedTerminalCommand(link.orderId(),payment.status());
+                if("canceled".equals(payment.status()))orders.releaseConfirmedSandboxCancellationHold(link.orderId(),payment.id());
+            }
             return;
         }
         String result="IGNORED";
         if(!validBinding) {
             orders.holdProviderPaymentForReview(link.orderId(),payment.id(),MP,"identity_or_amount_mismatch");
             jdbc.update("UPDATE supplement_payment_links SET status='REVIEW',updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",link.id());result="REVIEW";
-        }else if("canceled".equals(payment.status())) {
+        }else if("canceled".equals(payment.status()) && payment.refundedAmountPen().signum()==0) {
             var owners=jdbc.query("""
                 SELECT a.email FROM supplement_orders o JOIN accounts a ON a.id=o.account_id
                 WHERE o.id=? AND o.payment_environment='SANDBOX' AND o.order_status='PENDIENTE_PAGO' AND o.payment_status='PENDIENTE'
@@ -364,7 +375,8 @@ public class SupplementPaymentLinkService {
                 jdbc.update("UPDATE supplement_payment_links SET status='EXPIRED',updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",link.id());
                 orders.cancelOrder(owners.getFirst(),link.orderId(),"Cancelacion Orders sandbox verificada");
                 result="APPLIED";
-                jdbc.update("UPDATE supplement_gateway_commands SET status='CONFIRMED',updated_at_utc=CURRENT_TIMESTAMP WHERE order_id=? AND kind='CANCEL'",link.orderId());
+                jdbc.update("UPDATE supplement_gateway_commands SET status='CONFIRMED',updated_at_utc=CURRENT_TIMESTAMP WHERE order_id=? AND kind='CANCEL' AND status IN ('REQUESTED','UNKNOWN')",link.orderId());
+                orders.releaseConfirmedSandboxCancellationHold(link.orderId(),payment.id());
             }else {
                 orders.holdProviderPaymentForReview(link.orderId(),payment.id(),MP,"canceled_state_mismatch");
                 jdbc.update("UPDATE supplement_payment_links SET status='REVIEW',updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",link.id());result="REVIEW";

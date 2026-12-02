@@ -530,6 +530,39 @@ public class SupplementOrderService {
         recordOrderAudit(orderId,"GATEWAY_PAYMENT_REVIEW",rows.getFirst(),rows.getFirst(),provider,"Revisión financiera requerida: "+paymentId+" / "+reason);
     }
 
+    /** Called only after a bound provider GET proves cancellation without refunds. Never resolves an independent review. */
+    public boolean releaseConfirmedSandboxCancellationHold(UUID orderId,String paymentId) {
+        if(!com.gymvip.integration.MercadoPagoSandboxPolicy.testOrderId(paymentId))
+            throw new IllegalArgumentException("Referencia de conciliación inválida.");
+        // Acquire the order lock before checking related observations, using a fresh statement snapshot after any wait.
+        var rows=jdbc.query("SELECT id FROM supplement_orders WHERE id=? FOR UPDATE",(r,n)->r.getObject(1,UUID.class),orderId);
+        if(rows.isEmpty())return false;
+        String provider="MERCADOPAGO_SANDBOX";
+        String expectedReview="Revisión financiera requerida: "+paymentId+" / cancel_requested";
+        int released=updateSql("""
+            UPDATE supplement_orders o SET financial_review_required=false,updated_at_utc=?
+            WHERE o.id=? AND o.financial_review_required AND o.payment_environment='SANDBOX'
+              AND o.payment_method='TARJETA_PASARELA' AND o.payment_status='PENDIENTE'
+              AND o.order_status='CANCELADO' AND o.fulfillment_status='ANULADO' AND o.stock_released
+              AND EXISTS (
+                SELECT 1 FROM supplement_payment_links l JOIN branches b ON b.organization_id=l.organization_id
+                WHERE l.order_id=o.id AND b.id=o.branch_id AND l.provider='MERCADOPAGO_SANDBOX'
+                  AND l.provider_link_id=? AND l.amount_pen=o.total_pen AND l.status='EXPIRED'
+                  AND EXISTS (SELECT 1 FROM supplement_gateway_commands c WHERE c.order_id=o.id
+                    AND c.organization_id=l.organization_id AND c.kind='CANCEL' AND c.status='CONFIRMED'))
+              AND EXISTS (SELECT 1 FROM supplement_order_audit a WHERE a.order_id=o.id
+                AND a.action='GATEWAY_PAYMENT_REVIEW' AND a.actor=? AND a.details=?)
+              AND NOT EXISTS (SELECT 1 FROM supplement_order_audit a WHERE a.order_id=o.id
+                AND a.action='GATEWAY_PAYMENT_REVIEW' AND (a.actor IS DISTINCT FROM ? OR a.details IS DISTINCT FROM ?))
+              AND NOT EXISTS (SELECT 1 FROM supplement_gateway_events e WHERE e.order_id=o.id AND e.result='REVIEW')
+              AND NOT EXISTS (SELECT 1 FROM supplement_gateway_commands c WHERE c.order_id=o.id
+                AND c.status IN ('REQUESTED','UNKNOWN','REVIEW'))
+            """,now(),orderId,paymentId,provider,expectedReview,provider,expectedReview);
+        if(released==1)recordOrderAudit(orderId,"GATEWAY_CANCEL_HOLD_RELEASED","CANCELADO","CANCELADO",provider,
+                "Retención temporal de cancelación resuelta por GET verificado: "+paymentId);
+        return released==1;
+    }
+
     public OrderDetailDto rejectPayment(UUID orderId, PaymentRejectionRequest req, String adminActor) {
         var order = jdbc.query("""
             SELECT id, order_number, order_status, payment_status, payment_method, stock_reserved, stock_released, client_id
