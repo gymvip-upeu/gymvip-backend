@@ -209,7 +209,10 @@ def source_gate(repo, service, sha):
     compare = command_json(["gh", "api", f"repos/{github}/compare/{sha}...develop"], repo, "DEVELOP_ANCESTRY_NOT_VERIFIED")
     if compare.get("status") not in ("ahead", "identical") or compare.get("merge_base_commit", {}).get("sha") != sha:
         raise SafeFailure("SOURCE_NOT_INCLUDED_IN_DEVELOP")
-    runs = command_json(["gh", "api", f"repos/{github}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=100"], repo, "CI_NOT_VERIFIED")
+    # The server SHA filter can return an empty set for an independently visible
+    # run. Inspect the bounded recent page, then enforce the exact SHA and newest
+    # matching outcome locally; never substitute another commit's successful CI.
+    runs = command_json(["gh", "api", f"repos/{github}/actions/workflows/ci.yml/runs?per_page=100"], repo, "CI_NOT_VERIFIED")
     ci = approved_ci(runs.get("workflow_runs", []), sha)
     variables = command_json(["gh", "api", f"repos/{github}/actions/variables?per_page=100"], repo, "WORKFLOW_GATE_NOT_VERIFIED")
     values = {entry["name"]: entry.get("value", "") for entry in variables.get("variables", [])}
