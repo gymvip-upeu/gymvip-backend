@@ -59,6 +59,24 @@ class ImageOperatorPrivacyTest(unittest.TestCase):
         with self.assertRaises(operator.SafeFailure): operator.approved_ci(runs, sha)
         self.assertEqual(1, operator.approved_ci(runs[1:], sha))
 
+    def test_source_gate_locally_filters_recent_runs_when_server_sha_filter_is_empty(self):
+        sha='a'*40
+        expected={'id':42,'head_sha':sha,'event':'push','status':'completed','conclusion':'success'}
+        foreign={'id':43,'head_sha':'b'*40,'event':'push','status':'completed','conclusion':'success'}
+        def command(args,*_args):
+            path=args[-1]
+            if '/compare/' in path:return {'status':'identical','merge_base_commit':{'sha':sha}}
+            if '/actions/workflows/ci.yml/runs?' in path:
+                return {'workflow_runs':[] if 'head_sha=' in path else [foreign,expected]}
+            if '/actions/variables?' in path:return {'variables':[]}
+            raise AssertionError('Unexpected offline command')
+        def capture(args,*_args,**_kwargs):
+            return sha if args[:3]==['git','rev-parse','HEAD'] else ''
+        with patch.object(operator,'capture',side_effect=capture), patch.object(operator,'command_json',side_effect=command), patch.object(operator,'validate_profile'):
+            try:result=operator.source_gate(Path('.'),'core',sha)
+            except operator.SafeFailure:self.fail('The independently verified matching run must be selected locally')
+        self.assertEqual((42,False),result)
+
     def test_registry_must_be_exact_existing_pilot(self):
         operator.validate_registry({"id": operator.REGISTRY_ID, "loginServer": operator.REGISTRY_HOST, "provisioningState": "Succeeded"})
         with self.assertRaises(operator.SafeFailure): operator.validate_registry({"id": operator.REGISTRY_ID, "loginServer": "other.azurecr.io", "provisioningState": "Succeeded"})
