@@ -54,7 +54,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def capture(command, cwd, code, env=None, timeout=120):
     try:
-        result = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        # CreateProcess does not apply PATHEXT to a bare `az` on Windows.
+        # Keep argv structured and resolve the installed .cmd/.exe, without a shell string.
+        executable = shutil.which(command[0], path=(env if env is not None else os.environ).get("PATH"))
+        resolved = [executable or command[0], *command[1:]]
+        result = subprocess.run(resolved, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):

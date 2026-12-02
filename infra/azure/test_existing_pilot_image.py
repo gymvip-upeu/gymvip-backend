@@ -70,6 +70,17 @@ class ImageOperatorPrivacyTest(unittest.TestCase):
         self.assertEqual("SAFE_CODE", str(caught.exception))
         self.assertNotIn("private", str(caught.exception))
 
+    def test_capture_resolves_windows_cmd_without_building_a_shell_string(self):
+        executable = "C:/Program Files/Azure/az.cmd"
+        arguments = ["az", "acr", "show", "--name", "existing-pilot"]
+        success = subprocess.CompletedProcess(arguments, 0, "{}", "")
+        with patch.object(operator.shutil, "which", return_value=executable), \
+             patch.object(operator.subprocess, "run", return_value=success) as run:
+            self.assertEqual("{}", operator.capture(arguments, Path("."), "SAFE_CODE"))
+        self.assertEqual([executable, *arguments[1:]], run.call_args.args[0])
+        self.assertFalse(run.call_args.kwargs.get("shell", False))
+        self.assertEqual("az", arguments[0])
+
     def test_existing_tag_is_never_replaced_and_unknown_status_fails_closed(self):
         with patch.object(operator, "registry_request", return_value=(200, {"Docker-Content-Digest": "sha256:" + "b" * 64}, {})):
             with self.assertRaises(operator.SafeFailure): operator.require_absent_tag("core", "a" * 40, "qa-private-token")
