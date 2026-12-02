@@ -6,26 +6,38 @@ import com.gymvip.service.CompanyFiscalVerificationService;
 import com.gymvip.repository.SaasPlatformRepository;
 import com.gymvip.security.TenantScopeResolver;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @SpringBootTest
-@Transactional
 class CompanyFiscalVerificationIntegrationTest {
     @Autowired CompanyFiscalVerificationService verification;
     @Autowired SaasPlatformRepository companies;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactions;
     @MockitoBean ApiPeruDevRucClient provider;
+    final List<UUID> requests=new ArrayList<>(),operators=new ArrayList<>();
+    @AfterEach void cleanup(){
+        for(UUID id:requests){
+            jdbc.update("DELETE FROM audit_events WHERE entity_name='CompanyFiscalCheck' AND entity_id IN (SELECT id::text FROM company_fiscal_checks WHERE request_id=?)",id);
+            jdbc.update("DELETE FROM audit_events WHERE entity_name='OrganizationRequest' AND entity_id=?",id.toString());
+            jdbc.update("DELETE FROM company_fiscal_checks WHERE request_id=?",id);jdbc.update("DELETE FROM organization_requests WHERE id=?",id);
+        }
+        operators.forEach(id->{jdbc.update("DELETE FROM audit_events WHERE actor_email=(SELECT email FROM accounts WHERE id=?)",id);jdbc.update("DELETE FROM accounts WHERE id=?",id);});
+    }
 
     @Test
     void fiscalResultIsAuditedAndCachedWithoutApprovingRepresentativeOrContact() {
@@ -68,14 +80,47 @@ class CompanyFiscalVerificationIntegrationTest {
         assertNull(jdbc.queryForMap("SELECT fiscal_reviewed_at FROM organization_requests WHERE id=?", request).get("fiscal_reviewed_at"));
     }
 
+    @Test void manualEvidenceHasSourceDateActorReferenceAndDoesNotAutomaticallyConfirmContact(){
+        String operator=operator("SUPER_ADMIN");UUID request=request();Instant checked=Instant.now().minusSeconds(120);
+        verification.recordReview(operator,request,new CompanyFiscalVerificationService.Review("ACTIVO","HABIDO","Empresa de prueba","Representación QA revisada",false,"SUNAT_MANUAL",checked,"SUNAT-QA-0001"));
+        var history=verification.history(operator,request).getFirst();assertEquals("SUNAT_MANUAL",history.get("source"));assertEquals("SUNAT-QA-0001",history.get("fiscalEvidenceReference"));
+        assertNotNull(history.get("checkedBy"));assertNotNull(history.get("checkedAt"));
+        var row=jdbc.queryForMap("SELECT verified_contact_at,status,approved_organization_id FROM organization_requests WHERE id=?",request);
+        assertNull(row.get("verified_contact_at"));assertNull(row.get("approved_organization_id"));assertEquals("RECIBIDA",row.get("status"));
+        assertThrows(ConflictException.class,()->companies.approveAndProvisionCompanyRequest(request,operator,false));verifyNoInteractions(provider);
+    }
+    @Test void requestChangedDuringExternalLookupIsNotOverwritten(){
+        String operator=operator("SUPER_ADMIN");UUID request=request();
+        when(provider.lookup("20131312955")).thenAnswer(call->{
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            jdbc.update("UPDATE organization_requests SET status='RECHAZADA',updated_at_utc=NOW() WHERE id=?",request);
+            return new ApiPeruDevRucClient.Lookup(true,"FOUND",false,"ok","20131312955","Empresa de prueba","ACTIVO","HABIDO","Lima",Instant.now());
+        });
+        assertThrows(ConflictException.class,()->verification.verify(operator,request));
+        assertTrue(verification.history(operator,request).isEmpty());assertEquals("RECHAZADA",jdbc.queryForObject("SELECT status FROM organization_requests WHERE id=?",String.class,request));
+    }
+    @Test void completeCurrentAttributedEvidenceAllowsApprovalWhileStaleEvidenceDoesNot(){
+        String operator=operator("SUPER_ADMIN");UUID request=request();
+        String prefix="20"+String.format(Locale.ROOT,"%08d",Math.floorMod(UUID.randomUUID().getLeastSignificantBits(),100_000_000L));
+        String ruc=java.util.stream.IntStream.range(0,10).mapToObj(n->prefix+n).filter(ApiPeruDevRucClient::validRuc).findFirst().orElseThrow();
+        jdbc.update("UPDATE organization_requests SET ruc=? WHERE id=?",ruc,request);
+        verification.recordReview(operator,request,new CompanyFiscalVerificationService.Review("ACTIVO","HABIDO","Empresa de prueba","Representación QA revisada",true,"SUNAT_MANUAL",Instant.now().minusSeconds(60),"SUNAT-QA-0002"));
+        new TransactionTemplate(transactions).executeWithoutResult(tx->{
+            var approved=companies.approveAndProvisionCompanyRequest(request,operator,false);assertEquals("APROBADA",approved.get("status"));tx.setRollbackOnly();
+        });
+        jdbc.update("UPDATE company_fiscal_checks SET checked_at=CURRENT_TIMESTAMP-INTERVAL '25 hours' WHERE request_id=?",request);
+        assertThrows(ConflictException.class,()->companies.approveAndProvisionCompanyRequest(request,operator,false));
+    }
+
     private UUID request() {
-        return (UUID) companies.submitCompanyRequest("Empresa de prueba", "Gimnasio de prueba", "20131312955", "Lima",
+        UUID id=(UUID) companies.submitCompanyRequest("Empresa de prueba", "Gimnasio de prueba", "20131312955", "Lima",
                 "Lima", "Dirección de prueba", "Solicitante de prueba", UUID.randomUUID() + "@example.test",
-                "+51999999999", 1, 100, "PRO", "Solicitud de prueba", true, "v2.1-2026-11-29").get("id");
+                "+51999999999", 1, 100, "PRO", "Solicitud de prueba", true, "v2.1-2026-11-29").get("id");requests.add(id);return id;
     }
 
     private String operator(String role) {
         UUID id = UUID.randomUUID();
+        operators.add(id);
         String email = id + "@example.test";
         jdbc.update("INSERT INTO accounts(id,email,password_hash,organization_id) VALUES (?,?,?,?)",
                 id, email, "unused-in-test", TenantScopeResolver.DEFAULT_ORG_ID);

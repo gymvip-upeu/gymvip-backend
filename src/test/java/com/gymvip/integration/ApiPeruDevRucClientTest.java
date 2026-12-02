@@ -61,7 +61,7 @@ class ApiPeruDevRucClientTest {
                 .contentType(MediaType.APPLICATION_JSON).body("{\"message\":\"private-provider-detail\"}"));
         var result = new ApiPeruDevRucClient(builder.build(), CLOCK, "qa-only-token", true).lookup("20131312955");
         assertFalse(result.success());
-        assertTrue(result.retryable());
+        assertFalse(result.retryable());
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, ApiPeruDevRucClient.status(result));
         assertFalse(result.message().contains("private-provider-detail"));
         server.verify();
@@ -86,5 +86,44 @@ class ApiPeruDevRucClientTest {
         assertEquals("PROVIDER_INVALID_RESPONSE", result.code());
         assertNull(result.businessName());
         otherServer.verify();
+    }
+
+    @Test void disabledProviderDoesNotMakeAnyHttpRequest(){
+        var builder=RestClient.builder().baseUrl("https://api.apiperu.dev");var server=MockRestServiceServer.bindTo(builder).build();
+        var result=new ApiPeruDevRucClient(builder.build(),CLOCK,"qa-only-token",false).lookup("20131312955");
+        assertEquals("PROVIDER_NOT_CONFIGURED",result.code());assertFalse(result.success());server.verify();
+    }
+    @Test void malformedJsonIsAnInvalidResponseRatherThanAnAvailabilityFailure(){
+        var builder=RestClient.builder().baseUrl("https://api.apiperu.dev");var server=MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://api.apiperu.dev/ruc")).andRespond(withSuccess("{broken private-provider-body",MediaType.APPLICATION_JSON));
+        var result=new ApiPeruDevRucClient(builder.build(),CLOCK,"qa-only-token",true).lookup("20131312955");
+        assertEquals("PROVIDER_INVALID_RESPONSE",result.code());assertFalse(result.message().contains("private-provider-body"));server.verify();
+    }
+    @Test void logicalNotFoundAndQuotaCodesArePreservedWithoutCopyingProviderMessage(){
+        for(String code:new String[]{"document_not_found","quota_exceeded"}){
+            var builder=RestClient.builder().baseUrl("https://api.apiperu.dev");var server=MockRestServiceServer.bindTo(builder).build();
+            server.expect(requestTo("https://api.apiperu.dev/ruc")).andRespond(withSuccess("{\"success\":false,\"code\":\""+code+"\",\"retryable\":false,\"message\":\"private-body\"}",MediaType.APPLICATION_JSON));
+            var result=new ApiPeruDevRucClient(builder.build(),CLOCK,"qa-only-token",true).lookup("20131312955");
+            assertEquals(code.equals("document_not_found")?"DOCUMENT_NOT_FOUND":"PROVIDER_QUOTA_EXCEEDED",result.code());
+            assertFalse(result.retryable());assertFalse(result.message().contains("private-body"));server.verify();
+        }
+    }
+    @Test void authenticationErrorsAndTimeoutRemainDistinct(){
+        for(HttpStatus status:new HttpStatus[]{HttpStatus.UNAUTHORIZED,HttpStatus.FORBIDDEN}){
+            var builder=RestClient.builder().baseUrl("https://api.apiperu.dev");var server=MockRestServiceServer.bindTo(builder).build();
+            server.expect(requestTo("https://api.apiperu.dev/ruc")).andRespond(withStatus(status).body("private-provider-body"));
+            var result=new ApiPeruDevRucClient(builder.build(),CLOCK,"qa-only-token",true).lookup("20131312955");
+            assertEquals("PROVIDER_AUTH_ERROR",result.code());assertFalse(result.retryable());assertFalse(result.toString().contains("qa-only-token"));server.verify();
+        }
+        var builder=RestClient.builder().baseUrl("https://api.apiperu.dev");var server=MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://api.apiperu.dev/ruc")).andRespond(withException(new java.net.SocketTimeoutException("private network detail")));
+        var result=new ApiPeruDevRucClient(builder.build(),CLOCK,"qa-only-token",true).lookup("20131312955");
+        assertEquals("PROVIDER_UNAVAILABLE",result.code());assertTrue(result.retryable());assertFalse(result.message().contains("private"));server.verify();
+    }
+    @Test void successfulLookupHasExplicitFreshnessMetadataAndDoesNotPrintFiscalData(){
+        var result=new ApiPeruDevRucClient.Lookup(true,"FOUND",false,"ok","20131312955","Private business","ACTIVO","HABIDO","Private address",CLOCK.instant());
+        assertFalse(result.cached());assertEquals(0,result.cacheAgeSeconds());assertEquals("APIPERUDEV",result.source());
+        var cached=result.asCached(CLOCK.instant().plusSeconds(91));assertTrue(cached.cached());assertEquals(91,cached.cacheAgeSeconds());
+        assertEquals(result.checkedAt(),cached.checkedAt());assertFalse(cached.toString().contains("Private business"));assertFalse(cached.toString().contains("20131312955"));
     }
 }
