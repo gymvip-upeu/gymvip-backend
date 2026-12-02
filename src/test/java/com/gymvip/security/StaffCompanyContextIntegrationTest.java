@@ -25,6 +25,7 @@ class StaffCompanyContextIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired jakarta.persistence.EntityManager entities;
+    @Autowired org.springframework.security.crypto.password.PasswordEncoder passwords;
     UUID company,other,first,second,foreign;
     String platform,administrator,manager,employee,otherEmployee;
 
@@ -69,11 +70,38 @@ class StaffCompanyContextIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
-    @Test void platformCanProvisionCompanyAdministratorBeforeFirstBranchButCompanyCannotEscalate() throws Exception {
+    @Test void platformPromotesCompanyAdministratorThroughStepUpBeforeFirstBranchButCompanyCannotEscalate() throws Exception {
         UUID fresh=company();
+        String newAdministrator=UUID.randomUUID()+"@example.test";
         mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
-                .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ADMIN_EMPRESA",fresh,null)))
+                .contentType(MediaType.APPLICATION_JSON).content(payload(newAdministrator,"ADMIN_EMPRESA",fresh,null)))
+                .andExpect(status().isForbidden());
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM accounts WHERE email=?",Integer.class,newAdministrator));
+        String created=mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(payload(newAdministrator,"GERENTE_GENERAL",fresh,null)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.organizationId").value(fresh.toString()))
+                .andExpect(jsonPath("$.primaryBranchId").isEmpty()).andReturn().getResponse().getContentAsString();
+        UUID target=UUID.fromString(json.readTree(created).path("id").asText());
+        var totp=new TotpService();
+        String secret=totp.generateSecret();
+        String password="FixtureOnlyPlatform!";
+        entities.flush();
+        jdbc.update("UPDATE accounts SET password_hash=?,mfa_enabled=true,totp_secret=? WHERE email=?",
+                passwords.encode(password),secret,platform);
+        entities.clear();
+        String privilegedRoute="/api/v1/security/privileged/migrate-admin-role";
+        mvc.perform(post(privilegedRoute).with(authenticated(platform,"SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(
+                        "accountId",target,"targetRole","ADMIN_EMPRESA","currentPassword","",
+                        "mfaCode","","reason","Designación de administrador empresarial"))))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(privilegedRoute).with(authenticated(platform,"SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(
+                        "accountId",target,"targetRole","ADMIN_EMPRESA","currentPassword",password,
+                        "mfaCode",totp.generateCodeForStep(secret,java.time.Instant.now().getEpochSecond()/30),
+                        "reason","Designación de administrador empresarial"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.organizationId").value(fresh.toString()))
+                .andExpect(jsonPath("$.roles[0]").value("ADMIN_EMPRESA"))
                 .andExpect(jsonPath("$.primaryBranchId").isEmpty());
         for(String role:List.of("SUPER_ADMIN","SOPORTE_PLATAFORMA","ADMIN_EMPRESA")) {
             mvc.perform(post("/api/v1/accounts").with(authenticated(administrator,"ADMIN_EMPRESA"))
