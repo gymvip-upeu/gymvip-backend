@@ -28,6 +28,7 @@ class DelegatedRecoveryScopeTest {
   when(passwords.matches("current", "hash")).thenReturn(true);
   when(scopes.operationalScopeForActor(actor,null,null)).thenReturn(new TenantScopeResolver.OperationalScope(TenantScopeResolver.DEFAULT_ORG_ID,TenantScopeResolver.DEFAULT_BRANCH_ID));
   when(scopes.effectiveBranchId(target,null)).thenReturn(TenantScopeResolver.DEFAULT_BRANCH_ID);
+  when(scopes.effectiveOrganizationId(target,null)).thenReturn(TenantScopeResolver.DEFAULT_ORG_ID);
   var service=new DelegatedRecoveryService(accounts,scopes,passwords,reset,audit,mock(JdbcTemplate.class));
   assertDoesNotThrow(()->service.request(actor.getEmail(),target.getId(),null,null,"current","Solicitud del titular"));
   verify(reset).requestOwnReset(eq(target.getEmail()),anyString());

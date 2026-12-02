@@ -34,15 +34,16 @@ public class DelegatedRecoveryService {
         if(password==null || !passwords.matches(password,actor.getPasswordHash())) throw StaffAccessPolicy.denied();
         if(reason==null || reason.strip().length()<8 || reason.length()>800) throw new IllegalArgumentException("Explica el motivo de la recuperación (8 a 800 caracteres).");
         var target=accounts.findById(id).orElseThrow(StaffAccessPolicy::denied);
-        if(!CredentialDelegationPolicy.allowed(actor,target)) throw StaffAccessPolicy.denied();
         var selected=scopes.operationalScopeForActor(actor,organization,branch);
         boolean member=target.getRoles().stream().allMatch(r->PermissionCatalog.canonicalRole(r).equals("CLIENTE"));
+        UUID targetOrganization=member?selected.organizationId():scopes.effectiveOrganizationId(target,null);
+        if(!CredentialDelegationPolicy.allowed(actor,target,selected.organizationId(),targetOrganization)) throw StaffAccessPolicy.denied();
         if(member) {
             if(!Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM clients c JOIN branches b ON b.id=c.branch_id
                 WHERE c.account_id=? AND c.status='ACTIVO' AND b.organization_id=? AND (?::uuid IS NULL OR b.id=?))
                 """,Boolean.class,id,selected.organizationId(),selected.branchId(),selected.branchId()))) throw StaffAccessPolicy.denied();
-        } else if(!selected.organizationId().equals(StaffAccessPolicy.organization(target))
+        } else if(!selected.organizationId().equals(targetOrganization)
                 || selected.branchId()!=null && !selected.branchId().equals(scopes.effectiveBranchId(target,null))) throw StaffAccessPolicy.denied();
         recovery.requestOwnReset(target.getEmail(),"delegated-"+actor.getId());
         audit.recordEvent(actorEmail,"DELEGATED_ACCESS_RECOVERY","Account",id.toString(),"Enlace de recuperación solicitado. Motivo: "+reason.strip());

@@ -16,5 +16,8 @@ class CredentialDelegationPolicyTest {
   assertFalse(CredentialDelegationPolicy.allowed(admin,a("RECEPCION",UUID.randomUUID())));
   assertFalse(CredentialDelegationPolicy.allowed(a("AUDITOR_EMPRESA",org),member));
  }
+ @Test void missingScopeDoesNotAuthorizeDelegationThroughTheHistoricalDefaultCompany() {
+  assertFalse(CredentialDelegationPolicy.allowed(a("ADMIN_EMPRESA",null),a("RECEPCION",null)));
+ }
  private Account a(String role,UUID org){var a=new Account();a.setId(UUID.randomUUID());a.setRoles(Set.of(role));a.setOrganizationId(org);a.setStatus("ACTIVO");return a;}
 }
