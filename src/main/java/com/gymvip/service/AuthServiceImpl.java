@@ -122,9 +122,9 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public AuthResponse verifyMfaLogin(String challengeToken, String code, String ipAddress, String userAgent) {
-        UUID accountId = jwtService.validateMfaChallengeToken(challengeToken)
+        var challenge = jwtService.validateMfaChallenge(challengeToken)
                 .orElseThrow(() -> new InvalidCredentialsException("El desafío MFA expiró o es inválido. Vuelva a iniciar sesión."));
-        Account account = accountRepository.findById(accountId)
+        Account account = accountRepository.findByIdForMfaVerification(challenge.accountId())
                 .orElseThrow(() -> new InvalidCredentialsException(GENERIC_AUTH_ERROR));
 
         String attemptKey = LoginRateLimitPolicy.resolveAttemptKey(ipAddress, account.getEmail().toLowerCase(Locale.ROOT) + ":mfa");
@@ -152,6 +152,10 @@ public class AuthServiceImpl implements AuthService {
         if (!validOtp && !validRecovery) {
             loginAttemptService.loginFailed(attemptKey, maxAttempts);
             throw new InvalidCredentialsException("Código TOTP o código de recuperación inválido.");
+        }
+
+        if (sessionRepository.consumeMfaChallenge(challenge.challengeId(), account.getId(), challenge.expiresAt()) != 1) {
+            throw new InvalidCredentialsException("El desafío MFA expiró o ya fue utilizado. Vuelva a iniciar sesión.");
         }
 
         loginAttemptService.loginSucceeded(attemptKey);

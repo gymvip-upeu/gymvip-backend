@@ -181,6 +181,12 @@ public class JwtService {
     }
 
     public Optional<UUID> validateMfaChallengeToken(String token) {
+        return validateMfaChallenge(token).map(MfaChallenge::accountId);
+    }
+
+    public record MfaChallenge(UUID accountId, UUID challengeId, java.time.Instant expiresAt) {}
+
+    public Optional<MfaChallenge> validateMfaChallenge(String token) {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
@@ -193,11 +199,16 @@ public class JwtService {
             if (!"MFA_CHALLENGE".equals(claims.get("purpose", String.class))) {
                 return Optional.empty();
             }
-            if (claims.getExpiration() == null || claims.getExpiration().before(new Date())) {
+            if (claims.getExpiration() == null || !claims.getExpiration().after(new Date())) {
                 return Optional.empty();
             }
             String accountIdStr = claims.get("accountId", String.class);
-            return accountIdStr != null ? Optional.of(UUID.fromString(accountIdStr)) : Optional.empty();
+            String challengeId = claims.getId();
+            if (accountIdStr == null || challengeId == null) return Optional.empty();
+            UUID accountId = UUID.fromString(accountIdStr);
+            UUID nonce = UUID.fromString(challengeId);
+            if (!nonce.toString().equalsIgnoreCase(challengeId)) return Optional.empty();
+            return Optional.of(new MfaChallenge(accountId, nonce, claims.getExpiration().toInstant()));
         } catch (Exception ex) {
             return Optional.empty();
         }
