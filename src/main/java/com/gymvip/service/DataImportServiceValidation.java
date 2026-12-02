@@ -2,6 +2,7 @@ package com.gymvip.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymvip.entity.Account;
+import com.gymvip.dto.DataImportDtos.Diagnostic;
 import com.gymvip.model.DataImportPolicy;
 import com.gymvip.model.DataImportPolicy.Scope;
 import com.gymvip.validator.CommercialMediaPolicy;
@@ -28,7 +29,10 @@ final class DataImportServiceValidation {
         boolean pending() { return this == PENDING_APPROVAL || this == PENDING_TRAINER; }
     }
 
-    record RowPlan(InputRow input, Map<String, String> data, State state, String message, UUID organization, UUID branch) {
+    record RowPlan(InputRow input, Map<String, String> data, State state, String message, UUID organization, UUID branch, Diagnostic diagnostic) {
+        RowPlan(InputRow input,Map<String,String> data,State state,String message,UUID organization,UUID branch) {
+            this(input,data,state,message,organization,branch,null);
+        }
         String sheet() { return input.sheet(); }
         String key() { return input.key(); }
         String company() { return companyKey(input.company()); }
@@ -36,6 +40,7 @@ final class DataImportServiceValidation {
             return new RowPlan(input, data, next, reason, org, site);
         }
         RowPlan with(State next, String reason) { return with(next, reason, organization, branch); }
+        RowPlan error(RuntimeException error) { return new RowPlan(input,data,State.ERROR,error.getMessage(),organization,branch,DataImportDiagnostics.forError(error)); }
     }
 
     record Organization(UUID id, String taxId, String status) {}
@@ -87,7 +92,7 @@ final class DataImportServiceValidation {
                     }
                     for (var key : keys(plan)) identities.merge(key, 1, Integer::sum);
                 } catch (IllegalArgumentException | AccessDeniedException error) {
-                    plan = plan.with(State.ERROR, error.getMessage());
+                    plan = plan.error(error);
                 }
             }
             all.add(plan);
@@ -167,7 +172,7 @@ final class DataImportServiceValidation {
                 }
                 result.add(resolved);
             } catch (IllegalArgumentException | AccessDeniedException error) {
-                result.add(row.with(State.ERROR, error.getMessage()));
+                result.add(row.error(error));
             }
         }
         return result;

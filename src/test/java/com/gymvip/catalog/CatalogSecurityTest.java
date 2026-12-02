@@ -146,4 +146,25 @@ class CatalogSecurityTest {
             mvc.perform(get(path).with(user("socio").roles("CLIENTE"))).andExpect(status().isForbidden());
         verifyNoInteractions(service);
     }
-}
+    @Test void superAdministratorReadsAdministrativeHistoryWithinChosenCompanyAndBranch() throws Exception {
+        var actor=new com.gymvip.entity.Account();actor.setRoles(java.util.Set.of("SUPER_ADMIN"));
+        var org=UUID.randomUUID();var branch=UUID.randomUUID();
+        when(tenants.resolveActor(any(Authentication.class))).thenReturn(actor);
+        when(tenants.isGlobalPlatformRole(actor)).thenReturn(true);
+        when(stock.productBranch(ID)).thenReturn(branch);
+        when(tenants.operationalScopeForActor(actor,org,branch)).thenReturn(new TenantScopeResolver.OperationalScope(org,branch));
+        mvc.perform(get(BASE+"/supplements/"+ID+"/history").param("organizationId",org.toString()).param("branchId",branch.toString())
+            .with(user("platform").roles("SUPER_ADMIN"))).andExpect(status().isOk());
+        verify(service).supplementHistory(ID,0);
+    }
+    @Test void superAdministratorCannotUseForeignSelectedBranch() throws Exception {
+        var actor=new com.gymvip.entity.Account();actor.setRoles(java.util.Set.of("SUPER_ADMIN"));
+        var org=UUID.randomUUID();var branch=UUID.randomUUID();
+        when(tenants.resolveActor(any(Authentication.class))).thenReturn(actor);
+        when(tenants.isGlobalPlatformRole(actor)).thenReturn(true);
+        when(stock.productBranch(ID)).thenReturn(branch);
+        when(tenants.operationalScopeForActor(actor,org,branch)).thenThrow(new org.springframework.security.access.AccessDeniedException("Fuera de ámbito"));
+        mvc.perform(get(BASE+"/supplements/"+ID+"/history").param("organizationId",org.toString()).param("branchId",branch.toString())
+            .with(user("platform").roles("SUPER_ADMIN"))).andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+    }}

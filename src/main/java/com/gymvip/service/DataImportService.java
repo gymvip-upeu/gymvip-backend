@@ -9,6 +9,7 @@ public interface DataImportService {
     ImportScopes getImportScopes(String actor);
     byte[] getTemplate(String type, String actor, UUID organizationId, UUID branchId, String scope);
     DataImportPreviewResponse previewImport(MultipartFile file, String actor, UUID organizationId, UUID branchId, String decisions, String scope);
+    byte[] correctedWorkbook(MultipartFile file,String actor,UUID organizationId,UUID branchId,String decisions,String previewHash,String scope);
     DataImportResultResponse confirmImport(MultipartFile file, String actor, UUID organizationId, UUID branchId, String mode,
             String decisions, String previewHash, boolean sendInvitations, String scope);
     List<ImportHistoryItem> getImportHistory(String actor, UUID organizationId, UUID branchId, String scope);

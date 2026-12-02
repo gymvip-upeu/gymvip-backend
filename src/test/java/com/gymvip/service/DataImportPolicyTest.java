@@ -15,6 +15,15 @@ class DataImportPolicyTest {
         assertDoesNotThrow(()->scope.requireOrganization(a));
         assertThrows(RuntimeException.class,()->scope.requireOrganization(b));
     }
+    @Test void missingOrganizationNeverFallsBackToTheHistoricalCompanyWithoutResolvedEvidence(){
+        Account legacy=actor("ADMIN");legacy.setOrganizationId(null);
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,()->DataImportPolicy.scope(legacy,null,null));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,()->DataImportPolicy.scope(legacy,com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID,null));
+        assertEquals(a,DataImportPolicy.scope(legacy,a,null,"EMPRESA",a).organizationId());
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,()->DataImportPolicy.scope(legacy,b,null,"EMPRESA",a));
+        Account root=actor("SUPER_ADMIN");root.setOrganizationId(null);root.setPrimaryBranchId(null);
+        assertEquals(DataImportPolicy.Kind.GLOBAL_MULTIEMPRESA,DataImportPolicy.scope(root,null,null,"GLOBAL_MULTIEMPRESA").kind());
+    }
     @Test void branchManagerCannotSelectAnotherBranchOrChangeCompanyRecords() {
         var manager=actor("GERENTE_SEDE");var scope=DataImportPolicy.scope(manager,null,null);
         assertThrows(RuntimeException.class,()->DataImportPolicy.scope(manager,a,UUID.randomUUID()));

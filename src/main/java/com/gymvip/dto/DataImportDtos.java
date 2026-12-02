@@ -33,8 +33,15 @@ public class DataImportDtos {
             String entityCode,
             String status,
             List<String> issues,
-            Map<String, Object> data
-    ) {}
+            Map<String, Object> data,
+            List<Diagnostic> diagnostics
+    ) {
+        public RowPreview(int rowNumber,String entityCode,String status,List<String> issues,Map<String,Object> data) {
+            this(rowNumber,entityCode,status,issues,data,List.of());
+        }
+    }
+
+    public record Diagnostic(String field,String code,String message,String suggestion,String dependencyType,String requiredAction) {}
 
     public record DataImportPreviewResponse(
             String filename,

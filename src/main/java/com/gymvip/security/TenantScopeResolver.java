@@ -62,10 +62,25 @@ public class TenantScopeResolver {
     }
 
     public UUID effectiveOrganizationId(Account actor, UUID requestedOrgId) {
-        UUID actorOrg = actor.getOrganizationId() != null ? actor.getOrganizationId() : DEFAULT_ORG_ID;
+        if (actor == null) throw StaffAccessPolicy.denied();
         if (isGlobalPlatformRole(actor)) {
-            return requestedOrgId != null ? requestedOrgId : actorOrg;
+            // A platform selection is independent of the account's personal venue.
+            if (requestedOrgId != null) return requestedOrgId;
+            if (actor.getOrganizationId() != null) return actor.getOrganizationId();
         }
+        UUID actorOrg = actor.getOrganizationId();
+        UUID assignedBranch=actor.getPrimaryBranchId();
+        if(actorOrg==null && assignedBranch==null && isMember(actor))assignedBranch=registeredMemberBranch(actor);
+        if (assignedBranch != null) {
+            BranchEntity primary = branchRepository.findById(assignedBranch)
+                    .filter(branch -> branch.getOrganizationId() != null)
+                    .orElseThrow(StaffAccessPolicy::denied);
+            if (actorOrg == null && !"ACTIVO".equalsIgnoreCase(primary.getStatus())) throw StaffAccessPolicy.denied();
+            if (actorOrg != null && !actorOrg.equals(primary.getOrganizationId())) throw StaffAccessPolicy.denied();
+            actorOrg = primary.getOrganizationId();
+        }
+        // Missing legacy fields do not grant the historical default company.
+        if (actorOrg == null) throw StaffAccessPolicy.denied();
         if (requestedOrgId != null && !Objects.equals(requestedOrgId, actorOrg)) {
             throw new AccessDeniedException("Acceso denegado: no puedes consultar ni modificar datos de otra empresa.");
         }
@@ -102,9 +117,13 @@ public class TenantScopeResolver {
     }
 
     public UUID effectiveBranchId(Account actor, UUID requestedBranchId) {
+        if (isGlobalPlatformRole(actor) && requestedBranchId != null) {
+            return branchRepository.findById(requestedBranchId)
+                    .filter(branch -> branch.getOrganizationId() != null && "ACTIVO".equalsIgnoreCase(branch.getStatus()))
+                    .map(branch -> requestedBranchId).orElseThrow(StaffAccessPolicy::denied);
+        }
         UUID organizationId = effectiveOrganizationId(actor, null);
         UUID primary = actor.getPrimaryBranchId();
-        if (primary == null && DEFAULT_ORG_ID.equals(organizationId) && !isCompanyWideRole(actor)) primary = DEFAULT_BRANCH_ID;
 
         UUID branch = requestedBranchId != null ? requestedBranchId : primary;
         if (branch == null && isCompanyWideRole(actor)) {
@@ -124,13 +143,37 @@ public class TenantScopeResolver {
         return branch;
     }
     public UUID memberBranch(Account actor, UUID registeredBranch) {
+        if(isMember(actor) && registeredBranch!=null)return memberScope(actor,registeredBranch).branchId();
         UUID effective = registeredBranch == null ? actor.getPrimaryBranchId() : registeredBranch;
+        if(effective==null)return null;
         UUID organization = effectiveOrganizationId(actor, null);
-        if (effective == null && DEFAULT_ORG_ID.equals(organization)) effective = DEFAULT_BRANCH_ID;
-        if (effective == null) return null;
         return branchRepository.findById(effective)
                 .filter(branch -> organization.equals(branch.getOrganizationId()) && "ACTIVO".equalsIgnoreCase(branch.getStatus()))
                 .map(BranchEntity::getId).orElse(null);
+    }
+
+    private boolean isMember(Account actor){
+        return actor!=null && actor.getRoles()!=null && !actor.getRoles().isEmpty()
+                && actor.getRoles().stream().allMatch("CLIENTE"::equals);
+    }
+    private UUID registeredMemberBranch(Account actor){
+        if(!isMember(actor)||actor.getId()==null||actor.getEmail()==null)throw StaffAccessPolicy.denied();
+        var branches=accountRepository.findActiveRegisteredMemberBranches(actor.getId(),actor.getEmail());
+        if(branches.size()!=1)throw StaffAccessPolicy.denied();
+        return branches.getFirst();
+    }
+    public OperationalScope memberScope(Account actor,UUID registeredBranch){
+        return memberScope(actor,registeredBranch,null,null);
+    }
+    public OperationalScope memberScope(Account actor,UUID registeredBranch,UUID requestedOrganization,UUID requestedBranch){
+        UUID owned=registeredMemberBranch(actor);
+        if(!owned.equals(registeredBranch))throw StaffAccessPolicy.denied();
+        BranchEntity branch=branchRepository.findById(owned)
+                .filter(b->b.getOrganizationId()!=null&&"ACTIVO".equalsIgnoreCase(b.getStatus())).orElseThrow(StaffAccessPolicy::denied);
+        if(!branch.getOrganizationId().equals(effectiveOrganizationId(actor,null)))throw StaffAccessPolicy.denied();
+        if(requestedOrganization!=null&&!requestedOrganization.equals(branch.getOrganizationId())
+                ||requestedBranch!=null&&!requestedBranch.equals(owned))throw StaffAccessPolicy.denied();
+        return new OperationalScope(branch.getOrganizationId(),owned);
     }
 
 }

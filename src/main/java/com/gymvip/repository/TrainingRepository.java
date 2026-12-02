@@ -35,15 +35,12 @@ public class TrainingRepository {
 
     public List<Map<String,Object>> listRoutinesForAccount(String email,UUID requestedOrganization,UUID requestedBranch) {
         Account account = scope.resolveActorByEmail(email);
-        UUID clientId = memberWorkspaceService.findOwnClient(email).orElse(null);
-        UUID organization = scope.effectiveOrganizationId(account, null);
-        UUID branch = clientId == null ? account.getPrimaryBranchId()
-                : scope.memberBranch(account, memberWorkspaceService.registeredBranch(clientId));
-        boolean companyWide = !account.getRoles().contains("CLIENTE") && scope.isCompanyWideRole(account);
-        if (!account.getRoles().contains("CLIENTE") && (requestedOrganization!=null || scope.isGlobalPlatformRole(account))) {
-            var selected=scope.operationalScopeForActor(account,requestedOrganization,requestedBranch);
-            organization=selected.organizationId(); branch=selected.branchId(); companyWide=branch==null;
-        }
+        boolean member=account.getRoles().contains("CLIENTE")&&!scope.isGlobalPlatformRole(account);
+        UUID clientId=member?memberWorkspaceService.ownClient(email):null;
+        var selected=member?scope.memberScope(account,memberWorkspaceService.registeredBranch(clientId),requestedOrganization,requestedBranch)
+                :scope.operationalScopeForActor(account,requestedOrganization,requestedBranch);
+        UUID organization=selected.organizationId(),branch=selected.branchId();
+        boolean companyWide=!member&&branch==null;
         boolean staffCanAssign = com.gymvip.security.PermissionCatalog.resolvePermissions(account.getRoles()).contains("training.routines.assign");
         List<Map<String, Object>> routines = jdbc.queryForList("""
                 SELECT r.id,r.title,r.goal,r.level,r.duration_minutes,r.is_personal,r.assigned_client_id,r.notes,r.status
@@ -88,21 +85,20 @@ public class TrainingRepository {
             boolean isPersonal,UUID assignedClientId,String notes,List<Map<String,Object>> items,
             UUID requestedOrganization,UUID requestedBranch) {
         Account actor = scope.resolveActorByEmail(email);
-        UUID organization = scope.effectiveOrganizationId(actor, null);
-        UUID branch = actor.getRoles().contains("CLIENTE")
-                ? scope.memberBranch(actor, memberWorkspaceService.findOwnClient(email).map(memberWorkspaceService::registeredBranch).orElse(null))
-                : scope.effectiveBranchId(actor, null);
-        if (!actor.getRoles().contains("CLIENTE") && (requestedOrganization!=null || scope.isGlobalPlatformRole(actor))) {
-            var selected=scope.operationalScopeForActor(actor,requestedOrganization,requestedBranch);
-            if (selected.branchId()==null) throw new IllegalArgumentException("Selecciona una sede para la rutina.");
-            organization=selected.organizationId(); branch=selected.branchId();
+        boolean member=actor.getRoles().contains("CLIENTE")&&!scope.isGlobalPlatformRole(actor);
+        var selected=member?scope.memberScope(actor,memberWorkspaceService.findOwnClient(email).map(memberWorkspaceService::registeredBranch).orElse(null),requestedOrganization,requestedBranch)
+                :scope.operationalScopeForActor(actor,requestedOrganization,requestedBranch);
+        UUID organization=selected.organizationId(),branch=selected.branchId();
+        if(branch==null){
+            if(scope.isGlobalPlatformRole(actor))throw new IllegalArgumentException("Selecciona una sede para la rutina.");
+            branch=scope.effectiveBranchId(actor,null);
         }
         if (assignedClientId != null && !Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM clients c LEFT JOIN accounts a ON a.id=c.account_id
-                JOIN branches cb ON cb.id=COALESCE(c.branch_id,a.primary_branch_id,?)
+                JOIN branches cb ON cb.id=c.branch_id
                 WHERE c.id=? AND c.status='ACTIVO' AND cb.organization_id=? AND cb.id=?
-                AND (a.id IS NULL OR a.organization_id=cb.organization_id))
-                """, Boolean.class, TenantScopeResolver.DEFAULT_BRANCH_ID, assignedClientId, organization, branch))) {
+                AND (a.id IS NULL OR a.organization_id IS NULL OR a.organization_id=cb.organization_id))
+                """, Boolean.class, assignedClientId, organization, branch))) {
             throw new org.springframework.security.access.AccessDeniedException("El socio no está asignado a esta sede.");
         }
         UUID routineId = UUID.randomUUID();

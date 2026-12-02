@@ -53,17 +53,12 @@ public class ClassReservationsService {
 
     public List<ClassItem> list(String email, UUID requestedOrganization, UUID requestedBranch) {
         Account actor = scope.resolveActorByEmail(email);
-        boolean member = actor.getRoles().contains("CLIENTE");
+        boolean member = actor.getRoles().contains("CLIENTE")&&!scope.isGlobalPlatformRole(actor);
         UUID clientId = member ? members.ownClient(email) : null;
-        boolean companyWide = !member && scope.isCompanyWideRole(actor);
-        UUID branchId = member ? scope.memberBranch(actor, members.registeredBranch(clientId))
-                : companyWide ? null : scope.effectiveBranchId(actor, null);
-        UUID organization = scope.effectiveOrganizationId(actor, null);
-        if (!member && (requestedOrganization != null || scope.isGlobalPlatformRole(actor))) {
-            var selected = scope.operationalScopeForActor(actor, requestedOrganization, requestedBranch);
-            organization=selected.organizationId(); branchId=selected.branchId(); companyWide=branchId==null;
-        }
-        if (member && branchId == null) return List.of();
+        var selected=member?scope.memberScope(actor,members.registeredBranch(clientId),requestedOrganization,requestedBranch)
+                :scope.operationalScopeForActor(actor,requestedOrganization,requestedBranch);
+        UUID branchId=selected.branchId(),organization=selected.organizationId();
+        boolean companyWide=!member&&branchId==null;
         return jdbc.query("""
                 SELECT c.id,c.branch_id,b.name AS branch_name,c.title,c.category,c.trainer_name,c.starts_at,
                     c.duration_minutes,c.capacity,c.status,

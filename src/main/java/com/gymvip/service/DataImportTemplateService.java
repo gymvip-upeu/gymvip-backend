@@ -39,13 +39,17 @@ public class DataImportTemplateService {
                 "Las empresas nuevas y sus dependientes esperan la aprobación por afiliación. Guarda el archivo para continuar.",
                 "PERSONAL: elige un rol de 00_CATALOGOS. La activación se gestiona de forma individual.",
                 "MIEMBROS: mayores de 18; documento en TEXTO. Se registra ficha presencial sin inventar consentimiento ni habilitar cuenta de app.",
+                "MIEMBROS pais: código ISO 3166-1 alpha-2 reconocido; ejemplo PE. Perú/Peru se normalizan a PE. Vacío conserva PE; un país desconocido se rechaza.",
+                "Documentos admitidos: DNI, CE o CARNET_EXTRANJERIA y PASAPORTE. Mantén el documento como TEXTO para conservar ceros iniciales; DNI peruano: 8 dígitos.",
+                "Obligatorios: empresa_codigo y datos identificadores de la entidad; sede_codigo en SEDES, PERSONAL, MIEMBROS y CLASES. MIEMBROS: nombres, apellidos, tipo_documento, numero_documento y fecha_nacimiento.",
+                "Opcionales MIEMBROS: teléfono y correo; pais vacío aplica PE. PLANES: descripción, beneficios y condiciones opcionales. PERSONAL: teléfono opcional; correo y rol delegable obligatorios.",
                 "CLASES: requieren entrenador ACTIVO de esa sede. Si está pendiente, revalida después de activarlo.",
                 "PLANES y PERFIL_COMERCIAL son de empresa; un responsable de sede no puede modificarlos.",
                 "PERFIL_COMERCIAL se crea BORRADOR. servicios_json: [{\"title\":\"Yoga\",\"description\":\"Clase guiada\",\"imageUrl\":\"\",\"videoUrl\":\"\"}]. fotos_json: [\"https://...\"].",
                 "horarios_json: {\"monday\":\"06:00 - 12:00 | 14:00 - 22:00\",\"sunday\":\"Cerrado\"}. Fecha YYYY-MM-DD; inicio clase YYYY-MM-DDTHH:mm (Lima).",
-                "Solo .xlsx, maximo 5 MB / 2000 filas. No formulas, macros ni columnas desconocidas. Corrija errores o excluya filas y vuelva a validar.",
+                "Solo .xlsx, maximo 5 MB / 48 MB descomprimidos / 2000 filas por lote. No formulas, macros ni columnas desconocidas. Corrige campos permitidos o excluye filas y vuelve a validar.",
                 "La confirmacion vuelve a validar. El historial identifica las unidades de empresa creadas, omitidas, pendientes o rechazadas.",
-                "Para continuar, vuelve a cargar el mismo archivo con las exclusiones registradas en el historial.",
+                "Para continuar, vuelve a cargar el archivo original con las correcciones y exclusiones registradas en el historial. El XLSX corregido inicia una revisión nueva y no reemplaza el original para reanudar.",
                 "DEMO y EXAMPLE son ejemplos sinteticos para adaptar; no representan empresas, personas ni aprobaciones reales."};
             for(int i=0;i<help.length;i++) instructions.createRow(i).createCell(0).setCellValue(help[i]);instructions.setColumnWidth(0,24000);
             var ctx=workbook.createSheet("00_CONTEXTO");write(ctx,0,List.of("empresa_codigo","empresa","sede_codigo","sede"),header);
@@ -71,6 +75,12 @@ public class DataImportTemplateService {
                 if(Set.of("SEDES","PLANES","PERFIL_COMERCIAL").contains(name)&&!scope.companyWide())continue;
                 var sheet=workbook.createSheet(name);write(sheet,0,definition.getValue(),header);sheet.createFreezePane(0,1);
                 for(int column=0;column<definition.getValue().size();column++){sheet.setColumnWidth(column,6200);sheet.setDefaultColumnStyle(column,text);}
+                if(name.equals("MIEMBROS")) {
+                    dropdown(sheet,definition.getValue().indexOf("tipo_documento"),List.of("DNI","CE","CARNET_EXTRANJERIA","PASAPORTE"));
+                    // All ISO codes remain valid; the compact dropdown suggests common options without rejecting other recognized countries.
+                    dropdown(sheet,definition.getValue().indexOf("pais"),List.of("PE","AR","BO","BR","CL","CO","EC","ES","MX","US","UY","VE"));
+                }
+                if(name.equals("PERSONAL")&&!roles.isEmpty())dropdown(sheet,definition.getValue().indexOf("rol"),roles);
                 if(variant!=TemplateVariant.EMPTY) {
                     List<String> example=switch(name) {
                         case "EMPRESAS"->List.of(company,"Ejemplo sintético de empresa","99000000001","contacto@example.invalid");
@@ -87,4 +97,11 @@ public class DataImportTemplateService {
         }catch(IOException error){throw new IllegalStateException("No se pudo generar la plantilla.",error);}
     }
     private void write(Sheet sheet,int index,List<String> values,CellStyle style){var row=sheet.createRow(index);for(int i=0;i<values.size();i++){var cell=row.createCell(i);cell.setCellValue(values.get(i));if(style!=null)cell.setCellStyle(style);}}
+    private void dropdown(Sheet sheet,int column,List<String> values) {
+        var helper=sheet.getDataValidationHelper();
+        var constraint=helper.createExplicitListConstraint(values.toArray(String[]::new));
+        var validation=helper.createValidation(constraint,new org.apache.poi.ss.util.CellRangeAddressList(1,2000,column,column));
+        validation.setEmptyCellAllowed(true);validation.setShowErrorBox(false);validation.setSuppressDropDownArrow(true);
+        sheet.addValidationData(validation);
+    }
 }

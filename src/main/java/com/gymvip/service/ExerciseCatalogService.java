@@ -64,15 +64,11 @@ public class ExerciseCatalogService {
 
     private List<Exercise> readable(String email, UUID id, String muscleGroup, String q, UUID requestedOrganization, UUID requestedBranch) {
         Account actor = scope.resolveActorByEmail(email);
-        UUID organization = scope.effectiveOrganizationId(actor, null);
-        UUID branch = actor.getRoles().contains("CLIENTE")
-                ? scope.memberBranch(actor, members.findOwnClient(email).map(members::registeredBranch).orElse(null))
-                : scope.isCompanyWideRole(actor) ? null : scope.effectiveBranchId(actor, null);
-        boolean companyWide=!actor.getRoles().contains("CLIENTE") && scope.isCompanyWideRole(actor);
-        if (!actor.getRoles().contains("CLIENTE") && (requestedOrganization!=null || scope.isGlobalPlatformRole(actor))) {
-            var selected=scope.operationalScopeForActor(actor,requestedOrganization,requestedBranch);
-            organization=selected.organizationId(); branch=selected.branchId(); companyWide=branch==null;
-        }
+        boolean member=actor.getRoles().contains("CLIENTE")&&!scope.isGlobalPlatformRole(actor);
+        var selected=member?scope.memberScope(actor,members.findOwnClient(email).map(members::registeredBranch).orElse(null),requestedOrganization,requestedBranch)
+                :scope.operationalScopeForActor(actor,requestedOrganization,requestedBranch);
+        UUID organization=selected.organizationId(),branch=selected.branchId();
+        boolean companyWide=!member&&branch==null;
         return jdbc.query("""
                 SELECT id,name,muscle_group,equipment,difficulty,technique,warnings,image_url,video_url
                 FROM exercises

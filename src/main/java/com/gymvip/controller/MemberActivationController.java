@@ -16,9 +16,11 @@ import java.util.UUID;
 @RestController
 public class MemberActivationController {
     private final MemberAccessService access;
+    private final com.gymvip.security.MemberOperationScopeGuard scope;
 
-    public MemberActivationController(MemberAccessService access) {
+    public MemberActivationController(MemberAccessService access,com.gymvip.security.MemberOperationScopeGuard scope) {
         this.access = access;
+        this.scope = scope;
     }
 
     public record Activation(
@@ -37,14 +39,20 @@ public class MemberActivationController {
     }
 
     @GetMapping("/api/v1/members/access-invitations/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','GERENTE','RECEPCION')")
-    public ResponseEntity<?> status(@PathVariable UUID id) {
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN_EMPRESA','GERENTE_GENERAL','GERENTE_SEDE','ADMIN','GERENTE','RECEPCION')")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> status(@PathVariable UUID id,Authentication auth,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        scope.requireInvitation(id,scope.scope(auth,organizationId,branchId),false);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(access.deliveryStatus(id));
     }
 
     @PostMapping("/api/v1/members/access-invitations/{id}/resend")
-    @PreAuthorize("hasAnyRole('ADMIN','GERENTE','RECEPCION')")
-    public ResponseEntity<?> resend(@PathVariable UUID id, Authentication auth) {
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN_EMPRESA','GERENTE_GENERAL','GERENTE_SEDE','ADMIN','GERENTE','RECEPCION')")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> resend(@PathVariable UUID id, Authentication auth,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
+        scope.requireInvitation(id,scope.scope(auth,organizationId,branchId),true);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(access.resend(id, auth.getName()));
     }
 }

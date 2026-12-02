@@ -105,7 +105,10 @@ public class MemberWorkspaceService {
             throw new ClientNotFoundException("Miembro no encontrado.");
     }
     @Transactional public Registered register(Registration request,String actor) {
-        var client=clients.registerClient(request.client(),actor);
+        return register(request,actor,null);
+    }
+    @Transactional public Registered register(Registration request,String actor,UUID branchId) {
+        var client=branchId==null?clients.registerClient(request.client(),actor):clients.registerClient(request.client(),actor,branchId);
         em.flush();
         jdbc.update("UPDATE clients SET notes=? WHERE id=?",request.notes(),client.id());
         return new Registered(client,request.createAccess()?provision(client.id(),actor):null);
@@ -161,7 +164,12 @@ public class MemberWorkspaceService {
         return rows;
     }
     @Transactional public ClientDetailResponse status(UUID id,StatusChange request,String actor) {
-        lockClient(id);
+        // Activation also acquires the account before the client. Keep this order
+        // even for direct service invocations, and reject a changed owner binding.
+        var accounts=jdbc.query("SELECT a.id FROM accounts a JOIN clients c ON c.account_id=a.id WHERE c.id=? FOR UPDATE OF a",(r,n)->r.getObject(1,UUID.class),id);
+        UUID account=accounts.isEmpty()?null:accounts.getFirst();
+        if(jdbc.query("SELECT id FROM clients WHERE id=? AND account_id IS NOT DISTINCT FROM CAST(? AS uuid) FOR UPDATE",(r,n)->r.getObject(1,UUID.class),id,account).isEmpty())
+            throw new ClientNotFoundException("Miembro no encontrado en su contexto actual.");
         if(jdbc.update("UPDATE clients SET status=?,version=version+1,updated_at=? WHERE id=? AND version=?",request.status(),now(),id,request.version())!=1)
             throw new ConflictException("La ficha cambió. Recárgala antes de cambiar el estado.");
         // Existing mobile sessions must stop working immediately when a member is deactivated.

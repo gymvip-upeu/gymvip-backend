@@ -18,8 +18,8 @@ public final class DataImportRowValidation {
             case "MIEMBROS"->{
                 text(data,"nombres",100,true);text(data,"apellidos",100,true);email(data,"correo",false);phone(data);
                 if(!data.get("correo").isBlank()&&!data.get("correo").matches("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"))fail("correo: correo inválido.");
-                String country=data.get("pais").isBlank()?"PE":data.get("pais").toUpperCase(Locale.ROOT);if(!country.matches("[A-Z]{2}"))fail("El país debe tener dos letras (por ejemplo PE).");data.put("pais",country);
-                String type=data.get("tipo_documento").toUpperCase(Locale.ROOT);if(type.equals("CE"))type="CARNET_EXTRANJERIA";data.put("tipo_documento",type);if(!Set.of("DNI","CARNET_EXTRANJERIA","PASAPORTE").contains(type))fail("Tipo de documento no válido.");
+                String country;try{country=CountryCodes.normalize(data.get("pais"));}catch(IllegalArgumentException invalid){throw new FieldValidationException("pais","INVALID_COUNTRY_CODE",invalid.getMessage(),null);}data.put("pais",country);
+                String type=data.get("tipo_documento").trim().toUpperCase(Locale.ROOT);if(type.equals("CE"))type="CARNET_EXTRANJERIA";data.put("tipo_documento",type);if(!Set.of("DNI","CARNET_EXTRANJERIA","PASAPORTE").contains(type))throw new FieldValidationException("tipo_documento","INVALID_DOCUMENT_TYPE","Tipo de documento no válido.",null);
                 text(data,"numero_documento",50,true);data.put("numero_documento",data.get("numero_documento").toUpperCase(Locale.ROOT));if(country.equals("PE")&&type.equals("DNI")&&!data.get("numero_documento").matches("[0-9]{8}"))fail("El DNI peruano debe contener exactamente 8 dígitos en formato texto.");
                 LocalDate birth;try{birth=LocalDate.parse(data.get("fecha_nacimiento"));}catch(Exception error){throw new IllegalArgumentException("Fecha de nacimiento no válida: usa YYYY-MM-DD.");}
                 if(birth.isAfter(today.minusYears(18))||birth.isBefore(today.minusYears(120)))fail("La fecha de nacimiento debe corresponder a una persona de 18 a 120 años. Los menores requieren validación de representante fuera de este importador.");
@@ -50,4 +50,11 @@ public final class DataImportRowValidation {
     private static void integer(Map<String,String> data,String field,int min,int max){try{int value=Integer.parseInt(data.get(field));if(value<min||value>max)fail(field+": debe estar entre "+min+" y "+max+".");}catch(NumberFormatException invalid){fail(field+": ingresa un número entero.");}}
     private static void https(String value){if(value==null||value.isBlank())return;try{var uri=new URI(value);if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getUserInfo()!=null)fail("Los enlaces públicos deben usar HTTPS y no incluir credenciales.");}catch(java.net.URISyntaxException invalid){fail("Enlace HTTPS inválido.");}}
     private static void fail(String message){throw new IllegalArgumentException(message);}
+    public static final class FieldValidationException extends IllegalArgumentException {
+        private final String field,code,suggestion;
+        public FieldValidationException(String field,String code,String message,String suggestion){super(message);this.field=field;this.code=code;this.suggestion=suggestion;}
+        public String field(){return field;}
+        public String code(){return code;}
+        public String suggestion(){return suggestion;}
+    }
 }

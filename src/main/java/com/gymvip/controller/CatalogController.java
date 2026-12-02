@@ -109,18 +109,18 @@ public class CatalogController {
             return input;
         }catch(JsonProcessingException ex){throw new IllegalArgumentException("Los datos del suplemento no tienen un formato válido.");}
     }
-    @PostMapping(value="/supplements",consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
+    @PostMapping(value="/supplements",consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
     public ResponseEntity<Supplement> create(@RequestPart("data") String data,@RequestPart(value="images",required=false) List<MultipartFile> files,@RequestParam(required=false) UUID branchId,@RequestParam(required=false) UUID organizationId, Authentication auth) {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.saveSupplement(null,parse(data),files,auth.getName(),scope(auth,organizationId,branchId).branchId()));
     }
-    @PutMapping(value="/supplements/{id}",consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
+    @PutMapping(value="/supplements/{id}",consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
     public Supplement update(@PathVariable UUID id,@RequestPart("data") String data,@RequestPart(value="images",required=false) List<MultipartFile> files,@RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {
         checkProduct(id,auth,organizationId,selectedBranchId);
         return service.saveSupplement(id,parse(data),files,auth.getName());
     }
-    @PatchMapping("/supplements/{id}/state") @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
+    @PatchMapping("/supplements/{id}/state") @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
     public Supplement state(@PathVariable UUID id,@Valid @RequestBody StateInput input,@RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {checkProduct(id,auth,organizationId,selectedBranchId); return service.state(id,input,auth.getName());}
-    @GetMapping("/supplements/{id}/history") @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
+    @GetMapping("/supplements/{id}/history") @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
     public Object supplementHistory(@PathVariable UUID id,@RequestParam(defaultValue="0") int page, @RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {checkProduct(id,auth,organizationId,selectedBranchId); return service.supplementHistory(id,page);}
     @GetMapping("/supplements/{id}/images/{image}") public ResponseEntity<byte[]> image(@PathVariable UUID id,@PathVariable UUID image,@RequestParam(defaultValue="true") boolean thumbnail, @RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {
         checkProduct(id,auth,organizationId,selectedBranchId);
@@ -130,16 +130,16 @@ public class CatalogController {
     @GetMapping("/promotions") public Page<Promotion> promotions(@RequestParam(defaultValue="VIGENTE") String state,@RequestParam(required=false) UUID supplementId,
         @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="12") int size, @RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {return service.promotions(state,supplementId,page,size,isCustomer(auth),scope(auth,organizationId,selectedBranchId));}
     @GetMapping("/promotions/{id}") public Promotion promotion(@PathVariable UUID id, @RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {return checkedPromotion(id,auth,organizationId,selectedBranchId);}
-    @PostMapping("/promotions") @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
+    @PostMapping("/promotions") @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
     public ResponseEntity<Promotion> createPromotion(@Valid @RequestBody PromotionInput input,@RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {checkProduct(input.supplementId(),auth,organizationId,selectedBranchId); return ResponseEntity.status(HttpStatus.CREATED).body(service.savePromotion(null,input,auth.getName()));}
-    @PutMapping("/promotions/{id}") @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
+    @PutMapping("/promotions/{id}") @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
     public Promotion updatePromotion(@PathVariable UUID id,@Valid @RequestBody PromotionInput input,@RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {checkedPromotion(id,auth,organizationId,selectedBranchId); checkProduct(input.supplementId(),auth,organizationId,selectedBranchId); return service.savePromotion(id,input,auth.getName());}
-    @PostMapping("/promotions/{id}/deactivate") @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
+    @PostMapping("/promotions/{id}/deactivate") @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')")
     public Promotion deactivate(@PathVariable UUID id,@Valid @RequestBody PromotionCancellation input,@RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {checkedPromotion(id,auth,organizationId,selectedBranchId); return service.deactivatePromotion(id,input,auth.getName());}
-    @GetMapping("/promotions/{id}/history") @PreAuthorize("hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')") public Object promotionHistory(@PathVariable UUID id,@RequestParam(defaultValue="0") int page, @RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {checkedPromotion(id,auth,organizationId,selectedBranchId); return service.promotionHistory(id,page);}
+    @GetMapping("/promotions/{id}/history") @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL')") public Object promotionHistory(@PathVariable UUID id,@RequestParam(defaultValue="0") int page, @RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {checkedPromotion(id,auth,organizationId,selectedBranchId); return service.promotionHistory(id,page);}
 
     @GetMapping("/supplements/scan/{code}")
-    @PreAuthorize("hasAnyRole('ADMIN','GERENTE','RECEPCION')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','GERENTE','RECEPCION')")
     public Supplement scanProduct(@PathVariable String code, @RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {
         Supplement item = service.scan(code);
         checkProduct(item.id(),auth,organizationId,selectedBranchId);
@@ -147,7 +147,7 @@ public class CatalogController {
     }
 
     @PatchMapping("/supplements/{id}/barcode")
-    @PreAuthorize("hasAnyRole('ADMIN', 'GERENTE', 'RECEPCION')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN', 'GERENTE', 'RECEPCION')")
     public Supplement updateBarcode(@PathVariable UUID id, @RequestBody Map<String, String> body, @RequestParam(required=false) UUID organizationId, @RequestParam(name="branchId",required=false) UUID selectedBranchId, Authentication auth) {
         checkProduct(id,auth,organizationId,selectedBranchId);
         return service.updateBarcode(id, body != null ? body.get("barcode") : null, auth.getName());

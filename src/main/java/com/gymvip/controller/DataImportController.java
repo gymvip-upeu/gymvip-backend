@@ -44,6 +44,15 @@ public class DataImportController {
             @RequestParam(required=false) String scope) {
         return imports.confirmImport(file,auth.getName(),organizationId,branchId,mode,decisions,previewHash,sendInvitations,scope);
     }
+    @PostMapping(value="/corrected-workbook",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<byte[]> corrected(@RequestParam("file") MultipartFile file,Authentication auth,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId,
+            @RequestParam(required=false) String decisions,@RequestParam String previewHash,@RequestParam(required=false) String scope) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=GYMVIP_CORREGIDO.xlsx")
+            .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            .body(imports.correctedWorkbook(file,auth.getName(),organizationId,branchId,decisions,previewHash,scope));
+    }
     @GetMapping("/history")
     public List<ImportHistoryItem> history(Authentication auth,@RequestParam(required=false) UUID organizationId,
             @RequestParam(required=false) UUID branchId,@RequestParam(required=false) String scope) {

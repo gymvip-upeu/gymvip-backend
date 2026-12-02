@@ -94,10 +94,13 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/", "/api/v1/health", "/api/v1/health/**", "/health", "/health/**", "/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/payments/culqi/webhook").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/payments/mercadopago/*/webhook").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/enterprise/gyms", "/api/v1/public/**", "/api/v1/legal/documents", "/api/v1/app/releases/latest", "/api/v1/gyms/*/reviews", "/api/v1/group-promotions").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/public/company-requests", "/api/v1/public/company-activation",
+                                "/api/v1/public/company-requests/*/devices",
                                 "/api/v1/public/member-signups", "/api/v1/public/member-signups/*/verify",
                                 "/api/v1/public/privacy-requests", "/api/v1/public/privacy-requests/status").permitAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/public/company-requests/*/devices/*").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/v1/platform/export/**").hasAnyRole("SUPER_ADMIN", "ADMIN_EMPRESA", "GERENTE_GENERAL", "AUDITOR_EMPRESA", "ADMIN", "GERENTE", "AUDITOR")
                         .requestMatchers("/api/v1/platform/**").hasRole("SUPER_ADMIN")
@@ -210,7 +213,7 @@ public class SecurityConfig {
         publicConfig.setAllowedOrigins(java.util.stream.Stream.concat(origins.stream(), Arrays.stream(publicAllowedOrigins.split(",")))
                 .map(String::trim).filter(origin -> !origin.isEmpty() && !origin.contains("*"))
                 .distinct().toList());
-        publicConfig.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+        publicConfig.setAllowedMethods(List.of("GET", "POST", "DELETE", "OPTIONS"));
         publicConfig.setAllowCredentials(false);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
