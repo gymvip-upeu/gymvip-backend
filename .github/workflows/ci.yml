@@ -54,6 +54,9 @@ jobs:
       - name: Validar privacidad de consola de migracion sin Azure
         run: python3 -m unittest discover -s infra/azure/migration -p 'test_*.py'
 
+      - name: Validar operadores de secretos e imagen sin Azure
+        run: python3 -m unittest discover -s infra/azure -p 'test_*.py'
+
       - name: Configurar Java 21 LTS (Temurin)
         uses: actions/setup-java@v4
         with:

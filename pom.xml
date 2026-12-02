@@ -199,7 +199,7 @@
     <profiles>
         <profile>
             <id>azure-pilot-image</id>
-            <build><plugins><plugin>
+            <build><directory>${project.basedir}/target/pilot-image-build</directory><plugins><plugin>
                 <groupId>com.google.cloud.tools</groupId>
                 <artifactId>jib-maven-plugin</artifactId>
                 <version>3.5.2</version>
