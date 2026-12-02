@@ -789,7 +789,7 @@ public class SupplementOrderService {
         }
 
         if(!((Instant)data.getOrDefault("issued_at",Instant.EPOCH)).plus(7,ChronoUnit.DAYS).isAfter(now()))
-            throw new ConflictException("El ticket de retiro venció. Solicita su reemisión al personal autorizado.");
+            throw new ConflictException("El ticket de retiro venciÃ³. Solicita su reemisiÃ³n al personal autorizado.");
 
         updateSql("""
             UPDATE supplement_orders

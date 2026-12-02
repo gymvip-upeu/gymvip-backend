@@ -135,7 +135,9 @@ public class SaasB2B2CIntegrationTest {
                         .content(objectMapper.writeValueAsBytes(Map.of(
                                 "fiscalStatus", "ACTIVO", "fiscalCondition", "HABIDO",
                                 "verifiedBusinessName", legalName, "representativeEvidence", "Referencia QA de representación",
-                                "contactConfirmed", true))))
+                                "contactConfirmed", true, "fiscalSource", "SUNAT_MANUAL",
+                                "fiscalCheckedAt", java.time.Instant.now().toString(),
+                                "fiscalEvidenceReference", "QA-SUNAT-"+requestId))))
                 .andExpect(status().isOk());
     }
 

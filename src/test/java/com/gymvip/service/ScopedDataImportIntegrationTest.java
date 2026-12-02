@@ -51,6 +51,7 @@ class ScopedDataImportIntegrationTest {
  @Autowired ObjectMapper json;
  @Autowired com.gymvip.repository.SaasPlatformRepository platform;
  @Autowired Clock clock;
+ @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager entities;
  @Autowired AccountService staffAccounts;
  @MockitoBean DataImportFailureAudit failureAudit;
  @MockitoSpyBean PlanService planService;
@@ -167,13 +168,13 @@ class ScopedDataImportIntegrationTest {
  @ValueSource(strings={"ADMIN_EMPRESA","ADMIN","GERENTE_GENERAL","GERENTE","AUDITOR_EMPRESA","AUDITOR"})
  void portabilityForLegacyCorporateAccountDerivesItsRealBranchCompanyAndNeverDefaultsToAnother(String role) throws Exception {
   UUID org=company(),site=branch(org);String actor=account(org,site,role);
-  jdbc.update("UPDATE accounts SET organization_id=NULL WHERE email=?",actor);
+  jdbc.update("UPDATE accounts SET organization_id=NULL WHERE email=?",actor);entities.clear();
   var response=json.readTree(mvc.perform(get("/api/v1/platform/export/organization/"+org).with(apiUser(actor,role)))
     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
   assertEquals(org.toString(),response.path("organization").path("id").asText());
   mvc.perform(get("/api/v1/platform/export/organization/"+com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID).with(apiUser(actor,role)))
     .andExpect(status().isForbidden());
-  jdbc.update("UPDATE accounts SET primary_branch_id=NULL WHERE email=?",actor);
+  jdbc.update("UPDATE accounts SET primary_branch_id=NULL WHERE email=?",actor);entities.clear();
   mvc.perform(get("/api/v1/platform/export/organization/"+org).with(apiUser(actor,role))).andExpect(status().isForbidden());
  }
  @Test void portabilityPlatformUsesExplicitTargetWithoutPersonalCompanyAndNeverImplicitDefault() throws Exception {
@@ -182,7 +183,8 @@ class ScopedDataImportIntegrationTest {
   var response=json.readTree(mvc.perform(get("/api/v1/platform/export/organization/"+org).with(apiUser(actor,"SUPER_ADMIN")))
     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
   assertEquals(org.toString(),response.path("organization").path("id").asText());
-  assertThrows(IllegalArgumentException.class,()->platform.exportOrganizationPortableSummary(null,actor));
+  var rejected=assertThrows(org.springframework.dao.InvalidDataAccessApiUsageException.class,()->platform.exportOrganizationPortableSummary(null,actor));
+  assertInstanceOf(IllegalArgumentException.class,rejected.getCause());
  }
  @ParameterizedTest
  @ValueSource(strings={"SUPER_ADMIN","ADMIN_EMPRESA","ADMIN","GERENTE_GENERAL","GERENTE","AUDITOR_EMPRESA","AUDITOR"})
@@ -224,11 +226,11 @@ class ScopedDataImportIntegrationTest {
   LocalDate day=LocalDate.now(clock.withZone(ZoneId.of("America/Lima")));
   for(UUID client:List.of(visible,other,outsider))jdbc.update("INSERT INTO member_attendance(id,client_id,attendance_date,checked_at_utc,recorded_by) VALUES (?,?,?,?,'qa')",
     UUID.randomUUID(),client,day,java.sql.Timestamp.from(clock.instant()));
-  String csv=mvc.perform(get("/api/v1/attendance/agenda/export").with(apiUser(actor,role)).param("organizationId",org.toString()).param("branchId",site.toString())
+  String csv=mvc.perform(get("/api/v1/attendance/agenda/export").accept("text/csv").with(apiUser(actor,role)).param("organizationId",org.toString()).param("branchId",site.toString())
     .param("from",day.toString()).param("to",day.toString()).param("method","MANUAL").param("status","APROBADO"))
     .andExpect(status().isOk()).andExpect(content().contentTypeCompatibleWith("text/csv")).andReturn().getResponse().getContentAsString();
   assertTrue(csv.contains("Permitido"));assertFalse(csv.contains("OtraSede"));assertFalse(csv.contains("Ajeno"));assertEquals(2,csv.lines().count());
-  mvc.perform(get("/api/v1/attendance/agenda/export").with(apiUser(actor,role)).param("organizationId",org.toString()).param("branchId",foreignSite.toString()))
+  mvc.perform(get("/api/v1/attendance/agenda/export").accept("text/csv").with(apiUser(actor,role)).param("organizationId",org.toString()).param("branchId",foreignSite.toString()))
     .andExpect(status().isForbidden());
  }
  @ParameterizedTest
@@ -238,7 +240,7 @@ class ScopedDataImportIntegrationTest {
   mvc.perform(get("/api/v1/platform/export/organization/"+org).with(apiUser(actor,role))).andExpect(status().isForbidden());
   mvc.perform(get("/api/v1/reports/export").with(apiUser(actor,role)).param("organizationId",org.toString()).param("branchId",site.toString())
     .param("from",day).param("to",day).param("metrics","attendance").param("format","xlsx")).andExpect(status().isForbidden());
-  mvc.perform(get("/api/v1/attendance/agenda/export").with(apiUser(actor,role)).param("organizationId",org.toString()).param("branchId",site.toString())).andExpect(status().isForbidden());
+  mvc.perform(get("/api/v1/attendance/agenda/export").accept("text/csv").with(apiUser(actor,role)).param("organizationId",org.toString()).param("branchId",site.toString())).andExpect(status().isForbidden());
  }
  private UUID exportClient(UUID site,String name){
   UUID id=UUID.randomUUID();jdbc.update("INSERT INTO clients(id,first_name,last_name,birth_date,member_code,branch_id,created_at) VALUES (?,?,?,DATE '1990-01-01',?,?,?)",
@@ -248,7 +250,7 @@ class ScopedDataImportIntegrationTest {
  @ValueSource(strings={"ADMIN_EMPRESA","ADMIN","GERENTE_GENERAL","GERENTE","GERENTE_SEDE"})
  void legacyNullOrganizationCanImportOnlyItsPersistedBranchCompanyAndNeverUsesDefaultCompany(String role) throws Exception {
   UUID org=company(),site=branch(org);String actor=account(org,site,role);var auth=apiUser(actor,role);
-  jdbc.update("UPDATE accounts SET organization_id=NULL WHERE email=?",actor);
+  jdbc.update("UPDATE accounts SET organization_id=NULL WHERE email=?",actor);entities.clear();
   String document=String.format(Locale.ROOT,"%08d",Math.floorMod(UUID.randomUUID().getLeastSignificantBits(),100_000_000L));
   byte[] bytes;
   try(var workbook=WorkbookFactory.create(new ByteArrayInputStream(imports.getTemplate("empty",actor,org,site,"SEDE")));var out=new ByteArrayOutputStream()){
@@ -271,7 +273,7 @@ class ScopedDataImportIntegrationTest {
    mvc.perform(multipart("/api/v1/data-import/"+action).file(file).with(auth)
      .param("organizationId",com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID.toString()).param("scope","EMPRESA").param("previewHash",preview.previewHash()))
      .andExpect(status().isForbidden());
-  jdbc.update("UPDATE accounts SET primary_branch_id=NULL WHERE email=?",actor);
+  jdbc.update("UPDATE accounts SET primary_branch_id=NULL WHERE email=?",actor);entities.clear();
   for(String action:List.of("preview","corrected-workbook","confirm"))
    mvc.perform(multipart("/api/v1/data-import/"+action).file(file).with(auth)
      .param("organizationId",org.toString()).param("branchId",site.toString()).param("scope","SEDE").param("previewHash",preview.previewHash()))
