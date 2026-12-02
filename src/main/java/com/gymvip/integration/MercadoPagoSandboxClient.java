@@ -148,10 +148,20 @@ public class MercadoPagoSandboxClient implements PaymentGatewayProvider {
         try {
             if(data==null)throw invalidResponse();requireOrderIdentity(data,credential,orderId);
             UUID operation=UUID.fromString(data.path("external_reference").asText());
-            BigDecimal amount=money(data.path("total_amount")),paid=money(data.path("total_paid_amount"));
-            if(amount.signum()<=0 || paid.signum()<0 || paid.compareTo(amount)>0)throw invalidResponse();
             String status=data.path("status").asText(),detail=data.path("status_detail").asText();
             if(!status.matches("[a-z_]{1,40}"))throw invalidResponse();
+            // "approved" is our internal verified result, not an Orders gateway state.
+            if("approved".equals(status))throw invalidResponse();
+            JsonNode transactions=data.path("transactions"),paidTotal=data.path("total_paid_amount");
+            boolean noPaymentActivity=transactions.isMissingNode() || transactions.isNull()
+                    || transactions.isObject() && transactions.isEmpty();
+            // Orders omits the paid total before any transaction exists. This is
+            // only an unpaid lifecycle snapshot, never evidence of accreditation.
+            BigDecimal paid=paidTotal.isMissingNode() && noPaymentActivity
+                    && Set.of("created","canceled","expired").contains(status)
+                    ? BigDecimal.ZERO.setScale(2) : money(paidTotal);
+            BigDecimal amount=money(data.path("total_amount"));
+            if(amount.signum()<=0 || paid.signum()<0 || paid.compareTo(amount)>0)throw invalidResponse();
             BigDecimal refunded=BigDecimal.ZERO.setScale(2);
             if(data.path("transactions").path("refunds").isArray())for(JsonNode refund:data.path("transactions").path("refunds")) {
                 if("processed".equals(refund.path("status").asText()))refunded=refunded.add(money(refund.path("amount")));
