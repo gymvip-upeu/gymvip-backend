@@ -4,6 +4,7 @@ import com.gymvip.service.MemberWorkspaceService;
 import com.gymvip.service.SupplementOrderService;
 import com.gymvip.dto.RegisterClientRequest;
 import com.gymvip.dto.SupplementOrderDtos.*;
+import com.gymvip.exception.ConflictException;
 import com.gymvip.exception.InsufficientSupplementStockException;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,6 +50,44 @@ class CartJdbcIntegrationTest {
             jdbc.queryForObject("SELECT reservation_expires_at_utc FROM supplement_orders WHERE id=?",LocalDateTime.class,order.id()));
         assertEquals(FIXED.plusSeconds(1800),Instant.parse(order.reservationExpiresAtUtc()));
         assertEquals(0,orders.releaseExpiredReservations());
+    }
+
+    @Test void cashPurchaseCanBeCollectedOnceAndUnpaidCancellationRestoresOnlyItsReservation() {
+        String cashier = "admin@vipcenterfit.pe";
+        orders.updateCartItem(email, new UpdateCartItemRequest(product, 2));
+        var checkout = new CheckoutRequest("EFECTIVO_MOSTRADOR", null, "qa-" + UUID.randomUUID());
+        var order = orders.checkout(email, checkout);
+        assertEquals("PENDIENTE_PAGO", orders.getOrderForClient(email, order.id()).orderStatus());
+        assertEquals(3, stock());
+        assertEquals(order.id(), orders.checkout(email, checkout).id());
+        assertEquals(3, stock());
+        assertThrows(ConflictException.class, () -> orders.markReadyForPickup(order.id(), cashier));
+
+        var paid = orders.approvePayment(order.id(), new PaymentApprovalRequest(order.totalPen(), "Efectivo sintético"), cashier, true);
+        assertEquals("VERIFICADO", paid.paymentStatus());
+        assertEquals("CONFIRMADO_PREPARACION", paid.orderStatus());
+        var ready = orders.markReadyForPickup(order.id(), cashier);
+        assertEquals("LISTO_PARA_RETIRO", ready.orderStatus());
+        var ticket = orders.getPickupTicket(email, order.id());
+        assertEquals(order.orderNumber(), orders.inspectPickupToken(ticket.pickupToken()).orderNumber());
+        var delivered = orders.fulfillOrderDelivery(ticket.pickupToken(), cashier, null);
+        assertEquals("ENTREGADO", delivered.fulfillmentStatus());
+        assertTrue(orders.inspectPickupToken(ticket.pickupToken()).isConsumed());
+        assertThrows(ConflictException.class, () -> orders.fulfillOrderDelivery(ticket.pickupToken(), cashier, null));
+        assertThrows(ConflictException.class, () -> orders.cancelOrder(email, order.id(), "Ya entregado"));
+        assertEquals(3, stock());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM supplement_order_audit WHERE order_id=? AND action='ORDER_FULFILLED_DELIVERED'", Integer.class, order.id()));
+
+        orders.updateCartItem(email, new UpdateCartItemRequest(product, 1));
+        var unpaid = orders.checkout(email, new CheckoutRequest("EFECTIVO_MOSTRADOR", null, "qa-" + UUID.randomUUID()));
+        assertEquals(2, stock());
+        assertEquals("CANCELADO", orders.cancelOrder(email, unpaid.id(), "Segundo pedido de prueba").orderStatus());
+        assertEquals(3, stock());
+        assertEquals("ENTREGADO", orders.getOrderForClient(email, order.id()).orderStatus());
+    }
+
+    private int stock() {
+        return jdbc.queryForObject("SELECT stock FROM supplements WHERE id=?", Integer.class, product);
     }
     @Test void soldOutAndHiddenProductsCannotBeAddedButCanAlwaysBeRemoved() {
         orders.updateCartItem(email,new UpdateCartItemRequest(product,1));

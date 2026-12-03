@@ -131,7 +131,7 @@ public class SaasPlatformRepository {
 
     public List<Map<String, Object>> listLicenses() {
         return jdbc.queryForList(
-                "SELECT l.id, l.organization_id, o.code AS organization_code, o.name AS organization_name, o.tax_id, " +
+                "SELECT l.id, l.organization_id, o.code AS organization_code, o.name AS organization_name, o.status AS organization_status, o.legal_name, o.tax_id, " +
                         "p.code AS plan_code, p.name AS plan_name, p.monthly_fee_pen, l.status, l.started_at, l.expires_at, " +
                         "l.auto_renew, l.max_branches, l.max_users, l.enabled_modules_json, l.allow_data_export, l.notes, l.updated_by, l.updated_at " +
                         "FROM saas_licenses l JOIN organizations o ON o.id = l.organization_id JOIN saas_plans p ON p.id = l.saas_plan_id " +
@@ -320,7 +320,7 @@ public class SaasPlatformRepository {
     public Optional<Map<String, Object>> trackCompanyRequest(String trackingCode) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT tracking_code, status, created_at_utc, updated_at_utc " +
-                        "FROM organization_requests WHERE UPPER(tracking_code) = UPPER(?)",
+                        "FROM organization_requests WHERE origin='PUBLIC' AND UPPER(tracking_code) = UPPER(?)",
                 trackingCode.trim()
         );
         return rows.stream().findFirst().map(this::camelizeMap);
@@ -328,7 +328,9 @@ public class SaasPlatformRepository {
 
     public List<Map<String, Object>> listCompanyRequests(String status) {
         String query = """
-                SELECT r.*, i.email_status AS invitation_status FROM organization_requests r
+                SELECT r.*, i.email_status AS invitation_status,o.status AS organization_status,
+                    (r.contact_authorized_at IS NOT NULL) AS contact_authorized FROM organization_requests r
+                LEFT JOIN organizations o ON o.id=r.approved_organization_id
                 LEFT JOIN company_activation_invitations i ON i.request_id = r.id
                 """;
         if (status != null && !status.isBlank()) {
@@ -385,6 +387,15 @@ public class SaasPlatformRepository {
 
     @Transactional
     public Map<String, Object> approveAndProvisionCompanyRequest(UUID requestId, String reviewerEmail, boolean startTrial) {
+        return provision(requestId, reviewerEmail, startTrial, false);
+    }
+
+    @Transactional
+    public Map<String, Object> provisionAuthorizedRequest(UUID requestId, String reviewerEmail, boolean startTrial) {
+        return provision(requestId, reviewerEmail, startTrial, true);
+    }
+
+    private Map<String, Object> provision(UUID requestId, String reviewerEmail, boolean startTrial, boolean operatorDecision) {
         Map<String, Object> req = jdbc.queryForList("SELECT * FROM organization_requests WHERE id = ? FOR UPDATE", requestId)
                 .stream().findFirst().orElseThrow(() -> new ResourceNotFoundException("Solicitud no encontrada."));
         if (req.get("approved_organization_id") != null) {
@@ -393,34 +404,48 @@ public class SaasPlatformRepository {
         if (!Set.of("RECIBIDA", "EN_REVISION", "OBSERVADA").contains(req.get("status"))) {
             throw new ConflictException("La solicitud debe estar en revisión para ser aprobada.");
         }
-        if (!canApproveVerifiedCompany(req)) {
+        if (operatorDecision && req.get("contact_authorized_by") == null) {
+            throw new ConflictException("Falta la autorización expresa del contacto.");
+        }
+        if (!operatorDecision && !canApproveVerifiedCompany(req)) {
             throw new ConflictException("Registra el RUC activo y habido, la razón social coincidente, la representación y el contacto verificado.");
         }
         String contactEmail = String.valueOf(req.get("contact_email")).trim().toLowerCase(Locale.ROOT);
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> {}, "onboard-email:" + contactEmail);
         if (accountRepository.existsByEmailIgnoreCase(contactEmail)) {
+            if (operatorDecision) throw new com.gymvip.exception.CompanyOnboardingException(
+                    org.springframework.http.HttpStatus.CONFLICT, "CONTACT_ACCOUNT_CONFLICT", "El contacto ya pertenece a una cuenta.");
             throw new ConflictException("El correo ya pertenece a una cuenta. Revisa el contacto antes de aprobar.");
         }
         String ruc = String.valueOf(req.get("ruc"));
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> {}, "company-request:" + ruc);
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM organizations WHERE tax_id = ?)", Boolean.class, ruc))) {
+            if (operatorDecision) throw new com.gymvip.exception.CompanyOnboardingException(
+                    org.springframework.http.HttpStatus.CONFLICT, "COMPANY_ALREADY_EXISTS", "Ya existe una empresa con ese RUC.");
             throw new ConflictException("Ya existe una empresa con ese RUC.");
         }
         String name = req.get("commercial_name") != null && !String.valueOf(req.get("commercial_name")).isBlank()
                 ? String.valueOf(req.get("commercial_name"))
                 : String.valueOf(req.get("business_name"));
+        name = name.trim();
+        if (name.length() > 150) throw new IllegalArgumentException("Indica un nombre comercial de hasta 150 caracteres.");
         String slugBase = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("(^-|-$)", "");
         if (slugBase.isBlank()) slugBase = "gym";
         if (slugBase.length() > 50) slugBase = slugBase.substring(0, 50).replaceAll("-$", "");
         String orgCode = slugBase + "-" + UUID.randomUUID().toString().substring(0, 4);
         UUID orgId = UUID.randomUUID();
         String planCode = String.valueOf(req.get("requested_plan_code"));
+        if (operatorDecision && !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM saas_plans WHERE UPPER(code)=UPPER(?) AND is_active)",Boolean.class,planCode))) {
+            throw new IllegalArgumentException("Selecciona un plan empresarial vigente.");
+        }
 
         jdbc.update(
-                "INSERT INTO organizations (id, code, name, tax_id, description, plan_tier, status, is_published) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, 'ACTIVO', FALSE)",
+                "INSERT INTO organizations (id, code, name, tax_id, description, plan_tier, status, is_published, legal_name) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, 'PENDIENTE_ACTIVACION', FALSE, ?)",
                 orgId, orgCode, name, String.valueOf(req.get("ruc")),
                 "Gimnasio afiliado a la red GYM VIP (" + req.get("city") + " - " + req.get("district") + ")",
-                planCode
+                planCode, req.get("verified_business_name")
         );
 
         upsertLicense(orgId, planCode, startTrial ? "TRIAL" : "ACTIVA", null,
@@ -441,8 +466,8 @@ public class SaasPlatformRepository {
         accountRepository.saveAndFlush(managerAccount);
 
         jdbc.update(
-                "UPDATE organization_requests SET status = 'APROBADA', approved_organization_id = ?, reviewed_by = ?, updated_at_utc = NOW() WHERE id = ?",
-                orgId, reviewerEmail, requestId
+                "UPDATE organization_requests SET status = 'APROBADA', approved_organization_id = ?, reviewed_by = ?, contact_authorized_at=COALESCE(contact_authorized_at,NOW()), contact_authorized_by=COALESCE(contact_authorized_by,(SELECT id FROM accounts WHERE LOWER(email)=LOWER(?))), updated_at_utc = NOW() WHERE id = ?",
+                orgId, reviewerEmail, reviewerEmail, requestId
         );
         audit.recordEvent(reviewerEmail, "APPROVE_COMPANY_REQUEST", "OrganizationRequest", requestId.toString(), "Empresa aprovisionada");
         return Map.of("requestId", requestId, "status", "APROBADA", "organizationId", orgId, "organizationCode", orgCode);

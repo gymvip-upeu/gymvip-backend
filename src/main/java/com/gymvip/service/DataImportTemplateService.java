@@ -23,17 +23,22 @@ public class DataImportTemplateService {
         columns.put("PLANES",List.of("empresa_codigo","nombre","descripcion","duracion_dias","precio_pen","beneficios","condiciones"));
         columns.put("CLASES",List.of("empresa_codigo","sede_codigo","titulo","categoria","entrenador_correo","inicio","duracion_minutos","capacidad"));
         columns.put("PERFIL_COMERCIAL",List.of("empresa_codigo","slug","titular","frase","descripcion","servicios_json","horarios_json","fotos_json","referencia_ubicacion","whatsapp","instagram","sitio_web"));
+        columns.put("INVENTARIO",List.of("empresa_codigo","sede_codigo","codigo_barras","cantidad_inicial"));
         COLUMNS=Collections.unmodifiableMap(columns);
     }
     public byte[] generateWorkbook(TemplateVariant variant,DataImportPolicy.Scope scope,List<Map<String,Object>> context) {
         return generateWorkbook(variant,scope,context,List.of());
     }
     public byte[] generateWorkbook(TemplateVariant variant,DataImportPolicy.Scope scope,List<Map<String,Object>> context,List<String> roles) {
+        return generateWorkbook(variant,scope,context,roles,DataImportPolicy.Dataset.COMPLETO,true);
+    }
+    public byte[] generateWorkbook(TemplateVariant variant,DataImportPolicy.Scope scope,List<Map<String,Object>> context,
+                                   List<String> roles, DataImportPolicy.Dataset dataset, boolean inventoryAllowed) {
         try(var workbook=new XSSFWorkbook();var out=new ByteArrayOutputStream()) {
             var header=workbook.createCellStyle();var font=workbook.createFont();font.setBold(true);font.setColor(IndexedColors.WHITE.getIndex());header.setFont(font);header.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());header.setFillPattern(FillPatternType.SOLID_FOREGROUND);
             var text=workbook.createCellStyle();text.setDataFormat(workbook.createDataFormat().getFormat("@"));
             var instructions=workbook.createSheet("00_INSTRUCCIONES");
-            String[] help={"GYM VIP - Alcance "+scope.kind(), "Solo creacion: los registros existentes se conservan. Validar y confirmar son pasos separados.",
+            String[] help={"GYM VIP - Plantilla v2 | Alcance "+scope.kind()+" | "+dataset, "Solo creacion: los registros existentes se conservan. Validar y confirmar son pasos separados.",
                 "Usa los códigos de 00_CONTEXTO. El servidor determina qué empresas y sedes están autorizadas.",
                 "GLOBAL: declara nuevos códigos de empresa en EMPRESAS y úsalos en sus registros dependientes.",
                 "Las empresas nuevas y sus dependientes esperan la aprobación por afiliación. Guarda el archivo para continuar.",
@@ -43,6 +48,7 @@ public class DataImportTemplateService {
                 "Documentos admitidos: DNI, CE o CARNET_EXTRANJERIA y PASAPORTE. Mantén el documento como TEXTO para conservar ceros iniciales; DNI peruano: 8 dígitos.",
                 "Obligatorios: empresa_codigo y datos identificadores de la entidad; sede_codigo en SEDES, PERSONAL, MIEMBROS y CLASES. MIEMBROS: nombres, apellidos, tipo_documento, numero_documento y fecha_nacimiento.",
                 "Opcionales MIEMBROS: teléfono y correo; pais vacío aplica PE. PLANES: descripción, beneficios y condiciones opcionales. PERSONAL: teléfono opcional; correo y rol delegable obligatorios.",
+                "INVENTARIO: usa el código de barras del suplemento de esa sede como texto y entre 1 y 100000 unidades. Los productos con stock o movimientos se omiten.",
                 "CLASES: requieren entrenador ACTIVO de esa sede. Si está pendiente, revalida después de activarlo.",
                 "PLANES y PERFIL_COMERCIAL son de empresa; un responsable de sede no puede modificarlos.",
                 "PERFIL_COMERCIAL se crea BORRADOR. servicios_json: [{\"title\":\"Yoga\",\"description\":\"Clase guiada\",\"imageUrl\":\"\",\"videoUrl\":\"\"}]. fotos_json: [\"https://...\"].",
@@ -71,7 +77,10 @@ public class DataImportTemplateService {
             String trainer=global?"entrenador@example.invalid":"entrenador-activo@example.invalid";
             String exampleStart=LocalDate.now(ZoneId.of("America/Lima")).plusMonths(1)+"T18:00";
             for(var definition:COLUMNS.entrySet()) {
-                String name=definition.getKey();if(name.equals("EMPRESAS")&&scope.kind()!=DataImportPolicy.Kind.GLOBAL_MULTIEMPRESA)continue;
+                String name=definition.getKey();
+                if(dataset!=DataImportPolicy.Dataset.COMPLETO && !name.equals(dataset.name()))continue;
+                if(name.equals("INVENTARIO") && !inventoryAllowed)continue;
+                if(name.equals("EMPRESAS")&&scope.kind()!=DataImportPolicy.Kind.GLOBAL_MULTIEMPRESA)continue;
                 if(Set.of("SEDES","PLANES","PERFIL_COMERCIAL").contains(name)&&!scope.companyWide())continue;
                 var sheet=workbook.createSheet(name);write(sheet,0,definition.getValue(),header);sheet.createFreezePane(0,1);
                 for(int column=0;column<definition.getValue().size();column++){sheet.setColumnWidth(column,6200);sheet.setDefaultColumnStyle(column,text);}
@@ -81,10 +90,11 @@ public class DataImportTemplateService {
                     dropdown(sheet,definition.getValue().indexOf("pais"),List.of("PE","AR","BO","BR","CL","CO","EC","ES","MX","US","UY","VE"));
                 }
                 if(name.equals("PERSONAL")&&!roles.isEmpty())dropdown(sheet,definition.getValue().indexOf("rol"),roles);
-                if(variant!=TemplateVariant.EMPTY) {
+                if(variant!=TemplateVariant.EMPTY && (!name.equals("INVENTARIO") || dataset==DataImportPolicy.Dataset.INVENTARIO)) {
                     List<String> example=switch(name) {
                         case "EMPRESAS"->List.of(company,"Ejemplo sintético de empresa","99000000001","contacto@example.invalid");
                         case "SEDES"->List.of(company,authorizedBranch.isBlank()?branch:"nueva-sede","Nueva sede","Lima","Centro","Completar direccion real","", "80");
+                        case "INVENTARIO"->List.of(company,branch,"0000000000001","10");
                         case "PERSONAL"->List.of(company,branch,"entrenador@example.invalid","Nombre","Apellido","ENTRENADOR","");
                         case "MIEMBROS"->List.of(company,branch,"Nombre","Apellido","PE","DNI","00000001","1990-01-01","","");
                         case "PLANES"->List.of(company,"Plan de ejemplo","Adaptar antes de importar","30","100.00","","Revisar condiciones");

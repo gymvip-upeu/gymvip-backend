@@ -8,6 +8,8 @@ import com.gymvip.repository.AccountRepository;
 import com.gymvip.security.TotpService;
 import com.gymvip.service.AuthService;
 import org.junit.jupiter.api.BeforeEach;
+import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,7 +30,7 @@ import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(properties={"COMPANY_ACTIVATION_URL=https://portal.example.test/activar-empresa", "app.member-access.email-enabled=false"})
 @AutoConfigureMockMvc
 public class SaasB2B2CIntegrationTest {
 
@@ -49,6 +51,9 @@ public class SaasB2B2CIntegrationTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.gymvip.integration.ApiPeruDevRucClient fiscalProvider;
 
     private String superAdminToken;
     private String adminToken;
@@ -137,6 +142,142 @@ public class SaasB2B2CIntegrationTest {
         throw new IllegalStateException("No se pudo preparar el RUC sintético de la fixture.");
     }
 
+    private void fiscal(String ruc, String name, String status) {
+        org.mockito.Mockito.when(fiscalProvider.lookup(ruc)).thenReturn(new com.gymvip.integration.ApiPeruDevRucClient.Lookup(
+                true, "FOUND", false, "Consulta fiscal de prueba", ruc, name, status, "HABIDO", null, Instant.now()));
+    }
+
+    private Map<String,Object> direct(String ruc, String email) {
+        var body = new java.util.HashMap<String,Object>();
+        body.put("requestId",UUID.randomUUID());
+        body.put("ruc",ruc);
+        body.put("commercialName","Gym de prueba");
+        body.put("city","Lima");
+        body.put("district","Lima");
+        body.put("contactName","Contacto");
+        body.put("contactEmail",email);
+        body.put("contactPhone","999000000");
+        body.put("estimatedMembers",0);
+        body.put("contactAuthorized",true);
+        return body;
+    }
+
+    private org.springframework.test.web.servlet.ResultActions create(Map<String,Object> body, String auth) throws Exception {
+        return mockMvc.perform(post("/api/v1/platform/organizations").header("Authorization","Bearer " + auth)
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(body)));
+    }
+
+    @Test
+    void directConcurrentRetryRetainsOneProvisionAndRequiresCurrentTermsToActivate() throws Exception {
+        String ruc = validSyntheticRuc();
+        String legal = "Empresa de prueba " + "x".repeat(170);
+        String email = UUID.randomUUID() + "@example.test";
+        fiscal(ruc,legal,"ACTIVO");
+        var body = direct(ruc,email);
+        create(body,adminToken).andExpect(status().isForbidden());
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.Callable<MvcResult> submit = () -> {
+            gate.await();
+            return create(body,superAdminToken).andReturn();
+        };
+        MvcResult first;
+        MvcResult second;
+        try (var workers=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var a=workers.submit(submit);
+            var b=workers.submit(submit);
+            gate.countDown();
+            first=a.get(30,java.util.concurrent.TimeUnit.SECONDS);
+            second=b.get(30,java.util.concurrent.TimeUnit.SECONDS);
+        }
+        Assertions.assertEquals(Set.of(200,201),new java.util.HashSet<>(
+                java.util.List.of(first.getResponse().getStatus(),second.getResponse().getStatus())));
+        var response=objectMapper.readTree(first.getResponse().getContentAsByteArray());
+        UUID org=UUID.fromString(response.get("organizationId").asText());
+        UUID request=UUID.fromString(response.get("requestId").asText());
+        Assertions.assertEquals(org.toString(),
+                objectMapper.readTree(second.getResponse().getContentAsByteArray()).get("organizationId").asText());
+        Assertions.assertEquals(legal,jdbc.queryForObject("SELECT legal_name FROM organizations WHERE id=?",String.class,org));
+        Assertions.assertTrue(jdbc.queryForObject("""
+                SELECT origin='ADMIN_DIRECT' AND created_by=contact_authorized_by AND NOT legal_accepted AND legal_version IS NULL
+                AND representative_evidence IS NULL AND verified_contact_at IS NULL FROM organization_requests WHERE id=? AND estimated_members=0
+                """,Boolean.class,request));
+        Assertions.assertEquals("PENDIENTE_ACTIVACION",response.get("contactStatus").asText());
+        Assertions.assertEquals("PENDIENTE_ACTIVACION",response.get("organizationStatus").asText());
+        Assertions.assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM saas_licenses WHERE organization_id=?",Integer.class,org));
+        Assertions.assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE organization_id=?",Integer.class,org));
+        UUID invitation=jdbc.queryForObject("SELECT id FROM company_activation_invitations WHERE request_id=?",UUID.class,request);
+        Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).until(() ->
+                "TEST_DISABLED".equals(jdbc.queryForObject("SELECT email_status FROM company_activation_invitations WHERE id=?",String.class,invitation)));
+        jdbc.update("UPDATE company_activation_invitations SET email_status='FAILED' WHERE id=?",invitation);
+        create(body,superAdminToken).andExpect(status().isOk()).andExpect(jsonPath("$.emailStatus").value("FAILED"));
+        Assertions.assertEquals(invitation,jdbc.queryForObject(
+                "SELECT id FROM company_activation_invitations WHERE request_id=?",UUID.class,request));
+        body.put("city","Otra ciudad");
+        create(body,superAdminToken).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COMMAND_PAYLOAD_CONFLICT"));
+        create(direct(ruc,UUID.randomUUID()+"@example.test"),superAdminToken)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COMPANY_ALREADY_EXISTS"));
+
+        String token = UUID.randomUUID().toString().replace("-","").repeat(2);
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        jdbc.update("UPDATE company_activation_invitations SET token_hash=? WHERE request_id=?",hash,request);
+        var activation = new java.util.HashMap<String,Object>(Map.of("token",token,"password","ActivacionQA123!"));
+        var path="/api/v1/public/company-activation";
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(activation)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("LEGAL_ACCEPTANCE_REQUIRED"));
+        activation.put("legalAccepted",true);
+        activation.put("legalVersion","v-old");
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(activation)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("LEGAL_VERSION_OUTDATED"));
+        activation.put("legalVersion",jdbc.queryForObject("SELECT version FROM legal_document_versions WHERE document_code='TERMS_OF_SERVICE' AND is_active LIMIT 1",String.class));
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(activation)))
+                .andExpect(status().isNoContent());
+        Assertions.assertEquals("ACTIVO",jdbc.queryForObject("SELECT status FROM organizations WHERE id=?",String.class,org));
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(activation)))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void simpleApprovalUsesCanonicalNameAndPreservesDeclaredNameAndEvidence() throws Exception {
+        String ruc=validSyntheticRuc();
+        String canonical="Nombre legal completo de prueba SAC";
+        fiscal(ruc,canonical,"ACTIVO");
+        var body=direct(ruc,UUID.randomUUID()+"@example.test");
+        body.put("businessName","Nombre abreviado");
+        body.put("legalAccepted",true);
+        var submitted=mockMvc.perform(post("/api/v1/public/company-requests").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsBytes(body))).andExpect(status().isCreated()).andReturn();
+        String id=objectMapper.readTree(submitted.getResponse().getContentAsByteArray()).get("id").asText();
+        var url="/api/v1/platform/company-requests/"+id+"/approve";
+        String cmd=objectMapper.writeValueAsString(Map.of("contactAuthorized",true,"requestId",UUID.randomUUID()));
+        mockMvc.perform(post(url).header("Authorization","Bearer "+superAdminToken).contentType(MediaType.APPLICATION_JSON)
+                .content(cmd)).andExpect(status().isOk()).andExpect(jsonPath("$.contactAuthorized").value(true));
+        mockMvc.perform(post(url).header("Authorization","Bearer "+superAdminToken).contentType(MediaType.APPLICATION_JSON)
+                .content(cmd)).andExpect(status().isOk()).andExpect(jsonPath("$.requestId").value(id));
+        Assertions.assertTrue(jdbc.queryForObject("""
+                SELECT r.business_name='Nombre abreviado' AND o.legal_name=? AND r.verified_contact_at IS NULL AND r.representative_evidence IS NULL
+                FROM organization_requests r JOIN organizations o ON o.id=r.approved_organization_id WHERE r.id=?
+                """, Boolean.class,canonical,UUID.fromString(id)));
+    }
+
+    @Test
+    void unauthorizedContactInactiveRucAndExistingAccountCannotProvision() throws Exception {
+        String ruc=validSyntheticRuc();
+        var body=direct(ruc,"admin@vipcenterfit.pe");
+        body.put("contactAuthorized",false);
+        create(body,superAdminToken).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CONTACT_AUTHORIZATION_REQUIRED"));
+        org.mockito.Mockito.verifyNoInteractions(fiscalProvider);
+        body.put("contactAuthorized",true);
+        fiscal(ruc,"Empresa QA","INACTIVO");
+        create(body,superAdminToken).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("FISCAL_NOT_ELIGIBLE"));
+        String other=validSyntheticRuc();
+        fiscal(other,"Empresa QA","ACTIVO");
+        body.put("ruc",other);
+        create(body,superAdminToken).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COMMAND_PAYLOAD_CONFLICT"));
+        body.put("requestId",UUID.randomUUID());
+        create(body,superAdminToken).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONTACT_ACCOUNT_CONFLICT"));
+    }
+
     private void verifyCompany(UUID requestId, String legalName) throws Exception {
         mockMvc.perform(put("/api/v1/platform/company-requests/{id}/verification", requestId)
                         .header("Authorization", "Bearer " + superAdminToken)
@@ -151,7 +292,7 @@ public class SaasB2B2CIntegrationTest {
     }
 
     @Test
-    void approvedCompanyRemainsPrivateAndTemporaryPasswordExpiresAndIsSingleUse() throws Exception {
+    void approvedCompanyRemainsPrivateAndLinkExpiresAndIsSingleUse() throws Exception {
         String email = "empresa-" + UUID.randomUUID() + "@example.test";
         String ruc = validSyntheticRuc();
         var submitted = mockMvc.perform(post("/api/v1/public/company-requests")
@@ -176,36 +317,28 @@ public class SaasB2B2CIntegrationTest {
                 SELECT COUNT(*) FROM branches b JOIN organization_requests r ON b.organization_id = r.approved_organization_id
                 WHERE r.id = ?
                 """, Integer.class, requestId);
-        org.junit.jupiter.api.Assertions.assertEquals(0, branches);
+        Assertions.assertEquals(0, branches);
 
-        String temporaryPassword = "ClaveTemporalPruebas727!";
-        jdbc.update("""
-                UPDATE accounts SET password_hash=?, temporary_password_expires_at=(NOW() AT TIME ZONE 'UTC') - INTERVAL '1 minute'
-                WHERE id=?
-                """, passwordEncoder.encode(temporaryPassword), accountId);
-        byte[] login = objectMapper.writeValueAsBytes(Map.of("email", email, "password", temporaryPassword));
-        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(login))
-                .andExpect(status().isUnauthorized());
-
-        jdbc.update("""
-                UPDATE accounts SET temporary_password_expires_at=(NOW() AT TIME ZONE 'UTC') + INTERVAL '1 hour'
-                WHERE id=?
-                """, accountId);
-        var auth = mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(login))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.firstAccessPasswordRequired").value(true)).andReturn();
-        String accessToken = objectMapper.readTree(auth.getResponse().getContentAsByteArray()).get("token").asText();
-        mockMvc.perform(get("/api/v1/organization/commercial-profile").header("Authorization", "Bearer " + accessToken))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(login))
-                .andExpect(status().isUnauthorized());
-
-        mockMvc.perform(post("/api/v1/auth/first-password").header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(Map.of("newPassword", "AccesoEmpresa123!"))))
+        Assertions.assertEquals("PENDIENTE_ACTIVACION",
+                jdbc.queryForObject("SELECT status FROM accounts WHERE id=?",String.class,accountId));
+        Assertions.assertEquals("LINK",
+                jdbc.queryForObject("SELECT delivery_mode FROM company_activation_invitations WHERE request_id=?",String.class,requestId));
+        String token = "a".repeat(64);
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        byte[] payload = objectMapper.writeValueAsBytes(Map.of("token", token, "password", "AccesoEmpresa123!"));
+        jdbc.update("UPDATE company_activation_invitations SET token_hash=?,expires_at=NOW()-INTERVAL '1 minute' WHERE request_id=?",hash,requestId);
+        mockMvc.perform(post("/api/v1/public/company-activation").contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVITATION_INVALID_OR_EXPIRED"));
+        jdbc.update("UPDATE company_activation_invitations SET expires_at=NOW()+INTERVAL '1 hour' WHERE request_id=?",requestId);
+        mockMvc.perform(post("/api/v1/public/company-activation").contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + accessToken))
-                .andExpect(status().isUnauthorized());
-        org.junit.jupiter.api.Assertions.assertEquals("ACTIVADA",
+        mockMvc.perform(post("/api/v1/public/company-activation").contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/platform/company-requests/{id}/invitation", requestId)
+                        .header("Authorization", "Bearer " + superAdminToken))
+                .andExpect(status().isConflict());
+        Assertions.assertEquals("ACTIVADA",
                 jdbc.queryForObject("SELECT status FROM organization_requests WHERE id = ?", String.class, requestId));
         mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsBytes(Map.of("email", email, "password", "AccesoEmpresa123!"))))

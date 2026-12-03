@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymvip.entity.Account;
 import com.gymvip.dto.DataImportDtos.Diagnostic;
 import com.gymvip.model.DataImportPolicy;
+import com.gymvip.repository.ImportInventoryRepository;
 import com.gymvip.model.DataImportPolicy.Scope;
 import com.gymvip.validator.CommercialMediaPolicy;
 import com.gymvip.validator.DataImportRowValidation;
@@ -29,9 +30,14 @@ final class DataImportServiceValidation {
         boolean pending() { return this == PENDING_APPROVAL || this == PENDING_TRAINER; }
     }
 
-    record RowPlan(InputRow input, Map<String, String> data, State state, String message, UUID organization, UUID branch, Diagnostic diagnostic) {
+    record RowPlan(InputRow input, Map<String, String> data, State state, String message, UUID organization, UUID branch, Diagnostic diagnostic, UUID supplement) {
         RowPlan(InputRow input,Map<String,String> data,State state,String message,UUID organization,UUID branch) {
-            this(input,data,state,message,organization,branch,null);
+            this(input,data,state,message,organization,branch,null,null);
+        }
+        RowPlan opening(UUID product, boolean initialized) {
+            return new RowPlan(input,data,initialized ? State.EXISTING : State.VALID,
+                    initialized ? "Este suplemento ya tiene existencias o movimientos en la sede." : null,
+                    organization,branch,null,product);
         }
         String sheet() { return input.sheet(); }
         String key() { return input.key(); }
@@ -40,22 +46,24 @@ final class DataImportServiceValidation {
             return new RowPlan(input, data, next, reason, org, site);
         }
         RowPlan with(State next, String reason) { return with(next, reason, organization, branch); }
-        RowPlan error(RuntimeException error) { return new RowPlan(input,data,State.ERROR,error.getMessage(),organization,branch,DataImportDiagnostics.forError(error)); }
+        RowPlan error(RuntimeException error) { return new RowPlan(input,data,State.ERROR,error.getMessage(),organization,branch,DataImportDiagnostics.forError(error),null); }
     }
 
     record Organization(UUID id, String taxId, String status) {}
     record Branch(UUID id, String status) {}
 
     private static final Set<String> COMPANY_WRITES = Set.of("SEDES", "PLANES", "PERFIL_COMERCIAL");
-    private static final Set<String> BRANCH_ROWS = Set.of("SEDES", "PERSONAL", "MIEMBROS", "CLASES");
+    private static final Set<String> BRANCH_ROWS = Set.of("SEDES", "PERSONAL", "MIEMBROS", "CLASES", "INVENTARIO");
     private static final Set<String> TRAINER_ROLES = Set.of("ENTRENADOR", "ENTRENADOR_JEFE");
     private static final ZoneId LIMA = ZoneId.of("America/Lima");
     private final JdbcTemplate jdbc;
+    private final ImportInventoryRepository inventory;
     private final ObjectMapper mapper;
     private final Clock clock;
 
     DataImportServiceValidation(JdbcTemplate jdbc, ObjectMapper mapper, Clock clock) {
         this.jdbc = jdbc;
+        this.inventory = new ImportInventoryRepository(jdbc);
         this.mapper = mapper;
         this.clock = clock.withZone(LIMA);
     }
@@ -86,6 +94,7 @@ final class DataImportServiceValidation {
                     if (plan.sheet().equals("EMPRESAS") && !(scope.platform() && scope.organizationId() == null)) {
                         throw DataImportPolicy.denied();
                     }
+                    if (plan.sheet().equals("INVENTARIO") && !DataImportPolicy.inventoryAllowed(actor)) throw DataImportPolicy.denied();
                     if (COMPANY_WRITES.contains(plan.sheet())) scope.requireCompanyWrite();
                     if (plan.sheet().equals("PERSONAL") && !DataImportPolicy.canImportRole(actor, plan.data().get("rol"))) {
                         throw new IllegalArgumentException("El rol no es delegable en este ámbito.");
@@ -110,6 +119,7 @@ final class DataImportServiceValidation {
         var d = row.data();
         String company = row.company(), sheet = row.sheet();
         return switch (sheet) {
+            case "INVENTARIO" -> List.of(List.of(sheet,company,d.get("sede_codigo"),d.get("codigo_barras")));
             case "EMPRESAS" -> List.of(List.of(sheet, company), List.of(sheet, "ruc", d.get("ruc")));
             case "SEDES" -> List.of(List.of(sheet, company, d.get("sede_codigo")));
             case "PERSONAL" -> List.of(List.of(sheet, d.get("correo").toLowerCase(Locale.ROOT)));
@@ -121,7 +131,7 @@ final class DataImportServiceValidation {
         };
     }
 
-    List<RowPlan> resolve(List<RowPlan> rows, Unit previous, Scope scope, String identity, boolean lockTargets) {
+    List<RowPlan> resolve(List<RowPlan> rows, Unit previous, Scope scope, String identity, UUID batch, boolean lockTargets) {
         if (rows.stream().noneMatch(row -> row.state() == State.VALID)) return rows;
         String company = rows.getFirst().company();
         var declaration = rows.stream().filter(row -> row.sheet().equals("EMPRESAS")
@@ -132,8 +142,9 @@ final class DataImportServiceValidation {
         boolean aliasConflict = false;
         if (alreadyStaged) {
             // Approval assigns an official code. Link the original workbook only through the reviewed RUC.
-            var approved = approvedOrganization(declaration.data().get("ruc"), lockTargets);
-            aliasConflict = org != null && (approved == null || !org.id().equals(approved.id()));
+            var approved = approvedOrganization(batch,company,declaration.data().get("ruc"), lockTargets);
+            aliasConflict = org != null && (approved == null ? !Objects.equals(org.taxId(),declaration.data().get("ruc"))
+                    : !org.id().equals(approved.id()));
             org = approved;
         }
         String companyError = companyError(org, declaration, aliasConflict, alreadyStaged);
@@ -201,15 +212,25 @@ final class DataImportServiceValidation {
                 company, scope.organizationId(), scope.organizationId()).stream().findFirst().orElse(null);
     }
 
-    private Organization approvedOrganization(String taxId, boolean lock) {
+    private Organization approvedOrganization(UUID batch,String company,String taxId,boolean lock) {
+        var stages=jdbc.queryForList("""
+                SELECT link_required,company_request_id,contact_email FROM data_import_company_staging
+                WHERE batch_id=? AND company_code=? AND tax_id=?
+                """+(lock?" FOR SHARE":""),batch,company,taxId);
+        if(stages.size()>1) return null;
+        UUID request=stages.isEmpty()?null:(UUID)stages.getFirst().get("company_request_id");
+        if(request==null && !stages.isEmpty() && Boolean.TRUE.equals(stages.getFirst().get("link_required"))) return null;
+        // Rows from older releases can resume via a single approved RUC. An explicit link pins the exact case.
         var matches = jdbc.query("""
                 SELECT o.id,o.tax_id,o.status FROM organizations o
                 WHERE o.tax_id=? AND EXISTS(SELECT 1 FROM organization_requests r
                     WHERE r.approved_organization_id=o.id AND r.ruc=o.tax_id AND r.legal_accepted
-                    AND r.status IN ('APROBADA','INVITACION_ENVIADA','ACTIVADA'))
+                    AND r.status IN ('APROBADA','INVITACION_ENVIADA','ACTIVADA')
+                    AND (CAST(? AS uuid) IS NULL OR (r.id=? AND r.contact_authorized_by IS NOT NULL AND r.status='ACTIVADA'
+                         AND LOWER(BTRIM(r.contact_email))=LOWER(BTRIM(CAST(? AS text))))))
                 """ + (lock ? " FOR SHARE OF o" : ""),
                 (rs, i) -> new Organization(rs.getObject("id", UUID.class), rs.getString("tax_id"), rs.getString("status")),
-                taxId);
+                taxId,request,request,stages.isEmpty()?null:stages.getFirst().get("contact_email"));
         return matches.size() == 1 ? matches.getFirst() : null;
     }
 
@@ -239,6 +260,10 @@ final class DataImportServiceValidation {
     private RowPlan checkEntity(RowPlan row, Set<List<String>> requestedTrainers, boolean lock) {
         var d = row.data();
         UUID org = row.organization(), branch = row.branch();
+        if (row.sheet().equals("INVENTARIO")) {
+            var opening = inventory.find(branch,d.get("codigo_barras"),lock);
+            return row.opening(opening.id(),opening.initialized());
+        }
         boolean existing = switch (row.sheet()) {
             case "SEDES" -> exists("SELECT count(*) FROM branches WHERE id=? AND organization_id=?", branch, org);
             case "PERSONAL" -> staffExists(org, branch, d.get("correo"), d.get("rol"));

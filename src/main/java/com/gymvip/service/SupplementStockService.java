@@ -101,6 +101,16 @@ public class SupplementStockService {
                 }).list();
     }
 
+    void recordOpening(UUID branch, UUID supplement, int quantity, String actor) {
+        String reason = "Inventario inicial por importación";
+        var movement = recordMovement(supplement,new StockMovementRequest("ENTRADA",quantity,reason),actor);
+        jdbc.sql("""
+                INSERT INTO inventory_movements(id,branch_id,supplement_id,movement_type,quantity_delta,stock_after,reason,actor_email)
+                VALUES (:id,:branch,:product,'INICIAL',:quantity,:stock,:reason,:actor)
+                """).param("id",movement.id()).param("branch",branch).param("product",supplement)
+                .param("quantity",quantity).param("stock",movement.newStock()).param("reason",reason).param("actor",actor).update();
+    }
+
     public UUID productBranch(UUID supplementId) {
         return jdbc.sql("SELECT COALESCE(branch_id, :legacy) AS branch_id FROM supplements WHERE id = :id")
                 .param("id", supplementId).param("legacy", TenantScopeResolver.DEFAULT_BRANCH_ID)

@@ -38,6 +38,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.mockito.ArgumentMatchers.*;
@@ -280,6 +281,60 @@ class ScopedDataImportIntegrationTest {
      .andExpect(status().isForbidden());
   assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM clients c JOIN documents d ON d.client_id=c.id WHERE d.document_number=? AND c.branch_id=?",Integer.class,document,site));
  }
+ @Test void inventoryOpeningUsesOnlyTheSelectedBranchAndReplaysWithoutAddingStock() throws Exception {
+  UUID org=company(),site=branch(org),sibling=branch(org);
+  String actor=account(org,site,"GERENTE_SEDE"),barcode="0000123";
+  UUID product=stockProduct(site,barcode),otherProduct=stockProduct(sibling,barcode);
+  String route="/api/v1/data-import/templates/empty";
+  var auth=apiUser(actor,"GERENTE_SEDE");
+  byte[] template=mvc.perform(get(route).with(auth).param("dataset","INVENTARIO").param("scope","SEDE"))
+      .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+  byte[] bytes;
+  try(var wb=WorkbookFactory.create(new ByteArrayInputStream(template));var out=new ByteArrayOutputStream()){
+   assertNull(wb.getSheet("PERSONAL"));assertNotNull(wb.getSheet("INVENTARIO"));
+   row(wb,"INVENTARIO",org.toString(),site.toString(),barcode,"15");
+   wb.write(out);bytes=out.toByteArray();
+  }
+  var file=new MockMultipartFile("file","inventario.xlsx","application/octet-stream",bytes);
+  var preview=imports.previewImport(file,actor,org,site,null,"SEDE");
+  assertTrue(preview.readyForImport());
+  for(int replay=0;replay<2;replay++) {
+   var result=imports.confirmImport(file,actor,org,site,"CREATE_ONLY",null,preview.previewHash(),false,"SEDE");
+   assertEquals("SUCCESS",result.status());assertEquals(1,result.totalInserted());
+  }
+  assertEquals(15,jdbc.queryForObject("SELECT stock FROM supplements WHERE id=?",Integer.class,product));
+  assertEquals(0,jdbc.queryForObject("SELECT stock FROM supplements WHERE id=?",Integer.class,otherProduct));
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM supplement_stock_movements WHERE supplement_id=? AND actor=?",Integer.class,product,actor));
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_movements WHERE supplement_id=? AND branch_id=? AND movement_type='INICIAL'",Integer.class,product,site));
+  // A separate batch cannot initialize an exhausted product with a prior movement.
+  jdbc.update("UPDATE supplements SET stock=0 WHERE id=?",product);
+  String secondActor=account(org,site,"ADMIN_EMPRESA");
+  var reviewed=imports.previewImport(file,secondActor,org,site,null,"SEDE");
+  assertEquals(1,reviewed.sheetSummaries().stream().filter(sheet->sheet.sheetName().equals("INVENTARIO")).findFirst().orElseThrow().existingRows());
+  var skipped=imports.confirmImport(file,secondActor,org,site,"CREATE_ONLY",null,reviewed.previewHash(),false,"SEDE");
+  assertEquals(0,skipped.totalInserted());assertEquals(1,skipped.totalSkipped());
+  assertEquals(0,jdbc.queryForObject("SELECT stock FROM supplements WHERE id=?",Integer.class,product));
+
+  try(var wb=WorkbookFactory.create(new ByteArrayInputStream(template));var out=new ByteArrayOutputStream()){
+   row(wb,"INVENTARIO",org.toString(),sibling.toString(),barcode,"3");wb.write(out);
+   var foreign=new MockMultipartFile("file","otra-sede.xlsx","application/octet-stream",out.toByteArray());
+   assertFalse(imports.previewImport(foreign,actor,org,site,null,"SEDE").readyForImport());
+  }
+  stockProduct(site,barcode);
+  var ambiguous=imports.previewImport(file,account(org,site,"ADMIN_EMPRESA"),org,site,null,"SEDE");
+  assertFalse(ambiguous.readyForImport());assertEquals(1,ambiguous.invalidRecords());
+ }
+
+ private UUID stockProduct(UUID site,String barcode) {
+  UUID id=UUID.randomUUID();
+  jdbc.update("""
+    INSERT INTO supplements(id,branch_id,barcode,name,brand,category,presentation,net_content,description,
+                           price_pen,availability,created_at_utc,updated_at_utc)
+    VALUES(?,?,?,?,'Marca QA','OTROS','Unidad','1','Prueba',1,'AGOTADO',NOW(),NOW())
+    """,id,site,barcode,id.toString());
+  return id;
+ }
+
  @Test void importsACompanyWorkspaceWithoutInventingConsentOrPublication() throws Exception {
   UUID org=company(),other=company(),branch=branch(org);String code=org.toString(),branchCode=branch.toString();
   String actor=account(org,branch,"ADMIN_EMPRESA"),trainer=account(org,branch,"ENTRENADOR");
@@ -345,14 +400,44 @@ class ScopedDataImportIntegrationTest {
   assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM accounts WHERE email=?",Integer.class,trainer));
   assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM organizations WHERE code=?",Integer.class,companyCode));
 
-  UUID approved=company();
+  UUID approved=company(), caseId=UUID.randomUUID(), batch=UUID.fromString(first.importId());
+  UUID reviewer=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,actor);
   jdbc.update("UPDATE organizations SET tax_id=? WHERE id=?",taxId,approved);
   jdbc.update("""
     INSERT INTO organization_requests(id,tracking_code,business_name,ruc,city,district,contact_name,contact_email,
-        contact_phone,status,approved_organization_id,legal_accepted)
-    VALUES (?,?,?,?,?,?,?,?,?,'APROBADA',?,true)
-    """,UUID.randomUUID(),"QA-"+approved.toString().substring(0,16),"Empresa sintética QA",taxId,"Lima","Lima","Contacto QA",
-    "contact@example.test","",approved);
+        contact_phone,status,approved_organization_id,legal_accepted,contact_authorized_by,contact_authorized_at)
+    VALUES (?,?,?,?,?,?,?,?,?,'APROBADA',?,true,?,NOW())
+    """,caseId,"QA-"+approved.toString().substring(0,16),"Empresa sintética QA",taxId,"Lima","Lima","Contacto QA",
+    "contact@example.test","",approved,reviewer);
+  // Historical material without a link retains the single approved-RUC resume behavior.
+  jdbc.update("UPDATE data_import_company_staging SET link_required=false WHERE batch_id=?",batch);
+  assertEquals("PENDING_TRAINER",imports.previewImport(file,actor,null,null,null,scope)
+          .sampleRowsBySheet().get("CLASES").getFirst().status());
+  jdbc.update("UPDATE data_import_company_staging SET link_required=true WHERE batch_id=?",batch);
+  assertEquals("PENDING_APPROVAL",imports.previewImport(file,actor,null,null,null,scope)
+          .sampleRowsBySheet().get("CLASES").getFirst().status());
+  String linkUrl="/api/v1/data-import/batches/"+batch+"/companies/"+companyCode+"/link";
+  String input=json.writeValueAsString(Map.of("companyRequestId",caseId));
+  mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(linkUrl)
+          .with(apiUser(employee,"ADMIN_EMPRESA")).contentType("application/json").content(input)).andExpect(status().isForbidden());
+  mvc.perform(get(linkUrl).with(apiUser(actor,"SUPER_ADMIN"))).andExpect(status().isOk())
+          .andExpect(header().string("Cache-Control","no-store"))
+          .andExpect(jsonPath("$.ruc").value(taxId))
+          .andExpect(jsonPath("$.status").value("UNLINKED"));
+  for(int attempt=0;attempt<2;attempt++){
+      mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(linkUrl)
+              .with(apiUser(actor,"SUPER_ADMIN")).contentType("application/json").content(input))
+              .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WAITING_ACTIVATION"));
+  }
+  // MockMvc shares the test transaction. Flush the JPA audit insert before checking it through JDBC.
+  entities.flush();
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE action='LINK_IMPORT_COMPANY' AND entity_id=?",
+          Integer.class,batch.toString()));
+  assertEquals(caseId,jdbc.queryForObject("SELECT company_request_id FROM data_import_company_staging WHERE batch_id=?",
+          UUID.class,batch));
+  assertEquals("PENDING_APPROVAL",imports.previewImport(file,actor,null,null,null,scope)
+          .sampleRowsBySheet().get("CLASES").getFirst().status());
+  jdbc.update("UPDATE organization_requests SET status='ACTIVADA',contact_activated_at=NOW() WHERE id=?",caseId);
   var next=imports.previewImport(file,actor,null,null,null,scope);
   assertEquals(first.importId(),next.resumedBatchId());
   assertEquals("PENDING_TRAINER",next.sampleRowsBySheet().get("CLASES").getFirst().status());

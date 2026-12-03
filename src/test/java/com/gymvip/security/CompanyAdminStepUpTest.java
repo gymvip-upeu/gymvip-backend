@@ -60,7 +60,14 @@ class CompanyAdminStepUpTest {
         when(accounts.existsActiveOrganization(company)).thenReturn(true);
         when(accounts.existsActiveBranchInOrganization(branch, company)).thenReturn(true);
         when(accounts.save(any(Account.class))).thenAnswer(call -> call.getArgument(0));
-        var service = new AccountServiceImpl(accounts, sessions, new AccountMapper(), passwords, audit);
+        var branches=mock(com.gymvip.repository.BranchRepository.class);
+        var assigned=new com.gymvip.entity.BranchEntity();
+        assigned.setId(branch);
+        assigned.setOrganizationId(company);
+        assigned.setStatus("ACTIVO");
+        when(branches.findById(branch)).thenReturn(Optional.of(assigned));
+        var service = new AccountServiceImpl(accounts, sessions, new AccountMapper(), passwords, audit, null,
+                new TenantScopeResolver(accounts,branches));
         mvc = MockMvcBuilders.standaloneSetup(new AccountController(service),
                 new AccountSecurityController(accounts, sessions, totp, passwords, service, audit))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();

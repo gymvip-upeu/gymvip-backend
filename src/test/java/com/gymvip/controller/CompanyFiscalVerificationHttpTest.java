@@ -21,11 +21,13 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest({CompanyFiscalVerificationController.class,SaasPlatformController.class})
+@WebMvcTest({CompanyFiscalVerificationController.class,SaasPlatformController.class,PublicCompanyRucController.class})
 @Import({SecurityConfig.class,TokenAuthenticationFilter.class})
 class CompanyFiscalVerificationHttpTest {
     @Autowired MockMvc mvc;
     @MockitoBean CompanyFiscalVerificationService fiscal;
+    @MockitoBean CompanyOnboardingCommandService commands;
+    @MockitoBean CompanyRucLookupService rucLookup;
     @MockitoBean SaasPlatformRepository platform;
     @MockitoBean CompanyInvitationService invitations;
     @MockitoBean AccountRepository accounts;
@@ -33,6 +35,17 @@ class CompanyFiscalVerificationHttpTest {
     @MockitoBean JwtService jwt;
     final UUID id=UUID.randomUUID();
     String base(){return "/api/v1/platform/company-requests/"+id;}
+    @Test void publicLookupAcceptsAnonymousPostAndUsesRemoteAddress() throws Exception {
+        String ruc = "20131312955";
+        when(rucLookup.publicLookup(ruc,"127.0.0.1")).thenReturn(new ApiPeruDevRucClient.Lookup(false,
+                "RATE_LIMITED",true,"Reintenta más tarde.",null,null,null,null,null,Instant.now()));
+        when(rucLookup.retryAfter("127.0.0.1")).thenReturn(42L);
+        mvc.perform(post("/api/v1/public/company-ruc/lookup").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Forwarded-For","198.51.100.24").content("{\"ruc\":\"20131312955\"}"))
+                .andExpect(status().isTooManyRequests()).andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(header().string("Retry-After","42")).andExpect(jsonPath("$.retryable").value(true))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+    }
     @Test void missingConfigurationIsAStable503AndCachedSuccessExposesOriginalTime() throws Exception {
         when(fiscal.verify("root",id)).thenReturn(new ApiPeruDevRucClient.Lookup(false,"PROVIDER_NOT_CONFIGURED",false,"Configura el proveedor.","20131312955",null,null,null,null,Instant.now()));
         mvc.perform(post(base()+"/verify-ruc").with(user("root").roles("SUPER_ADMIN")))

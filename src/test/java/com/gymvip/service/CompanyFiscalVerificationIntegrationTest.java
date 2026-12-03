@@ -28,7 +28,7 @@ class CompanyFiscalVerificationIntegrationTest {
     @Autowired SaasPlatformRepository companies;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
-    @MockitoBean ApiPeruDevRucClient provider;
+    @MockitoBean CompanyRucLookupService provider;
     final List<UUID> requests=new ArrayList<>(),operators=new ArrayList<>();
     @AfterEach void cleanup(){
         for(UUID id:requests){

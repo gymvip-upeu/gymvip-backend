@@ -23,6 +23,50 @@ import static org.junit.jupiter.api.Assertions.*;
 class DataImportWorkbookTest {
     private final DataImportTemplateService templates = new DataImportTemplateService();
 
+    @Test void inventoryOpeningRequiresPositiveQuantityAndKeepsBarcodeAsText() {
+        var cells = new LinkedHashMap<String,String>();
+        cells.put("empresa_codigo","empresa-a");
+        cells.put("sede_codigo","sede-a");
+        cells.put("codigo_barras","0000123");
+        cells.put("cantidad_inicial","12");
+        DataImportRowValidation.validate("INVENTARIO",cells,LocalDate.now(),LocalDateTime.now(),new ObjectMapper());
+        assertEquals("0000123",cells.get("codigo_barras"));
+        for(String invalid:List.of("0","-1","0.5","100001","2147483648")) {
+            cells.put("cantidad_inicial",invalid);
+            assertThrows(IllegalArgumentException.class,()->DataImportRowValidation.validate(
+                    "INVENTARIO",cells,LocalDate.now(),LocalDateTime.now(),new ObjectMapper()));
+        }
+    }
+
+    @Test void barcodeStoredAsAnExcelNumberRequiresCorrectionInTheOriginalFile() throws Exception {
+        try(var book=workbook()) {
+            var sheet=book.getSheet("INVENTARIO");
+            row(sheet,"empresa-a","sede-a","0000123","10");
+            sheet.getRow(1).getCell(2).setCellValue(123d);
+            var upload=DataImportServiceWorkbook.read(file("inventario.xlsx",bytes(book)));
+            assertTrue(upload.rows().getFirst().errors().getFirst().startsWith("codigo_barras:"));
+        }
+    }
+
+    @Test void specializedWorkbooksKeepOnlyTheRequestedDataAndTheDelegableRoles() throws Exception {
+        var scope = new DataImportPolicy.Scope(false,false,java.util.UUID.randomUUID(),java.util.UUID.randomUUID());
+        for(var dataset:List.of(DataImportPolicy.Dataset.PERSONAL,DataImportPolicy.Dataset.INVENTARIO)) {
+            var bytes=templates.generateWorkbook(DataImportTemplateService.TemplateVariant.EXAMPLE,scope,List.of(),
+                    List.of("ENTRENADOR","RECEPCION"),dataset,true);
+            try(var book=WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
+                assertEquals(4,book.getNumberOfSheets());
+                assertNotNull(book.getSheet(dataset.name()));
+                assertTrue(book.getSheet("00_INSTRUCCIONES").getRow(0).getCell(0).getStringCellValue().contains("v2"));
+                if(dataset==DataImportPolicy.Dataset.PERSONAL) {
+                    var roles=book.getSheet("00_CATALOGOS");
+                    assertEquals("ENTRENADOR",roles.getRow(7).getCell(1).getStringCellValue());
+                    assertEquals("RECEPCION",roles.getRow(8).getCell(1).getStringCellValue());
+                    assertEquals(8,roles.getLastRowNum());
+                }
+            }
+        }
+    }
+
     @Test void rejectsFormulasEvenInReadOnlyMetadata() throws Exception {
         try (var book = new XSSFWorkbook()) {
             book.createSheet("00_CONTEXTO").createRow(0).createCell(0).setCellFormula("1+1");

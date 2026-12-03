@@ -53,6 +53,28 @@ class StaffCompanyContextIntegrationTest {
         mvc.perform(get("/api/v1/accounts").param("branchId",second.toString()).with(authenticated(manager,"GERENTE_SEDE"))).andExpect(status().isForbidden());
     }
 
+    @Test void legacyStaffUseTheirPersistedPrimaryBranchIncludingHistoricRoleAliases() throws Exception {
+        String legacyAdmin=account(null,first,"ADMIN");
+        String local=account(null,first,"ENTRENADOR");
+        String outside=account(null,foreign,"ENTRENADOR");
+        String missing=account(null,null,"RECEPCION");
+        String mismatched=account(company,foreign,"RECEPCION");
+        String body=mvc.perform(get("/api/v1/accounts").with(authenticated(legacyAdmin,"ADMIN")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertTrue(body.contains(local));
+        for (String hidden : List.of(outside,missing,mismatched)) assertFalse(body.contains(hidden));
+        mvc.perform(get("/api/v1/accounts").param("organizationId",other.toString()).with(authenticated(legacyAdmin,"ADMIN")))
+                .andExpect(status().isForbidden());
+        UUID outsideId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,outside);
+        mvc.perform(get("/api/v1/accounts/"+outsideId).with(authenticated(legacyAdmin,"ADMIN")))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/rbac/accounts/"+outsideId+"/branches").with(authenticated(legacyAdmin,"ADMIN")))
+                .andExpect(status().isForbidden());
+        String unassigned=account(null,null,"ADMIN");
+        mvc.perform(get("/api/v1/accounts").with(authenticated(unassigned,"ADMIN")))
+                .andExpect(status().isForbidden());
+    }
+
     @Test void creationUsesExplicitCompanyAndActiveBranch() throws Exception {
         String email=UUID.randomUUID()+"@example.test";
         String body=mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
@@ -111,6 +133,119 @@ class StaffCompanyContextIntegrationTest {
         mvc.perform(post("/api/v1/accounts").with(authenticated(manager,"GERENTE_SEDE"))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ENTRENADOR",company,second)))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test void optionalBranchAndAssetCodesAreStableAndManualDuplicatesDoNotOverwrite() throws Exception {
+        var branch=new LinkedHashMap<String,Object>();
+        branch.put("organizationId",company);
+        branch.put("name","Sede de prueba");
+        branch.put("city","Lima"); branch.put("district","Lima"); branch.put("address","Dirección de prueba");
+        var created=mvc.perform(post("/api/v1/enterprise/branches").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(branch)))
+                .andExpect(status().isCreated()).andReturn();
+        var record=json.readTree(created.getResponse().getContentAsByteArray());
+        UUID branchId=UUID.fromString(record.path("id").asText());
+        assertEquals("sede-"+branchId.toString().replace("-",""),record.path("code").asText());
+        assertEquals(record.path("code").asText(),jdbc.queryForObject("SELECT code FROM branches WHERE id=?",String.class,branchId));
+        branch.put("organizationId",other);
+        mvc.perform(post("/api/v1/enterprise/branches").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(branch))).andExpect(status().isForbidden());
+
+        var asset=new LinkedHashMap<String,Object>();
+        asset.put("branchId",first); asset.put("name","Máquina de prueba");
+        var added=mvc.perform(post("/api/v1/enterprise/ops/assets").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(asset)))
+                .andExpect(status().isCreated()).andReturn();
+        var equipment=json.readTree(added.getResponse().getContentAsByteArray());
+        assertEquals("ACT-"+equipment.path("id").asText().replace("-","").toUpperCase(Locale.ROOT),equipment.path("assetCode").asText());
+        asset.put("assetCode"," ext-"+UUID.randomUUID()+" ");
+        String external=asset.get("assetCode").toString().trim().toUpperCase(Locale.ROOT);
+        mvc.perform(post("/api/v1/enterprise/ops/assets").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(asset)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.assetCode").value(external));
+        asset.put("branchId",foreign);
+        mvc.perform(post("/api/v1/enterprise/ops/assets").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(asset))).andExpect(status().isForbidden());
+        // Constraint failures invalidate a PostgreSQL transaction. Exercise the collision last.
+        asset.put("branchId",first);
+        mvc.perform(post("/api/v1/enterprise/ops/assets").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(asset))).andExpect(status().isConflict());
+    }
+
+    @Test void externalBranchCodeIsScopedToItsCompanyAndConflictsAreReported() throws Exception {
+        var input = new LinkedHashMap<String,Object>();
+        String code = "EXTERNA-" + UUID.randomUUID();
+        input.put("code",code);
+        input.put("name","Sede externa");
+        input.put("city","Lima"); input.put("district","Lima"); input.put("address","Dirección de prueba");
+        for (UUID organization : List.of(company,other)) {
+            input.put("organizationId",organization);
+            mvc.perform(post("/api/v1/enterprise/branches").with(authenticated(platform,"SUPER_ADMIN"))
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(input)))
+                    .andExpect(status().isCreated()).andExpect(jsonPath("$.code").value(code.toLowerCase(Locale.ROOT)));
+        }
+        entities.flush();
+        mvc.perform(post("/api/v1/enterprise/branches").with(authenticated(platform,"SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(input)))
+                .andExpect(status().isConflict());
+    }
+
+    @Test void managerSelectionIsExplicitScopedAndReplayPreservesHistory() throws Exception {
+        String path="/api/v1/enterprise/branches/"+first+"/manager";
+        String alias=account(company,first,"GERENTE");
+        String secondary=account(company,second,"GERENTE_SEDE");
+        String unassigned=account(company,second,"GERENTE_SEDE");
+        String legacy=account(null,first,"GERENTE_SEDE");
+        String alien=account(other,foreign,"GERENTE_SEDE");
+        UUID primaryId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,manager);
+        UUID secondaryId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,secondary);
+        UUID legacyId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,legacy);
+        jdbc.update("""
+                INSERT INTO account_branch_assignments(id,account_id,organization_id,branch_id,branch_role,status)
+                VALUES (?,?,?,?,'GERENTE_SEDE','ACTIVO')
+                """,UUID.randomUUID(),secondaryId,company,first);
+        var initial=mvc.perform(get(path).param("organizationId",company.toString()).with(authenticated(alias,"GERENTE")))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(jsonPath("$.status").value("PENDING")).andExpect(jsonPath("$.revision").value(0)).andReturn();
+        var candidates=json.readTree(initial.getResponse().getContentAsByteArray()).path("candidates").toString();
+        assertTrue(candidates.contains(manager)); assertTrue(candidates.contains(legacy));
+        for(String forbidden:List.of(alias,alien,unassigned,employee,secondary)) assertFalse(candidates.contains(forbidden));
+
+        mvc.perform(put(path).with(authenticated(administrator,"ADMIN_EMPRESA")).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("managerAccountId",secondaryId,"expectedRevision",0))))
+                .andExpect(status().isConflict());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM branch_manager_history WHERE branch_id=?",Integer.class,first));
+
+        mvc.perform(get(path).with(authenticated(manager,"GERENTE_SEDE"))).andExpect(status().isForbidden());
+        mvc.perform(get(path).with(authenticated(platform,"SUPER_ADMIN"))).andExpect(status().isBadRequest());
+        mvc.perform(get(path).param("organizationId",other.toString()).with(authenticated(administrator,"ADMIN_EMPRESA")))
+                .andExpect(status().isForbidden());
+        String firstDecision=json.writeValueAsString(Map.of("managerAccountId",primaryId,"expectedRevision",0));
+        for(int repeat=0;repeat<2;repeat++)
+            mvc.perform(put(path).with(authenticated(administrator,"ADMIN_EMPRESA")).contentType("application/json").content(firstDecision))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.manager.accountId").value(primaryId.toString()))
+                    .andExpect(jsonPath("$.revision").value(1));
+        mvc.perform(put(path).with(authenticated(alias,"GERENTE")).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("managerAccountId",legacyId,"expectedRevision",0)))).andExpect(status().isConflict());
+        mvc.perform(put(path).with(authenticated(alias,"GERENTE")).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("managerAccountId",legacyId,"expectedRevision",1))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ASSIGNED")).andExpect(jsonPath("$.revision").value(2));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM branch_manager_history WHERE branch_id=?",Integer.class,first));
+        assertTrue(jdbc.queryForObject("""
+                SELECT previous_manager_account_id=? AND manager_account_id=? AND assigned_by=(SELECT id FROM accounts WHERE email=?)
+                FROM branch_manager_history WHERE branch_id=? AND revision=2
+                """,Boolean.class,primaryId,legacyId,alias,first));
+        entities.flush();
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE entity_id=? AND action='ASSIGN_BRANCH_MANAGER'",
+                Integer.class,first.toString()));
+        jdbc.update("UPDATE accounts SET primary_branch_id=? WHERE id=?",second,legacyId);
+        mvc.perform(get(path).with(authenticated(administrator,"ADMIN_EMPRESA")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING")).andExpect(jsonPath("$.revision").value(2));
+        jdbc.update("UPDATE accounts SET primary_branch_id=?, status='INACTIVO' WHERE id=?",first,legacyId);
+        mvc.perform(get(path).with(authenticated(administrator,"ADMIN_EMPRESA")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING")).andExpect(jsonPath("$.revision").value(2));
+        jdbc.update("UPDATE organizations SET status='INACTIVO' WHERE id=?",company);
+        mvc.perform(get(path).with(authenticated(administrator,"ADMIN_EMPRESA"))).andExpect(status().isForbidden());
     }
 
     @Test void personnelAuditFollowsSelectedCompany() throws Exception {

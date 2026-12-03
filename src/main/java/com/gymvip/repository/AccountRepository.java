@@ -60,16 +60,18 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     boolean existsByEmailIgnoreCase(String email);
 
-    @Query("SELECT DISTINCT a FROM Account a JOIN a.roles r WHERE r <> 'CLIENTE'")
-    List<Account> findStaffAccounts();
-
-    @Query("SELECT DISTINCT a FROM Account a JOIN a.roles r WHERE r <> 'CLIENTE' " +
-           "AND COALESCE(a.organizationId, :legacy) = :organizationId")
-    List<Account> findStaffAccountsInOrganization(@Param("organizationId") UUID organizationId,@Param("legacy") UUID legacy);
-
-    @Query("SELECT DISTINCT a FROM Account a JOIN a.roles r WHERE r <> 'CLIENTE' " +
-           "AND COALESCE(a.organizationId, :legacy) = :organizationId AND a.primaryBranchId = :branchId")
-    List<Account> findStaffAccountsInBranch(@Param("organizationId") UUID organizationId,@Param("branchId") UUID branchId,@Param("legacy") UUID legacy);
+    // A legacy null organization is resolved solely through its persisted, active primary branch.
+    String STAFF_COMPANY = """
+            FROM accounts a LEFT JOIN branches b ON b.id=a.primary_branch_id
+            WHERE (a.organization_id=:organizationId AND (a.primary_branch_id IS NULL OR b.organization_id=:organizationId)
+                OR a.organization_id IS NULL AND b.organization_id=:organizationId AND b.status='ACTIVO')
+            """;
+    @Query(value="SELECT a.* " + STAFF_COMPANY + """
+            AND (CAST(:branchId AS uuid) IS NULL OR a.primary_branch_id=:branchId)
+            AND EXISTS (SELECT 1 FROM account_roles ar WHERE ar.account_id=a.id AND ar.role_id<>'CLIENTE')
+            ORDER BY a.email,a.id
+            """, nativeQuery=true)
+    List<Account> findScopedStaff(@Param("organizationId") UUID organizationId,@Param("branchId") UUID branchId);
 
     @Query(value="SELECT EXISTS(SELECT 1 FROM organizations WHERE id=:id AND status='ACTIVO')",nativeQuery=true)
     boolean existsActiveOrganization(@Param("id") UUID id);
@@ -80,12 +82,10 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(535872169317)", nativeQuery = true)
     int lockStaffRoleChanges();
 
-    @Query(value = """
-            SELECT count(DISTINCT a.id) FROM accounts a JOIN account_roles r ON r.account_id = a.id
-            WHERE UPPER(a.status) = 'ACTIVO'
-              AND COALESCE(a.organization_id, CAST('11111111-1111-4111-8111-111111111111' AS uuid)) = :organizationId
-              AND r.role_id IN ('ADMIN', 'ADMIN_EMPRESA')
-            """, nativeQuery = true)
+    @Query(value="SELECT COUNT(*) " + STAFF_COMPANY + """
+            AND a.status='ACTIVO' AND EXISTS(SELECT 1 FROM account_roles r WHERE r.account_id=a.id
+                    AND r.role_id IN ('ADMIN','ADMIN_EMPRESA'))
+            """, nativeQuery=true)
     long countActiveCompanyAdmins(@Param("organizationId") UUID organizationId);
 
     @Query("SELECT COUNT(DISTINCT a.id) FROM Account a JOIN a.roles r WHERE r IN ('ADMIN', 'SUPER_ADMIN') AND UPPER(a.status) = 'ACTIVO'")

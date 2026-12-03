@@ -9,6 +9,7 @@ import static com.gymvip.service.DataImportServiceWorkbook.InputRow;
 /** Corrections are data only: authorization and identity remain in the original workbook. */
 final class DataImportDecisions {
     private static final Map<String, Set<String>> EDITABLE = Map.of(
+        "INVENTARIO", Set.of("cantidad_inicial"),
         "EMPRESAS", Set.of("nombre"),
         "SEDES", Set.of("nombre","ciudad","distrito","direccion","telefono","capacidad"),
         "PERSONAL", Set.of("nombres","apellidos","telefono"),

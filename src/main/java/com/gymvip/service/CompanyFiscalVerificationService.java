@@ -22,13 +22,13 @@ public class CompanyFiscalVerificationService {
     public static final Duration MAX_AGE=Duration.ofHours(24);
     private final JdbcTemplate jdbc;
     private final TenantScopeResolver scope;
-    private final ApiPeruDevRucClient provider;
+    private final CompanyRucLookupService provider;
     private final AuditService audit;
     private final Clock clock;
     private final TransactionTemplate transactions,outsideTransaction;
     private final ConcurrentHashMap<UUID,CompletableFuture<ApiPeruDevRucClient.Lookup>> inFlight=new ConcurrentHashMap<>();
 
-    public CompanyFiscalVerificationService(JdbcTemplate jdbc,TenantScopeResolver scope,ApiPeruDevRucClient provider,
+    public CompanyFiscalVerificationService(JdbcTemplate jdbc,TenantScopeResolver scope,CompanyRucLookupService provider,
             AuditService audit,Clock clock,PlatformTransactionManager manager){
         this.jdbc=jdbc;this.scope=scope;this.provider=provider;this.audit=audit;this.clock=clock;
         transactions=new TransactionTemplate(manager);transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);

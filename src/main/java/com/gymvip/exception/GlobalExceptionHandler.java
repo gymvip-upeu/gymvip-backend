@@ -18,6 +18,14 @@ import java.util.UUID;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(CompanyOnboardingException.class)
+    public ResponseEntity<ErrorResponse> handleOnboarding(CompanyOnboardingException ex, HttpServletRequest request) {
+        var status = ex.status();
+        return ResponseEntity.status(status).cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(new ErrorResponse(status.value(), status.getReasonPhrase(), ex.code(), ex.getMessage(),
+                        request.getRequestURI(), getCorrelationId(request)));
+    }
+
     @ExceptionHandler(org.springframework.web.HttpMediaTypeNotAcceptableException.class)
     public ResponseEntity<ErrorResponse> handleUnacceptableRepresentation(Exception ex, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
