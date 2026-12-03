@@ -6,9 +6,9 @@ Núcleo REST bajo `/api/v1`. Valida la empresa, sede, rol y recurso antes de eje
 | --- | --- |
 | Identidad | JWT, sesiones, MFA y recuperación. Resuelve el ámbito de cuentas heredadas con su empresa o sede persistida. |
 | SaaS | Solicitud B2B, consulta de RUC con caché y límites, aprobación idempotente, alta directa, licencias e invitación de un uso. V61 amplía el expediente y la activación. El solicitante define su contraseña. |
-| Operación | Sedes, personal, socios, membresías, precios, constancias internas, asistencia con QR, agenda, clases y rutinas. |
+| Operación | Sedes con códigos de servidor, designación auditada de gerentes, personal, socios, membresías, asistencia QR, agenda, clases y rutinas. |
 | Comercio | Catálogo, stock y Kardex por sede, carrito, pedidos, reservas, conciliación y retiro. Mercado Pago Orders en sandbox y proveedor alternativo según configuración. |
-| Datos | Carga XLSX con previsualización, validación por ámbito, confirmación e historial. Exportes operativos, de reportes y resumen de portabilidad. |
+| Datos | Plantillas y carga XLSX por ámbito, incluida afiliación empresarial, personal e inventario inicial de suplementos. Exportación paginada de miembros, personal y stock. |
 | Integraciones | RUC/DNI, avisos, outbox, monitoreo y coordinación de correo, Meta y push con controles por canal. |
 
 ## Código y persistencia
@@ -17,6 +17,10 @@ Núcleo REST bajo `/api/v1`. Valida la empresa, sede, rol y recurso antes de eje
 - `controller` y `dto` contienen los contratos HTTP. `service` contiene la coordinación de casos de uso y transacciones. `repository` y `entity` contienen persistencia. `security` resuelve autenticación, autorizaciones y ámbitos. `integration` aísla proveedores.
 - PostgreSQL con Flyway. Las migraciones viven en `src/main/resources/db/migration/`. Usa cambios aditivos y prueba la actualización de esquema con datos sintéticos.
 - `infra/azure/` contiene plantillas y operadores de despliegue. `infra/monitoring/` mantiene configuración de métricas. La provisión, publicación y validación real de cada canal tienen evidencias propias.
+
+El núcleo es un servicio Spring transaccional. PostgreSQL es la fuente de empresa, sede, afiliación, inventario y pedidos. Los adaptadores de proveedores aíslan consulta fiscal y pagos del flujo de dominio. La API encola avisos mediante outbox y se comunica con el servicio separado de correo y WhatsApp. Web pública, portal React y móvil consumen superficies REST autorizadas. Los permisos se comprueban en servidor para cada ámbito y operación.
+
+Flyway V61 agrega el alta y la activación B2B. V62 enlaza un lote global con su expediente aprobado. V63 registra designaciones de gerente por sede. El stock inicial se registra una vez por producto y sede y conserva el saldo e historial anteriores. El enlace de invitación apunta a `/activar-empresa` de la landing autorizada.
 
 ## Desarrollo y pruebas
 
@@ -31,6 +35,8 @@ La suite de integración de CI usa PostgreSQL sintético. Para ejecutarla fuera 
 ## Alcance de publicación
 
 La API conserva cobros reales apagados para el piloto. El ticket QR y la constancia interna tienen funciones distintas. La emisión tributaria SUNAT requiere su proveedor y pruebas propias. La existencia de un handler o control de salud no acredita entrega de mensajes, conciliación real ni migración aplicada.
+
+El PR #39 quedó integrado en `develop` como `d2df3be`. Su SHA `efe2fa6` aprobó 1029 pruebas en PostgreSQL sintético, incluidas exportaciones por rol, B2B y compra digital simulada hasta retiro. POS de mostrador, emisión fiscal, exportación de activos/Kardex y validación con proveedores externos conservan sus propios pendientes. [CI de integración](https://github.com/gymvip-upeu/gymvip-backend/actions/runs/47173158140)
 
 ## Ecosistema y ramas
 
