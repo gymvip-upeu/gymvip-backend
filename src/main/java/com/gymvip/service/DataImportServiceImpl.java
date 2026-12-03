@@ -200,7 +200,7 @@ public class DataImportServiceImpl implements DataImportService {
         var views = new ArrayList<ImportUnit>();
         for (var item : drafts.entrySet()) {
             Unit previous = units.get(item.getKey());
-            var rows = validation.resolve(item.getValue(), previous, scope, request.identity(), false);
+            var rows = validation.resolve(item.getValue(), previous, scope, request.identity(), prior==null?null:prior.id(), false);
             verified.put(item.getKey(), rows);
             views.add(previewUnit(item.getKey(), rows, previous));
         }
@@ -358,7 +358,7 @@ public class DataImportServiceImpl implements DataImportService {
             saveUnit(attempt.batchId(), request.access().actor().getEmail(), rejectedUnit(company, expected, prior, "FAILED"));
             return;
         }
-        List<RowPlan> rows = validation.resolve(attempt.analysis().drafts().get(company), prior, current.scope(), request.identity(), true);
+        List<RowPlan> rows = validation.resolve(attempt.analysis().drafts().get(company), prior, current.scope(), request.identity(), attempt.batchId(), true);
         if (!rows.stream().map(DataImportServiceImpl::fingerprint).toList().equals(expected.stream().map(DataImportServiceImpl::fingerprint).toList())) {
             throw new ConflictException("Las dependencias de la empresa cambiaron; vuelve a validar.");
         }
@@ -371,8 +371,8 @@ public class DataImportServiceImpl implements DataImportService {
                 case EXCLUDED -> outcomes.put(row.key(), Outcome.EXCLUDED);
                 case EXISTING -> {
                     if (staged(prior, row)) {
-                        jdbc.update("UPDATE data_import_company_staging SET status='APROBADA_VINCULADA' WHERE company_code=? AND tax_id=?",
-                                company, row.data().get("ruc"));
+                        jdbc.update("UPDATE data_import_company_staging SET status='APROBADA_VINCULADA' WHERE batch_id=? AND company_code=? AND tax_id=?",
+                                attempt.batchId(), company, row.data().get("ruc"));
                     }
                     // Retain the reviewed RUC link for subsequent resumes after staff activation.
                     outcomes.put(row.key(), row.sheet().equals("EMPRESAS") && staged(prior, row)
@@ -433,12 +433,12 @@ public class DataImportServiceImpl implements DataImportService {
     private void stage(UUID id, String company, Map<String, String> data) {
         String taxId = data.get("ruc");
         batches.lock("data-import-tax:" + taxId);
-        var requests = jdbc.queryForList("SELECT company_code,tax_id FROM data_import_company_staging WHERE company_code=? OR tax_id=?",
+        var requests = jdbc.queryForList("SELECT batch_id,company_code,tax_id FROM data_import_company_staging WHERE company_code=? OR tax_id=?",
                 company, taxId);
         if (requests.stream().anyMatch(row -> !company.equals(row.get("company_code")) || !taxId.equals(row.get("tax_id")))) {
             throw new ConflictException("Existe una solicitud con un código o RUC distinto.");
         }
-        if (!requests.isEmpty()) return;
+        if (requests.stream().anyMatch(row -> id.equals(row.get("batch_id")))) return;
         jdbc.update("""
                 INSERT INTO data_import_company_staging(id,batch_id,company_code,business_name,tax_id,contact_email)
                 VALUES (?,?,?,?,?,?)

@@ -38,6 +38,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.mockito.ArgumentMatchers.*;
@@ -345,14 +346,42 @@ class ScopedDataImportIntegrationTest {
   assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM accounts WHERE email=?",Integer.class,trainer));
   assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM organizations WHERE code=?",Integer.class,companyCode));
 
-  UUID approved=company();
+  UUID approved=company(), caseId=UUID.randomUUID(), batch=UUID.fromString(first.importId());
+  UUID reviewer=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,actor);
   jdbc.update("UPDATE organizations SET tax_id=? WHERE id=?",taxId,approved);
   jdbc.update("""
     INSERT INTO organization_requests(id,tracking_code,business_name,ruc,city,district,contact_name,contact_email,
-        contact_phone,status,approved_organization_id,legal_accepted)
-    VALUES (?,?,?,?,?,?,?,?,?,'APROBADA',?,true)
-    """,UUID.randomUUID(),"QA-"+approved.toString().substring(0,16),"Empresa sintética QA",taxId,"Lima","Lima","Contacto QA",
-    "contact@example.test","",approved);
+        contact_phone,status,approved_organization_id,legal_accepted,contact_authorized_by,contact_authorized_at)
+    VALUES (?,?,?,?,?,?,?,?,?,'APROBADA',?,true,?,NOW())
+    """,caseId,"QA-"+approved.toString().substring(0,16),"Empresa sintética QA",taxId,"Lima","Lima","Contacto QA",
+    "contact@example.test","",approved,reviewer);
+  // Historical material without a link retains the single approved-RUC resume behavior.
+  jdbc.update("UPDATE data_import_company_staging SET link_required=false WHERE batch_id=?",batch);
+  assertEquals("PENDING_TRAINER",imports.previewImport(file,actor,null,null,null,scope)
+          .sampleRowsBySheet().get("CLASES").getFirst().status());
+  jdbc.update("UPDATE data_import_company_staging SET link_required=true WHERE batch_id=?",batch);
+  assertEquals("PENDING_APPROVAL",imports.previewImport(file,actor,null,null,null,scope)
+          .sampleRowsBySheet().get("CLASES").getFirst().status());
+  String linkUrl="/api/v1/data-import/batches/"+batch+"/companies/"+companyCode+"/link";
+  String input=json.writeValueAsString(Map.of("companyRequestId",caseId));
+  mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(linkUrl)
+          .with(apiUser(employee,"ADMIN_EMPRESA")).contentType("application/json").content(input)).andExpect(status().isForbidden());
+  mvc.perform(get(linkUrl).with(apiUser(actor,"SUPER_ADMIN"))).andExpect(status().isOk())
+          .andExpect(header().string("Cache-Control","no-store"))
+          .andExpect(jsonPath("$.ruc").value(taxId))
+          .andExpect(jsonPath("$.status").value("UNLINKED"));
+  for(int attempt=0;attempt<2;attempt++){
+      mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(linkUrl)
+              .with(apiUser(actor,"SUPER_ADMIN")).contentType("application/json").content(input))
+              .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WAITING_ACTIVATION"));
+  }
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE action='LINK_IMPORT_COMPANY' AND entity_id=?",
+          Integer.class,batch.toString()));
+  assertEquals(caseId,jdbc.queryForObject("SELECT company_request_id FROM data_import_company_staging WHERE batch_id=?",
+          UUID.class,batch));
+  assertEquals("PENDING_APPROVAL",imports.previewImport(file,actor,null,null,null,scope)
+          .sampleRowsBySheet().get("CLASES").getFirst().status());
+  jdbc.update("UPDATE organization_requests SET status='ACTIVADA',contact_activated_at=NOW() WHERE id=?",caseId);
   var next=imports.previewImport(file,actor,null,null,null,scope);
   assertEquals(first.importId(),next.resumedBatchId());
   assertEquals("PENDING_TRAINER",next.sampleRowsBySheet().get("CLASES").getFirst().status());

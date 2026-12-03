@@ -55,6 +55,19 @@ public class CompanyOnboardingCommandService {
         return actor;
     }
 
+    public record ApprovedCase(UUID actor,String ruc,String contactEmail,UUID organization,boolean ready) {
+        @Override public String toString() { return "ApprovedCase[company onboarding]"; }
+    }
+
+    public UUID authorizeImportOperator(String email) { return operator(email).getId(); }
+
+    public ApprovedCase authorizeImportLink(String email,UUID requestId) {
+        var actor = operator(email);
+        var approved = repository.approvedIdentity(requestId).orElseThrow(() ->
+                new ConflictException("Selecciona un expediente empresarial aprobado con autorización del contacto."));
+        return new ApprovedCase(actor.getId(),approved.ruc(),approved.email(),approved.organization(),approved.ready());
+    }
+
     public record Result(boolean created, Map<String,Object> body) {}
 
     @Transactional

@@ -121,7 +121,7 @@ final class DataImportServiceValidation {
         };
     }
 
-    List<RowPlan> resolve(List<RowPlan> rows, Unit previous, Scope scope, String identity, boolean lockTargets) {
+    List<RowPlan> resolve(List<RowPlan> rows, Unit previous, Scope scope, String identity, UUID batch, boolean lockTargets) {
         if (rows.stream().noneMatch(row -> row.state() == State.VALID)) return rows;
         String company = rows.getFirst().company();
         var declaration = rows.stream().filter(row -> row.sheet().equals("EMPRESAS")
@@ -132,8 +132,9 @@ final class DataImportServiceValidation {
         boolean aliasConflict = false;
         if (alreadyStaged) {
             // Approval assigns an official code. Link the original workbook only through the reviewed RUC.
-            var approved = approvedOrganization(declaration.data().get("ruc"), lockTargets);
-            aliasConflict = org != null && (approved == null || !org.id().equals(approved.id()));
+            var approved = approvedOrganization(batch,company,declaration.data().get("ruc"), lockTargets);
+            aliasConflict = org != null && (approved == null ? !Objects.equals(org.taxId(),declaration.data().get("ruc"))
+                    : !org.id().equals(approved.id()));
             org = approved;
         }
         String companyError = companyError(org, declaration, aliasConflict, alreadyStaged);
@@ -201,15 +202,25 @@ final class DataImportServiceValidation {
                 company, scope.organizationId(), scope.organizationId()).stream().findFirst().orElse(null);
     }
 
-    private Organization approvedOrganization(String taxId, boolean lock) {
+    private Organization approvedOrganization(UUID batch,String company,String taxId,boolean lock) {
+        var stages=jdbc.queryForList("""
+                SELECT link_required,company_request_id,contact_email FROM data_import_company_staging
+                WHERE batch_id=? AND company_code=? AND tax_id=?
+                """+(lock?" FOR SHARE":""),batch,company,taxId);
+        if(stages.size()>1) return null;
+        UUID request=stages.isEmpty()?null:(UUID)stages.getFirst().get("company_request_id");
+        if(request==null && !stages.isEmpty() && Boolean.TRUE.equals(stages.getFirst().get("link_required"))) return null;
+        // Rows from older releases can resume via a single approved RUC. An explicit link pins the exact case.
         var matches = jdbc.query("""
                 SELECT o.id,o.tax_id,o.status FROM organizations o
                 WHERE o.tax_id=? AND EXISTS(SELECT 1 FROM organization_requests r
                     WHERE r.approved_organization_id=o.id AND r.ruc=o.tax_id AND r.legal_accepted
-                    AND r.status IN ('APROBADA','INVITACION_ENVIADA','ACTIVADA'))
+                    AND r.status IN ('APROBADA','INVITACION_ENVIADA','ACTIVADA')
+                    AND (CAST(? AS uuid) IS NULL OR (r.id=? AND r.contact_authorized_by IS NOT NULL AND r.status='ACTIVADA'
+                         AND LOWER(BTRIM(r.contact_email))=LOWER(BTRIM(CAST(? AS text))))))
                 """ + (lock ? " FOR SHARE OF o" : ""),
                 (rs, i) -> new Organization(rs.getObject("id", UUID.class), rs.getString("tax_id"), rs.getString("status")),
-                taxId);
+                taxId,request,request,stages.isEmpty()?null:stages.getFirst().get("contact_email"));
         return matches.size() == 1 ? matches.getFirst() : null;
     }
 

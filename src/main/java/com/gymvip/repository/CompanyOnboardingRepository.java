@@ -93,6 +93,22 @@ public class CompanyOnboardingRepository {
                 email, actor, id);
     }
 
+    public record CaseIdentity(String ruc,String email,UUID organization,boolean ready) {
+        @Override public String toString() { return "CaseIdentity[company onboarding]"; }
+    }
+
+    public Optional<CaseIdentity> approvedIdentity(UUID request) {
+        return jdbc.query("""
+                SELECT r.ruc,r.contact_email,o.id,(o.status='ACTIVO' AND r.legal_accepted AND r.status='ACTIVADA')
+                FROM organization_requests r JOIN organizations o ON o.id=r.approved_organization_id AND o.tax_id=r.ruc
+                WHERE r.id=? AND o.status IN ('ACTIVO','PENDIENTE_ACTIVACION')
+                  AND r.contact_authorized_by IS NOT NULL AND r.contact_authorized_at IS NOT NULL
+                  AND r.status IN ('APROBADA','INVITACION_ENVIADA','ACTIVADA')
+                FOR SHARE OF r,o
+                """, (rs,n)->new CaseIdentity(rs.getString(1),rs.getString(2),rs.getObject(3,UUID.class),rs.getBoolean(4)),
+                request).stream().findFirst();
+    }
+
     public Map<String,Object> result(UUID id) {
         return jdbc.queryForMap("""
                 SELECT r.id AS "requestId", r.status, o.id AS "organizationId", o.code AS "organizationCode",
