@@ -38,10 +38,9 @@ public class BranchManagerRepository {
                   AND EXISTS(SELECT 1 FROM account_roles roles WHERE roles.account_id=a.id AND roles.role_id='GERENTE_SEDE')
                   AND NOT EXISTS(SELECT 1 FROM account_roles roles WHERE roles.account_id=a.id
                       AND roles.role_id IN ('SUPER_ADMIN','SOPORTE_PLATAFORMA'))
-                  AND (a.primary_branch_id=? OR EXISTS(SELECT 1 FROM account_branch_assignments x WHERE x.account_id=a.id
-                      AND x.organization_id=? AND x.branch_id=? AND x.status='ACTIVO' AND x.branch_role='GERENTE_SEDE'))
+                  AND a.primary_branch_id=?
                 ORDER BY 2,3,1
-                """,(rs,n)->new Candidate(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3)),company,company,company,branch,company,branch);
+                """,(rs,n)->new Candidate(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3)),company,company,company,branch);
     }
 
     public void record(UUID company,UUID branch,UUID previous,UUID next,long revision,UUID actor) {

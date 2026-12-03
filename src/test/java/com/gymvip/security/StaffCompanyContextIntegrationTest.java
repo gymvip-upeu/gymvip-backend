@@ -199,6 +199,7 @@ class StaffCompanyContextIntegrationTest {
         String alien=account(other,foreign,"GERENTE_SEDE");
         UUID primaryId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,manager);
         UUID secondaryId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,secondary);
+        UUID legacyId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,legacy);
         jdbc.update("""
                 INSERT INTO account_branch_assignments(id,account_id,organization_id,branch_id,branch_role,status)
                 VALUES (?,?,?,?,'GERENTE_SEDE','ACTIVO')
@@ -207,8 +208,13 @@ class StaffCompanyContextIntegrationTest {
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
                 .andExpect(jsonPath("$.status").value("PENDING")).andExpect(jsonPath("$.revision").value(0)).andReturn();
         var candidates=json.readTree(initial.getResponse().getContentAsByteArray()).path("candidates").toString();
-        assertTrue(candidates.contains(manager)); assertTrue(candidates.contains(secondary)); assertTrue(candidates.contains(legacy));
-        for(String forbidden:List.of(alias,alien,unassigned,employee)) assertFalse(candidates.contains(forbidden));
+        assertTrue(candidates.contains(manager)); assertTrue(candidates.contains(legacy));
+        for(String forbidden:List.of(alias,alien,unassigned,employee,secondary)) assertFalse(candidates.contains(forbidden));
+
+        mvc.perform(put(path).with(authenticated(administrator,"ADMIN_EMPRESA")).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("managerAccountId",secondaryId,"expectedRevision",0))))
+                .andExpect(status().isConflict());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM branch_manager_history WHERE branch_id=?",Integer.class,first));
 
         mvc.perform(get(path).with(authenticated(manager,"GERENTE_SEDE"))).andExpect(status().isForbidden());
         mvc.perform(get(path).with(authenticated(platform,"SUPER_ADMIN"))).andExpect(status().isBadRequest());
@@ -220,19 +226,22 @@ class StaffCompanyContextIntegrationTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.manager.accountId").value(primaryId.toString()))
                     .andExpect(jsonPath("$.revision").value(1));
         mvc.perform(put(path).with(authenticated(alias,"GERENTE")).contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("managerAccountId",secondaryId,"expectedRevision",0)))).andExpect(status().isConflict());
+                .content(json.writeValueAsBytes(Map.of("managerAccountId",legacyId,"expectedRevision",0)))).andExpect(status().isConflict());
         mvc.perform(put(path).with(authenticated(alias,"GERENTE")).contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("managerAccountId",secondaryId,"expectedRevision",1))))
+                .content(json.writeValueAsBytes(Map.of("managerAccountId",legacyId,"expectedRevision",1))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ASSIGNED")).andExpect(jsonPath("$.revision").value(2));
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM branch_manager_history WHERE branch_id=?",Integer.class,first));
         assertTrue(jdbc.queryForObject("""
                 SELECT previous_manager_account_id=? AND manager_account_id=? AND assigned_by=(SELECT id FROM accounts WHERE email=?)
                 FROM branch_manager_history WHERE branch_id=? AND revision=2
-                """,Boolean.class,primaryId,secondaryId,alias,first));
+                """,Boolean.class,primaryId,legacyId,alias,first));
         entities.flush();
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE entity_id=? AND action='ASSIGN_BRANCH_MANAGER'",
                 Integer.class,first.toString()));
-        jdbc.update("UPDATE accounts SET status='INACTIVO' WHERE id=?",secondaryId);
+        jdbc.update("UPDATE accounts SET primary_branch_id=? WHERE id=?",second,legacyId);
+        mvc.perform(get(path).with(authenticated(administrator,"ADMIN_EMPRESA")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING")).andExpect(jsonPath("$.revision").value(2));
+        jdbc.update("UPDATE accounts SET primary_branch_id=?, status='INACTIVO' WHERE id=?",first,legacyId);
         mvc.perform(get(path).with(authenticated(administrator,"ADMIN_EMPRESA")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING")).andExpect(jsonPath("$.revision").value(2));
         jdbc.update("UPDATE organizations SET status='INACTIVO' WHERE id=?",company);
