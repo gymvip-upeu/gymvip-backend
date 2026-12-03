@@ -87,6 +87,10 @@ public class TenantScopeResolver {
         return actorOrg;
     }
 
+    public UUID staffOrganization(Account account) {
+        return effectiveOrganizationId(account,null);
+    }
+
     public record OperationalScope(UUID organizationId, UUID branchId) {
         public Object[] parameters(Object... remaining) {
             Object[] values = new Object[remaining.length + 3];

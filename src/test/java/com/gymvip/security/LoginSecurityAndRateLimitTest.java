@@ -71,6 +71,7 @@ class LoginSecurityAndRateLimitTest {
     private JwtService jwtService;
     private AuthServiceImpl authService;
     private AccountServiceImpl accountService;
+    private final com.gymvip.repository.BranchRepository staffBranches=mock(com.gymvip.repository.BranchRepository.class);
     private TokenAuthenticationFilter tokenFilter;
 
     @BeforeEach
@@ -79,7 +80,7 @@ class LoginSecurityAndRateLimitTest {
         loginAttemptService = new LoginAttemptService();
         jwtService = new JwtService();
         authService = new AuthServiceImpl(accountRepository, sessionRepository, passwordEncoder, loginAttemptService, jwtService);
-        accountService = new AccountServiceImpl(accountRepository, sessionRepository, accountMapper, passwordEncoder, auditService);
+        accountService = new AccountServiceImpl(accountRepository, sessionRepository, accountMapper, passwordEncoder, auditService,null,new TenantScopeResolver(accountRepository,staffBranches));
         tokenFilter = new TokenAuthenticationFilter(sessionRepository, accountRepository, jwtService);
     }
 
@@ -288,6 +289,14 @@ class LoginSecurityAndRateLimitTest {
         Account account = new Account(accountId, "staff@gymvip.com", "hash", Set.of("RECEPCION"), "ACTIVO", false);
         var operator = new Account(UUID.randomUUID(), "admin@gymvip.com", "hash",
                 Set.of("ADMIN_EMPRESA"), "ACTIVO", false);
+        UUID company=UUID.randomUUID();
+        var branch=new com.gymvip.entity.BranchEntity();
+        branch.setId(UUID.randomUUID());
+        branch.setOrganizationId(company);
+        branch.setStatus("ACTIVO");
+        account.setPrimaryBranchId(branch.getId());
+        operator.setOrganizationId(company);
+        when(staffBranches.findById(branch.getId())).thenReturn(Optional.of(branch));
         when(accountRepository.findByEmailIgnoreCase(operator.getEmail())).thenReturn(Optional.of(operator));
         when(accountRepository.findById(accountId)).thenReturn(Optional.of(account));
         when(accountRepository.save(any(Account.class))).thenReturn(account);

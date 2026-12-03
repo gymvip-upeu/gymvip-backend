@@ -36,13 +36,15 @@ public final class StaffAccessPolicy {
         return account.getRoles().stream().anyMatch(PLATFORM::contains);
     }
 
-    public static UUID organization(Account account) {
-        return account.getOrganizationId() == null ? TenantScopeResolver.DEFAULT_ORG_ID : account.getOrganizationId();
+    public static boolean canSee(Account actor, Account target) {
+        return canSee(actor,target,Account::getOrganizationId);
     }
 
-    public static boolean canSee(Account actor, Account target) {
+    public static boolean canSee(Account actor, Account target, java.util.function.Function<Account,UUID> organization) {
         if (Objects.equals(actor.getId(), target.getId()) || hasRole(actor, "SUPER_ADMIN")) return true;
-        if (isPlatform(target) || !organization(actor).equals(organization(target))) return false;
+        if (isPlatform(target)) return false;
+        UUID own = organization.apply(actor);
+        if (own == null || !own.equals(organization.apply(target))) return false;
         return !hasRole(actor, "GERENTE_SEDE") || actor.getPrimaryBranchId() != null
                 && actor.getPrimaryBranchId().equals(target.getPrimaryBranchId());
     }
@@ -74,7 +76,12 @@ public final class StaffAccessPolicy {
     }
 
     public static void requireTarget(Account actor, Account target, boolean privileged) {
-        if (Objects.equals(actor.getId(), target.getId()) || !canSee(actor, target)) throw denied();
+        requireTarget(actor,target,privileged,Account::getOrganizationId);
+    }
+
+    public static void requireTarget(Account actor, Account target, boolean privileged,
+                                     java.util.function.Function<Account,UUID> organization) {
+        if (Objects.equals(actor.getId(), target.getId()) || !canSee(actor,target,organization)) throw denied();
         if (privileged && hasRole(actor, "SUPER_ADMIN")) return;
         if (isPlatform(target) || isCompanyAdmin(target)
                 || target.getRoles().stream().map(PermissionCatalog::canonicalRole)

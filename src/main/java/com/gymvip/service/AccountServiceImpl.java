@@ -38,13 +38,7 @@ public class AccountServiceImpl implements AccountService {
     private final AuditService auditService;
     private final AuditEventRepository auditEventRepository;
 
-    public AccountServiceImpl(AccountRepository accountRepository,
-                              SessionRepository sessionRepository,
-                              AccountMapper accountMapper,
-                              PasswordEncoder passwordEncoder,
-                              AuditService auditService) {
-        this(accountRepository, sessionRepository, accountMapper, passwordEncoder, auditService, null);
-    }
+    private final TenantScopeResolver tenants;
 
     @Autowired
     public AccountServiceImpl(AccountRepository accountRepository,
@@ -52,7 +46,8 @@ public class AccountServiceImpl implements AccountService {
                               AccountMapper accountMapper,
                               PasswordEncoder passwordEncoder,
                               AuditService auditService,
-                              AuditEventRepository auditEventRepository) {
+                              AuditEventRepository auditEventRepository, TenantScopeResolver tenants) {
+        this.tenants = tenants;
         this.accountRepository = accountRepository;
         this.sessionRepository = sessionRepository;
         this.accountMapper = accountMapper;
@@ -64,12 +59,7 @@ public class AccountServiceImpl implements AccountService {
     @Override
     @Transactional(readOnly = true)
     public List<StaffAccountResponse> listStaffAccounts(String actorEmail) {
-        Account actor = StaffAccessPolicy.actor(accountRepository, actorEmail);
-        StaffAccessPolicy.requirePermission(actor, "employees.read");
-        return accountRepository.findStaffAccounts().stream()
-                .filter(target -> StaffAccessPolicy.canSee(actor, target))
-                .map(accountMapper::toResponse)
-                .collect(Collectors.toList());
+        return listStaffAccounts(actorEmail,null,null);
     }
 
     @Override
@@ -86,16 +76,12 @@ public class AccountServiceImpl implements AccountService {
         }
         if (branch!=null && !accountRepository.existsActiveBranchInOrganization(branch,company))
             throw StaffAccessPolicy.denied();
-        List<Account> staff=branch==null
-                ? accountRepository.findStaffAccountsInOrganization(company,TenantScopeResolver.DEFAULT_ORG_ID)
-                : accountRepository.findStaffAccountsInBranch(company,branch,TenantScopeResolver.DEFAULT_ORG_ID);
-        return staff.stream().filter(this::isCorporateStaff)
-                .filter(target -> StaffAccessPolicy.canSee(actor,target)).map(accountMapper::toResponse).toList();
+        return accountRepository.findScopedStaff(company,branch).stream().filter(this::isCorporateStaff)
+                .map(accountMapper::toResponse).toList();
     }
 
     private boolean isCorporateStaff(Account account) {
-        return account.getRoles().stream().map(PermissionCatalog::canonicalRole)
-                .anyMatch(role -> !Set.of("CLIENTE","SUPER_ADMIN","SOPORTE_PLATAFORMA").contains(role));
+        return !StaffAccessPolicy.isPlatform(account) && account.getRoles().stream().anyMatch(PermissionCatalog::isStaffRole);
     }
 
     private UUID selectedOrganization(Account actor,UUID requested) {
@@ -103,7 +89,7 @@ public class AccountServiceImpl implements AccountService {
             if (requested==null) throw new IllegalArgumentException("Selecciona una empresa para gestionar su personal.");
             return requested;
         }
-        UUID own=StaffAccessPolicy.organization(actor);
+        UUID own=tenants.staffOrganization(actor);
         if (requested!=null && !own.equals(requested)) throw StaffAccessPolicy.denied();
         return own;
     }
@@ -115,7 +101,7 @@ public class AccountServiceImpl implements AccountService {
         StaffAccessPolicy.requirePermission(actor, "employees.read");
         return accountRepository.findById(id)
                 .filter(this::isStaff)
-                .filter(target -> StaffAccessPolicy.canSee(actor, target))
+                .filter(target -> StaffAccessPolicy.canSee(actor, target, tenants::staffOrganization))
                 .map(accountMapper::toResponse)
                 .orElseThrow(() -> new AccountNotFoundException("Cuenta no encontrada con ID: " + id));
     }
@@ -138,8 +124,7 @@ public class AccountServiceImpl implements AccountService {
         if (!accountRepository.existsActiveOrganization(company))
             throw new IllegalArgumentException("Selecciona una empresa activa para el colaborador.");
         UUID branch=request.branchId();
-        if (branch==null && company.equals(StaffAccessPolicy.organization(actor))) branch=actor.getPrimaryBranchId();
-        if (branch==null && TenantScopeResolver.DEFAULT_ORG_ID.equals(company)) branch=TenantScopeResolver.DEFAULT_BRANCH_ID;
+        if (branch==null && !tenants.isGlobalPlatformRole(actor)) branch=actor.getPrimaryBranchId();
         if ("BRANCH".equals(PermissionCatalog.resolveRoleDefinition(targetRole).level()) && branch==null)
             throw new IllegalArgumentException("Selecciona una sede activa para este rol.");
         if (branch!=null && !accountRepository.existsActiveBranchInOrganization(branch,company))
@@ -196,13 +181,12 @@ public class AccountServiceImpl implements AccountService {
         StaffAccessPolicy.requirePermission(actor, "employees.assign_role");
         Account account = requireStaff(id);
         String targetRole = requestedRole(request.role());
-        StaffAccessPolicy.requireTarget(actor, account, privileged);
+        StaffAccessPolicy.requireTarget(actor, account, privileged, tenants::staffOrganization);
         if (!privileged) StaffAccessPolicy.requireOrdinaryDelegation(actor, targetRole);
         if (privileged && account.isMustChangePassword()) throw StaffAccessPolicy.denied();
         protectLastAdministrator(account, targetRole);
         if ("BRANCH".equals(PermissionCatalog.resolveRoleDefinition(targetRole).level()) &&
-                account.getPrimaryBranchId() == null &&
-                !TenantScopeResolver.DEFAULT_ORG_ID.equals(StaffAccessPolicy.organization(account))) {
+                account.getPrimaryBranchId() == null) {
             throw new IllegalArgumentException("El colaborador necesita una sede operativa.");
         }
 
@@ -240,7 +224,7 @@ public class AccountServiceImpl implements AccountService {
             throw new LastAdminProtectionException("Operación denegada: no puedes autoinactivar ni autoeliminar tu propia cuenta.");
         }
 
-        StaffAccessPolicy.requireTarget(actor, account, false);
+        StaffAccessPolicy.requireTarget(actor, account, false, tenants::staffOrganization);
         if ("INACTIVO".equals(targetStatus)) protectLastAdministrator(account, "");
 
         account.setStatus(targetStatus);
@@ -269,7 +253,7 @@ public class AccountServiceImpl implements AccountService {
         Account actor = StaffAccessPolicy.actor(accountRepository, actorEmail);
         StaffAccessPolicy.requirePermission(actor, "employees.create");
         Account account = requireStaff(id);
-        StaffAccessPolicy.requireTarget(actor, account, false);
+        StaffAccessPolicy.requireTarget(actor, account, false, tenants::staffOrganization);
 
         String email = request.email().trim().toLowerCase(Locale.ROOT);
         boolean emailChanged = !account.getEmail().equalsIgnoreCase(email);
@@ -296,7 +280,7 @@ public class AccountServiceImpl implements AccountService {
         Account actor = StaffAccessPolicy.actor(accountRepository, actorEmail);
         StaffAccessPolicy.requirePermission(actor, "employees.inactivate");
         Account account = requireStaff(id);
-        StaffAccessPolicy.requireTarget(actor, account, false);
+        StaffAccessPolicy.requireTarget(actor, account, false, tenants::staffOrganization);
 
         sessionRepository.deleteByAccountId(id);
 
@@ -358,7 +342,7 @@ public class AccountServiceImpl implements AccountService {
             throw new LastAdminProtectionException("Se requiere otro administrador activo de plataforma.");
         }
         if (StaffAccessPolicy.isCompanyAdmin(account) && !"ADMIN_EMPRESA".equals(replacementRole)
-                && accountRepository.countActiveCompanyAdmins(StaffAccessPolicy.organization(account)) <= 1) {
+                && accountRepository.countActiveCompanyAdmins(tenants.staffOrganization(account)) <= 1) {
             throw new LastAdminProtectionException("Se requiere otro administrador activo en la empresa.");
         }
     }

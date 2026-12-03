@@ -67,7 +67,7 @@ class EnterpriseRbacAndProtectionTest {
                 new AccountMapper(),
                 passwordEncoder,
                 auditService,
-                auditEventRepository
+                auditEventRepository, new TenantScopeResolver(accountRepository,branchRepository)
         );
     }
 
@@ -175,7 +175,7 @@ class EnterpriseRbacAndProtectionTest {
 
         Account superAdmin = new Account(UUID.randomUUID(), "root@vipcenterfit.pe", "h", Set.of("SUPER_ADMIN"), "ACTIVO", true);
         when(accountRepository.findByEmailIgnoreCase("root@vipcenterfit.pe")).thenReturn(Optional.of(superAdmin));
-        RbacController controller = new RbacController(accountRepository, branchAssignmentRepository, preferenceRepository, branchRepository, sessionRepository, auditService);
+        RbacController controller = new RbacController(accountRepository, branchAssignmentRepository, preferenceRepository, branchRepository, sessionRepository, auditService, new TenantScopeResolver(accountRepository,branchRepository));
         Authentication auth = mock(Authentication.class);
         when(auth.getName()).thenReturn("root@vipcenterfit.pe");
 

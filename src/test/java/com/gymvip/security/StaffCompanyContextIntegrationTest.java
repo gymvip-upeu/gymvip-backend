@@ -53,6 +53,28 @@ class StaffCompanyContextIntegrationTest {
         mvc.perform(get("/api/v1/accounts").param("branchId",second.toString()).with(authenticated(manager,"GERENTE_SEDE"))).andExpect(status().isForbidden());
     }
 
+    @Test void legacyStaffUseTheirPersistedPrimaryBranchIncludingHistoricRoleAliases() throws Exception {
+        String legacyAdmin=account(null,first,"ADMIN");
+        String local=account(null,first,"ENTRENADOR");
+        String outside=account(null,foreign,"ENTRENADOR");
+        String missing=account(null,null,"RECEPCION");
+        String mismatched=account(company,foreign,"RECEPCION");
+        String body=mvc.perform(get("/api/v1/accounts").with(authenticated(legacyAdmin,"ADMIN")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertTrue(body.contains(local));
+        for (String hidden : List.of(outside,missing,mismatched)) assertFalse(body.contains(hidden));
+        mvc.perform(get("/api/v1/accounts").param("organizationId",other.toString()).with(authenticated(legacyAdmin,"ADMIN")))
+                .andExpect(status().isForbidden());
+        UUID outsideId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,outside);
+        mvc.perform(get("/api/v1/accounts/"+outsideId).with(authenticated(legacyAdmin,"ADMIN")))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/rbac/accounts/"+outsideId+"/branches").with(authenticated(legacyAdmin,"ADMIN")))
+                .andExpect(status().isForbidden());
+        String unassigned=account(null,null,"ADMIN");
+        mvc.perform(get("/api/v1/accounts").with(authenticated(unassigned,"ADMIN")))
+                .andExpect(status().isForbidden());
+    }
+
     @Test void creationUsesExplicitCompanyAndActiveBranch() throws Exception {
         String email=UUID.randomUUID()+"@example.test";
         String body=mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))

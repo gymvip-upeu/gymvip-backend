@@ -33,6 +33,7 @@ public class RbacController {
     private final UserPreferenceRepository preferenceRepository;
     private final BranchRepository branchRepository;
 
+    private final com.gymvip.security.TenantScopeResolver tenants;
     private final SessionRepository sessions;
     private final AuditService audit;
 
@@ -40,7 +41,8 @@ public class RbacController {
     public RbacController(AccountRepository accountRepository,
                           AccountBranchAssignmentRepository branchAssignmentRepository,
                           UserPreferenceRepository preferenceRepository,
-                          BranchRepository branchRepository, SessionRepository sessions, AuditService audit) {
+                          BranchRepository branchRepository, SessionRepository sessions, AuditService audit, com.gymvip.security.TenantScopeResolver tenants) {
+        this.tenants = tenants;
         this.accountRepository = accountRepository;
         this.branchAssignmentRepository = branchAssignmentRepository;
         this.preferenceRepository = preferenceRepository;
@@ -104,8 +106,12 @@ public class RbacController {
     public List<AccountBranchAssignmentEntity> getAccountBranches(@PathVariable UUID accountId, Authentication authentication) {
         Account actor = StaffAccessPolicy.actor(accountRepository, authentication.getName());
         Account target = accountRepository.findById(accountId).orElseThrow(StaffAccessPolicy::denied);
-        if (!StaffAccessPolicy.canSee(actor, target)) throw StaffAccessPolicy.denied();
-        return branchAssignmentRepository.findByAccountIdAndStatusIgnoreCase(accountId, "ACTIVO");
+        if (!StaffAccessPolicy.canSee(actor, target, tenants::staffOrganization)) throw StaffAccessPolicy.denied();
+        UUID company = tenants.staffOrganization(target);
+        return branchAssignmentRepository.findByAccountIdAndStatusIgnoreCase(accountId,"ACTIVO").stream()
+                .filter(assignment -> company.equals(assignment.getOrganizationId()))
+                .filter(assignment -> !StaffAccessPolicy.hasRole(actor,"GERENTE_SEDE") ||
+                        assignment.getBranchId().equals(actor.getPrimaryBranchId())).toList();
     }
 
     public record BranchAssignmentRequest(UUID branchId, String branchRole, boolean primary) {}
@@ -119,7 +125,7 @@ public class RbacController {
         accountRepository.lockStaffRoleChanges();
         Account actor = StaffAccessPolicy.actor(accountRepository, authentication.getName());
         Account target = accountRepository.findById(accountId).orElseThrow(StaffAccessPolicy::denied);
-        StaffAccessPolicy.requireTarget(actor, target, false);
+        StaffAccessPolicy.requireTarget(actor, target, false, tenants::staffOrganization);
         if (assignments == null || assignments.isEmpty() ||
                 assignments.stream().filter(Objects::nonNull).filter(BranchAssignmentRequest::primary).count() != 1) {
             throw new IllegalArgumentException("Selecciona una sede principal.");
@@ -135,7 +141,7 @@ public class RbacController {
             BranchEntity branch = branchRepository.findById(request.branchId()).orElseThrow(StaffAccessPolicy::denied);
             String code = PermissionCatalog.normalizeRole(request.branchRole());
             if (!"ACTIVO".equalsIgnoreCase(branch.getStatus()) ||
-                    !StaffAccessPolicy.organization(target).equals(branch.getOrganizationId()) ||
+                    !tenants.staffOrganization(target).equals(branch.getOrganizationId()) ||
                     !code.equals(PermissionCatalog.canonicalRole(code)) ||
                     !StaffAccessPolicy.canDelegate(actor, code) || !StaffAccessPolicy.hasRole(target, code)) {
                 throw StaffAccessPolicy.denied();
