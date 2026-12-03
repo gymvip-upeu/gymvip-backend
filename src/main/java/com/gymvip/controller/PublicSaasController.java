@@ -103,7 +103,7 @@ public class PublicSaasController {
                 .orElseThrow(() -> new ResourceNotFoundException("Código de seguimiento no encontrado.")));
     }
 
-    @GetMapping("/api/v1/legal/documents")
+    @GetMapping({"/api/v1/legal/documents","/api/v1/public/legal/documents"})
     public ResponseEntity<List<Map<String, Object>>> legalDocuments() {
         return ResponseEntity.ok(b2cRepository.listActiveLegalDocuments());
     }
@@ -130,12 +130,13 @@ public class PublicSaasController {
 
     public record CompanyActivationRequest(
             @NotBlank @jakarta.validation.constraints.Pattern(regexp = "[a-f0-9]{64}") String token,
-            @NotBlank @jakarta.validation.constraints.Size(max = 72) String password
+            @NotBlank @jakarta.validation.constraints.Size(max = 72) String password,
+            Boolean legalAccepted, @jakarta.validation.constraints.Size(max=30) String legalVersion
     ) {}
 
     @PostMapping("/api/v1/public/company-activation")
     public ResponseEntity<Void> activateCompanyAccount(@Valid @RequestBody CompanyActivationRequest request) {
-        invitations.activate(request.token(), request.password());
+        invitations.activate(request.token(), request.password(), Boolean.TRUE.equals(request.legalAccepted()), request.legalVersion());
         return ResponseEntity.noContent().build();
     }
 

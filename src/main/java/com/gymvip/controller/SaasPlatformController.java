@@ -26,12 +26,16 @@ public class SaasPlatformController {
     private final CompanyInvitationService invitations;
     private final com.gymvip.service.CompanyFiscalVerificationService fiscalVerification;
 
+    private final com.gymvip.service.CompanyOnboardingCommandService onboarding;
+
     public SaasPlatformController(SaasPlatformRepository repository, CompanyInvitationService invitations) {
-        this(repository,invitations,null);
+        this(repository,invitations,null,null);
     }
     @org.springframework.beans.factory.annotation.Autowired
     public SaasPlatformController(SaasPlatformRepository repository,CompanyInvitationService invitations,
-            com.gymvip.service.CompanyFiscalVerificationService fiscalVerification) {
+            com.gymvip.service.CompanyFiscalVerificationService fiscalVerification,
+            com.gymvip.service.CompanyOnboardingCommandService onboarding) {
+        this.onboarding = onboarding;
         this.repository = repository;
         this.invitations = invitations;
         this.fiscalVerification = fiscalVerification;
@@ -233,10 +237,21 @@ public class SaasPlatformController {
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Map<String, Object>> approveCompanyRequest(@PathVariable UUID id,
                                                                      @RequestParam(defaultValue = "true") boolean startTrial,
+                                                                     @Valid @RequestBody(required=false) com.gymvip.dto.CompanyOnboarding.Approval decision,
                                                                      Authentication auth) {
-        var approved = new java.util.LinkedHashMap<>(repository.approveAndProvisionCompanyRequest(id, auth.getName(), startTrial));
-        approved.put("emailStatus", invitations.send(id, auth.getName(), false));
-        return ResponseEntity.ok(approved);
+        if (decision != null) return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(onboarding.approve(auth.getName(), id, startTrial, decision).body());
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(onboarding.approveLegacy(auth.getName(), id, startTrial));
+    }
+
+    @PostMapping("/organizations")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<Map<String,Object>> createOrganization(@Valid @RequestBody com.gymvip.dto.CompanyOnboarding.Direct input,
+                                                                 Authentication auth) {
+        var result = onboarding.create(auth.getName(), input);
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .cacheControl(org.springframework.http.CacheControl.noStore()).body(result.body());
     }
 
     @PostMapping("/company-requests/{id}/invitation")

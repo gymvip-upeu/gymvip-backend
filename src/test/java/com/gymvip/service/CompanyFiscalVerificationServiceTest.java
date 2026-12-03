@@ -21,7 +21,7 @@ class CompanyFiscalVerificationServiceTest {
     final UUID id=UUID.randomUUID(),actorId=UUID.randomUUID();
     final JdbcTemplate jdbc=mock(JdbcTemplate.class);
     final TenantScopeResolver scope=mock(TenantScopeResolver.class);
-    final ApiPeruDevRucClient provider=mock(ApiPeruDevRucClient.class);
+    final CompanyRucLookupService provider=mock(CompanyRucLookupService.class);
     final AuditService audit=mock(AuditService.class);
     final CompanyFiscalVerificationService service=new CompanyFiscalVerificationService(jdbc,scope,provider,audit,Clock.fixed(NOW,ZoneOffset.UTC),new Transactions());
     CompanyFiscalVerificationServiceTest(){

@@ -106,7 +106,7 @@ public class ApiPeruDevRucClient {
                 return failure(ruc, "PROVIDER_INVALID_RESPONSE", false, "La respuesta fiscal no corresponde a la solicitud.");
             }
             return new Lookup(true, "FOUND", false, "Consulta fiscal registrada. Revisa representación y contacto antes de aprobar.",
-                    ruc, name, status, condition, data.path("direccion").asText(""), clock.instant());
+                    ruc, name, status, condition, data.path("direccion").asText(null), clock.instant());
         } catch (RestClientResponseException error) {
             return switch (error.getStatusCode().value()) {
                 case 400 -> failure(ruc, "INVALID_RUC", false, "El proveedor rechazó el RUC. Revisa sus datos.");
@@ -139,7 +139,7 @@ public class ApiPeruDevRucClient {
             case "FOUND" -> HttpStatus.OK;
             case "INVALID_RUC" -> HttpStatus.BAD_REQUEST;
             case "DOCUMENT_NOT_FOUND" -> HttpStatus.NOT_FOUND;
-            case "PROVIDER_QUOTA_EXCEEDED" -> HttpStatus.TOO_MANY_REQUESTS;
+            case "RATE_LIMITED", "PROVIDER_QUOTA_EXCEEDED" -> HttpStatus.TOO_MANY_REQUESTS;
             case "PROVIDER_INVALID_RESPONSE" -> HttpStatus.BAD_GATEWAY;
             default -> HttpStatus.SERVICE_UNAVAILABLE;
         };
