@@ -3,6 +3,7 @@ package com.gymvip.repository;
 import com.gymvip.dto.DataExportDtos.Member;
 import com.gymvip.dto.DataExportDtos.Staff;
 import com.gymvip.dto.DataExportDtos.Inventory;
+import com.gymvip.dto.DataExportDtos.Asset;
 import com.gymvip.model.DataImportPolicy.Scope;
 import com.gymvip.security.PermissionCatalog;
 import com.gymvip.security.TenantScopeResolver;
@@ -37,6 +38,13 @@ public class DataExportRepository {
             FROM supplements s JOIN branches b ON b.id=COALESCE(s.branch_id,CAST(? AS uuid))
             JOIN organizations o ON o.id=b.organization_id
             WHERE o.status='ACTIVO' AND b.status='ACTIVO'
+              AND (CAST(? AS uuid) IS NULL OR o.id=?) AND (CAST(? AS uuid) IS NULL OR b.id=?)
+            """;
+    private static final String ASSETS_FROM="""
+            FROM gym_equipment_assets a JOIN branches b ON b.id=a.branch_id
+            JOIN organizations o ON o.id=b.organization_id
+            WHERE o.status='ACTIVO' AND b.status='ACTIVO'
+              AND (a.organization_id IS NULL OR a.organization_id=o.id)
               AND (CAST(? AS uuid) IS NULL OR o.id=?) AND (CAST(? AS uuid) IS NULL OR b.id=?)
             """;
     public DataExportRepository(JdbcTemplate jdbc) { this.jdbc=jdbc; }
@@ -79,5 +87,17 @@ public class DataExportRepository {
                 (rs,n)->new Inventory(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getInt(5),
                         rs.getInt(6),rs.getBigDecimal(7),rs.getString(8),rs.getString(9),rs.getString(10),rs.getString(11)),
                 TenantScopeResolver.DEFAULT_BRANCH_ID,scope.organizationId(),scope.organizationId(),scope.branchId(),scope.branchId(),limit,offset);
+    }
+    public long countAssets(Scope scope) {
+        return jdbc.queryForObject("SELECT count(*) "+ASSETS_FROM,Long.class,
+                scope.organizationId(),scope.organizationId(),scope.branchId(),scope.branchId());
+    }
+    public List<Asset> assets(Scope scope,int limit,int offset) {
+        return jdbc.query("""
+                SELECT a.asset_code,a.name,a.category,a.brand,a.operational_status,o.code,o.name,b.code,b.name
+                """+ASSETS_FROM+" ORDER BY o.id,b.id,a.asset_code,a.id LIMIT ? OFFSET ?",
+                (rs,n)->new Asset(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),
+                        rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getString(9)),
+                scope.organizationId(),scope.organizationId(),scope.branchId(),scope.branchId(),limit,offset);
     }
 }

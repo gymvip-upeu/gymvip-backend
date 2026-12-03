@@ -39,17 +39,17 @@ class DataExportDomainsTest {
     Object export(String domain,String scope,UUID org,UUID branch,int page,int size){
         return ReflectionTestUtils.invokeMethod(service,domain,email,scope,org,branch,page,size);
     }
-    @Test void bothDomainsSupportAuthorizedCorporateAliasesAndAssignedBranchManager(){
+    @Test void domainsSupportAuthorizedCorporateAliasesAndAssignedBranchManager(){
         for(String role:List.of("ADMIN_EMPRESA","ADMIN","GERENTE_GENERAL","GERENTE","GERENTE_SEDE")){
             actor(role);String scope=role.equals("GERENTE_SEDE")?"SEDE":"EMPRESA";
-            for(String domain:List.of("staff","inventory")){
+            for(String domain:List.of("staff","inventory","assets")){
                 Object page=assertDoesNotThrow(()->export(domain,scope,company,scope.equals("SEDE")?site:null,0,100));
                 assertEquals(scope,new ObjectMapper().valueToTree(page).get("scope").asText());
             }
         }
     }
-    @Test void neitherDomainCanBroadenTheManagersScopeOrGiveExcludedRolesAnExport(){
-        for(String domain:List.of("staff","inventory")){
+    @Test void noDomainCanBroadenTheManagersScopeOrGiveExcludedRolesAnExport(){
+        for(String domain:List.of("staff","inventory","assets")){
             actor("GERENTE_SEDE");
             assertThrows(AccessDeniedException.class,()->export(domain,"SEDE",company,UUID.randomUUID(),0,100));
             assertThrows(AccessDeniedException.class,()->export(domain,"EMPRESA",company,null,0,100));
@@ -60,9 +60,9 @@ class DataExportDomainsTest {
         }
         verifyNoInteractions(repository,audit);
     }
-    @Test void bothDomainsCapNavigationAndAuditEveryReturnedPage(){
+    @Test void domainsCapNavigationAndAuditEveryReturnedPage(){
         actor("ADMIN_EMPRESA");
-        for(String domain:List.of("staff","inventory")){
+        for(String domain:List.of("staff","inventory","assets")){
             Object result=assertDoesNotThrow(()->export(domain,"EMPRESA",company,null,49,200));
             var page=new ObjectMapper().valueToTree(result);
             assertEquals(50,page.get("totalPages").asInt());assertTrue(page.get("capped").asBoolean());
@@ -70,14 +70,16 @@ class DataExportDomainsTest {
             assertThrows(IllegalArgumentException.class,()->export(domain,"EMPRESA",company,null,50,200));
         }
         verify(audit).recordEvent(eq(email),eq("EXPORT_STAFF_PAGE"),eq("DataExport"),isNull(),anyString());
+        verify(audit).recordEvent(eq(email),eq("EXPORT_ASSETS_PAGE"),eq("DataExport"),isNull(),anyString());
         verify(audit).recordEvent(eq(email),eq("EXPORT_INVENTORY_PAGE"),eq("DataExport"),isNull(),anyString());
-        assertTrue(mockingDetails(repository).getInvocations().stream().filter(i->i.getMethod().getName().equals("staff")||i.getMethod().getName().equals("inventory"))
+        assertTrue(mockingDetails(repository).getInvocations().stream().filter(i->Set.of("staff","inventory","assets").contains(i.getMethod().getName()))
                 .allMatch(i->i.getArgument(0).equals(new DataImportPolicy.Scope(false,true,company,null))&&i.getArgument(1).equals(200)&&i.getArgument(2).equals(9800)));
     }
-    @Test void unavailableAuditPreventsDeliveringEitherDataset(){
+    @Test void unavailableAuditPreventsDeliveringAnyDataset(){
         actor("ADMIN_EMPRESA");doThrow(new IllegalStateException("Audit unavailable")).when(audit).recordEvent(anyString(),anyString(),anyString(),isNull(),anyString());
-        for(String domain:List.of("staff","inventory"))assertThrows(IllegalStateException.class,()->export(domain,"EMPRESA",company,null,0,100));
+        for(String domain:List.of("staff","inventory","assets"))assertThrows(IllegalStateException.class,()->export(domain,"EMPRESA",company,null,0,100));
         verify(audit).recordEvent(eq(email),eq("EXPORT_STAFF_PAGE"),eq("DataExport"),isNull(),anyString());
+        verify(audit).recordEvent(eq(email),eq("EXPORT_ASSETS_PAGE"),eq("DataExport"),isNull(),anyString());
         verify(audit).recordEvent(eq(email),eq("EXPORT_INVENTORY_PAGE"),eq("DataExport"),isNull(),anyString());
     }
     @Test void mixedCorporateAndBranchManagerRoleCannotBroadenStaffBeyondItsPrimaryBranch(){

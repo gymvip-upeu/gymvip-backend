@@ -15,6 +15,8 @@ public final class DataExportDtos {
     public record Inventory(String name,String brand,String category,String presentation,int stockAvailable,
                             int minStockThreshold,BigDecimal pricePen,String organizationCode,String organizationName,
                             String branchCode,String branchName) {}
+    public record Asset(String assetCode,String name,String category,String brand,String operationalStatus,
+                        String organizationCode,String organizationName,String branchCode,String branchName) {}
     public record Page<T>(String scope,int page,int size,long totalElements,int totalPages,
                           boolean hasNext,boolean capped,List<T> items) {}
 }

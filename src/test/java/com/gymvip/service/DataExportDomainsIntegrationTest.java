@@ -29,9 +29,10 @@ class DataExportDomainsIntegrationTest {
         UUID org=company(),site=branch(org),sibling=branch(org),other=company(),foreign=branch(other);
         account(org,site,"ENTRENADOR","Local");account(org,sibling,"ENTRENADOR","Sibling");account(other,foreign,"ENTRENADOR","Foreign");
         product(site,"Local product",9);product(sibling,"Sibling product",4);product(foreign,"Foreign product",17);
+        asset(org,site,"Local");asset(org,sibling,"Sibling");asset(other,foreign,"Foreign");
         for(String role:List.of("ADMIN_EMPRESA","ADMIN","GERENTE_GENERAL","GERENTE","GERENTE_SEDE")) {
             String actor=account(org,site,role,"Operator");String scope=role.equals("GERENTE_SEDE")?"SEDE":"EMPRESA";
-            for(String domain:List.of("staff","inventory")) {
+            for(String domain:List.of("staff","inventory","assets")) {
                 JsonNode page=read(domain,actor,role,scope,org,scope.equals("SEDE")?site:null);
                 assertFalse(page.get("items").isEmpty());
                 for(JsonNode row:page.get("items")) {
@@ -65,6 +66,36 @@ class DataExportDomainsIntegrationTest {
         assertEquals(2,read("staff",actor,"ADMIN_EMPRESA","SEDE",org,site).get("totalElements").asInt());
         entities.flush();assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE actor_email=? AND action='EXPORT_STAFF_PAGE'",Integer.class,actor));
     }
+    @Test void assetPagesExcludeUnscopedMismatchedAndInactiveSitesAndMinimizeColumns() throws Exception {
+        UUID org=company(),site=branch(org),other=company(),foreign=branch(other),inactive=branch(org);
+        String actor=account(org,site,"ADMIN_EMPRESA","Operator");
+        asset(org,site,"First");asset(null,site,"Legacy");asset(other,site,"Mismatch");
+        asset(null,null,"Unknown");asset(org,null,"No site");asset(other,foreign,"Foreign");
+        asset(org,inactive,"Inactive site");
+        jdbc.update("UPDATE branches SET status='INACTIVO' WHERE id=?",inactive);
+        Set<String> names=new HashSet<>();
+        for(int pageNumber=0;pageNumber<2;pageNumber++) {
+            var response=mvc.perform(request("assets",actor,"ADMIN_EMPRESA","EMPRESA",org,null)
+                    .param("page",Integer.toString(pageNumber)).param("size","1"))
+                    .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+                    .andExpect(jsonPath("$.totalElements").value(2)).andExpect(jsonPath("$.hasNext").value(pageNumber==0))
+                    .andReturn().getResponse();
+            var item=json.readTree(response.getContentAsByteArray()).path("items").get(0);
+            assertEquals(Set.of("assetCode","name","category","brand","operationalStatus","organizationCode",
+                    "organizationName","branchCode","branchName"),fields(item));
+            names.add(item.get("name").asText());
+        }
+        assertEquals(Set.of("First","Legacy"),names);
+        entities.flush();
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE actor_email=? AND action='EXPORT_ASSETS_PAGE'",Integer.class,actor));
+    }
+    private void asset(UUID company,UUID branch,String name) {
+        UUID id=UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO gym_equipment_assets(id,organization_id,branch_id,asset_code,name,category,brand,serial_number,notes)
+                VALUES(?,?,?,?,?,'EQUIPO','Marca QA','SERIE QA','Nota interna QA')
+                """,id,company,branch,"EQ-"+id,name);
+    }
     @Test void inventoryExportsCanonicalAvailabilityAndOnlyAllowedColumns()throws Exception {
         UUID org=company(),site=branch(org);String actor=account(org,site,"GERENTE_SEDE","Operator");
         product(site,"Synthetic product",9);
@@ -78,7 +109,7 @@ class DataExportDomainsIntegrationTest {
     }
     @Test void domainAuthorityIsRequiredAndReadPermissionAloneDoesNotGrantExportRole()throws Exception {
         UUID org=company(),site=branch(org);String manager=account(org,site,"GERENTE_SEDE","Operator");
-        for(String domain:List.of("staff","inventory")) {
+        for(String domain:List.of("staff","inventory","assets")) {
             mvc.perform(get("/api/v1/data-export/"+domain).with(user(manager).roles("GERENTE_SEDE"))
                     .param("scope","SEDE").param("organizationId",org.toString()).param("branchId",site.toString())).andExpect(status().isForbidden());
             for(String role:List.of("RECEPCION","RECURSOS_HUMANOS","INVENTARIO","AUDITOR_EMPRESA","SOPORTE_PLATAFORMA","CLIENTE")) {
@@ -90,8 +121,9 @@ class DataExportDomainsIntegrationTest {
     @Test void platformCanSelectGlobalOrForeignCompanyAndLegacyManagerRetainsRealBranchOnly()throws Exception {
         UUID org=company(),site=branch(org),other=company(),foreign=branch(other);
         account(other,foreign,"ENTRENADOR","Foreign");product(foreign,"Foreign product",3);
+        asset(other,foreign,"Foreign");
         String platform=account(org,site,"SUPER_ADMIN","Platform");String legacy=account(null,site,"GERENTE_SEDE","Legacy");
-        for(String domain:List.of("staff","inventory")) {
+        for(String domain:List.of("staff","inventory","assets")) {
             assertTrue(read(domain,platform,"SUPER_ADMIN","GLOBAL_MULTIEMPRESA",null,null).get("totalElements").asLong()>0);
             assertEquals(1,read(domain,platform,"SUPER_ADMIN","EMPRESA",other,null).get("totalElements").asInt());
             read(domain,legacy,"GERENTE_SEDE","SEDE",null,null);
