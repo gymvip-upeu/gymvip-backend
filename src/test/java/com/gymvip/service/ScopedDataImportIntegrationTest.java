@@ -375,6 +375,8 @@ class ScopedDataImportIntegrationTest {
               .with(apiUser(actor,"SUPER_ADMIN")).contentType("application/json").content(input))
               .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WAITING_ACTIVATION"));
   }
+  // MockMvc shares the test transaction. Flush the JPA audit insert before checking it through JDBC.
+  entities.flush();
   assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE action='LINK_IMPORT_COMPANY' AND entity_id=?",
           Integer.class,batch.toString()));
   assertEquals(caseId,jdbc.queryForObject("SELECT company_request_id FROM data_import_company_staging WHERE batch_id=?",
