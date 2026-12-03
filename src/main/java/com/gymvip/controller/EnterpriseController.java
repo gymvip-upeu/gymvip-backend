@@ -1,6 +1,7 @@
 package com.gymvip.controller;
 
 import com.gymvip.entity.BranchEntity;
+import com.gymvip.service.EnterpriseResourceCode;
 import com.gymvip.repository.BranchRepository;
 import com.gymvip.entity.OrganizationEntity;
 import com.gymvip.repository.OrganizationRepository;
@@ -102,7 +103,7 @@ public class EnterpriseController {
 
     public record CreateBranchRequest(
             UUID organizationId,
-            @NotBlank String code,
+            String code,
             @NotBlank String name,
             @NotBlank String city,
             @NotBlank String district,
@@ -118,12 +119,12 @@ public class EnterpriseController {
     @Transactional
     public ResponseEntity<BranchEntity> createBranch(@Valid @RequestBody CreateBranchRequest request, Authentication auth) {
         var actor = scope.resolveActor(auth);
-        UUID orgId = scope.effectiveOrganizationId(actor, request.organizationId());
+        UUID orgId = scope.operationalScopeForActor(actor,request.organizationId(),null).organizationId();
         if (!organizationRepository.existsById(orgId)) throw new ResourceNotFoundException("Empresa no encontrada.");
         BranchEntity branch = new BranchEntity();
         branch.setId(UUID.randomUUID());
         branch.setOrganizationId(orgId);
-        branch.setCode(request.code().trim().toLowerCase(Locale.ROOT));
+        branch.setCode(EnterpriseResourceCode.BRANCH.resolve(request.code(),branch.getId()));
         branch.setName(request.name().trim());
         branch.setCity(request.city().trim());
         branch.setDistrict(request.district().trim());
@@ -134,7 +135,7 @@ public class EnterpriseController {
         branch.setCapacity(request.capacity() != null && request.capacity() > 0 ? request.capacity() : 100);
         branch.setPublished(false);
         branch.setStatus("ACTIVO");
-        return ResponseEntity.status(HttpStatus.CREATED).body(branchRepository.save(branch));
+        return ResponseEntity.status(HttpStatus.CREATED).body(branchRepository.saveAndFlush(branch));
     }
 
     public record BranchPublicationRequest(boolean published) {}

@@ -1,5 +1,7 @@
 package com.gymvip.controller;
 
+import com.gymvip.service.EnterpriseResourceCode;
+
 import com.gymvip.entity.Account;
 import com.gymvip.service.SupplementStockService;
 import com.gymvip.dto.SupplementStockDtos.StockMovementRequest;
@@ -216,18 +218,19 @@ public class EnterpriseOperationsController {
         Account actor = scope.resolveActor(auth);
         UUID branchId = operationalBranch(actor, req.branchId());
         UUID orgId = organizationForBranch(actor, branchId);
-        if (req.assetCode() == null || req.assetCode().isBlank() || req.name() == null || req.name().isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Código patrimonial y nombre de equipo son obligatorios."));
+        if (req.name() == null || req.name().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Indica el nombre del equipo."));
         }
         UUID id = UUID.randomUUID();
+        String code = EnterpriseResourceCode.ASSET.resolve(req.assetCode(),id);
         Date nextMaint = (req.nextMaintenanceDate() != null && !req.nextMaintenanceDate().isBlank()) ? Date.valueOf(req.nextMaintenanceDate()) : null;
         jdbc.update(
                 "INSERT INTO gym_equipment_assets(id, organization_id, branch_id, asset_code, name, category, brand, serial_number, zone_location, next_maintenance_date, notes) " +
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                id, orgId, branchId, req.assetCode().trim().toUpperCase(Locale.ROOT), req.name().trim(),
+                id, orgId, branchId, code, req.name().trim(),
                 req.category() != null ? req.category().trim() : "MUSCULACIÓN", req.brand(), req.serialNumber(), req.zoneLocation(), nextMaint, req.notes()
         );
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id, "assetCode", req.assetCode().trim().toUpperCase(Locale.ROOT)));
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id, "assetCode", code));
     }
 
     @PatchMapping("/assets/{id}/status")

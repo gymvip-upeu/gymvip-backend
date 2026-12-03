@@ -135,6 +135,61 @@ class StaffCompanyContextIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test void optionalBranchAndAssetCodesAreStableAndManualDuplicatesDoNotOverwrite() throws Exception {
+        var branch=new LinkedHashMap<String,Object>();
+        branch.put("organizationId",company);
+        branch.put("name","Sede de prueba");
+        branch.put("city","Lima"); branch.put("district","Lima"); branch.put("address","Dirección de prueba");
+        var created=mvc.perform(post("/api/v1/enterprise/branches").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(branch)))
+                .andExpect(status().isCreated()).andReturn();
+        var record=json.readTree(created.getResponse().getContentAsByteArray());
+        UUID branchId=UUID.fromString(record.path("id").asText());
+        assertEquals("sede-"+branchId.toString().replace("-",""),record.path("code").asText());
+        assertEquals(record.path("code").asText(),jdbc.queryForObject("SELECT code FROM branches WHERE id=?",String.class,branchId));
+        branch.put("organizationId",other);
+        mvc.perform(post("/api/v1/enterprise/branches").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(branch))).andExpect(status().isForbidden());
+
+        var asset=new LinkedHashMap<String,Object>();
+        asset.put("branchId",first); asset.put("name","Máquina de prueba");
+        var added=mvc.perform(post("/api/v1/enterprise/ops/assets").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(asset)))
+                .andExpect(status().isCreated()).andReturn();
+        var equipment=json.readTree(added.getResponse().getContentAsByteArray());
+        assertEquals("ACT-"+equipment.path("id").asText().replace("-","").toUpperCase(Locale.ROOT),equipment.path("assetCode").asText());
+        asset.put("assetCode"," ext-"+UUID.randomUUID()+" ");
+        String external=asset.get("assetCode").toString().trim().toUpperCase(Locale.ROOT);
+        mvc.perform(post("/api/v1/enterprise/ops/assets").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(asset)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.assetCode").value(external));
+        asset.put("branchId",foreign);
+        mvc.perform(post("/api/v1/enterprise/ops/assets").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(asset))).andExpect(status().isForbidden());
+        // Constraint failures invalidate a PostgreSQL transaction. Exercise the collision last.
+        asset.put("branchId",first);
+        mvc.perform(post("/api/v1/enterprise/ops/assets").with(authenticated(administrator,"ADMIN_EMPRESA"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(asset))).andExpect(status().isConflict());
+    }
+
+    @Test void externalBranchCodeIsScopedToItsCompanyAndConflictsAreReported() throws Exception {
+        var input = new LinkedHashMap<String,Object>();
+        String code = "EXTERNA-" + UUID.randomUUID();
+        input.put("code",code);
+        input.put("name","Sede externa");
+        input.put("city","Lima"); input.put("district","Lima"); input.put("address","Dirección de prueba");
+        for (UUID organization : List.of(company,other)) {
+            input.put("organizationId",organization);
+            mvc.perform(post("/api/v1/enterprise/branches").with(authenticated(platform,"SUPER_ADMIN"))
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(input)))
+                    .andExpect(status().isCreated()).andExpect(jsonPath("$.code").value(code.toLowerCase(Locale.ROOT)));
+        }
+        entities.flush();
+        mvc.perform(post("/api/v1/enterprise/branches").with(authenticated(platform,"SUPER_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(input)))
+                .andExpect(status().isConflict());
+    }
+
     @Test void personnelAuditFollowsSelectedCompany() throws Exception {
         String response=mvc.perform(post("/api/v1/accounts").with(authenticated(platform,"SUPER_ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(UUID.randomUUID()+"@example.test","ENTRENADOR",other,foreign)))
