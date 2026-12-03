@@ -42,6 +42,7 @@ public class DataImportServiceImpl implements DataImportService {
     private final AccountRepository accounts;
     private final ClientService clients;
     private final PlanService plans;
+    private final SupplementStockService stock;
     private final AuditService audit;
     private final DataImportFailureAudit failures;
     private final PasswordEncoder passwords;
@@ -65,18 +66,20 @@ public class DataImportServiceImpl implements DataImportService {
             ClientService clients, PlanService plans, AuditService audit, DataImportFailureAudit failures,
             PasswordEncoder passwords, ObjectMapper mapper, Clock clock, EntityManager entityManager,
             PlatformTransactionManager transactionManager) {
-        this(jdbc,templates,accounts,clients,plans,audit,failures,passwords,mapper,clock,entityManager,transactionManager,null);
+        this(jdbc,templates,accounts,clients,plans,audit,failures,passwords,mapper,clock,entityManager,transactionManager,null,
+                new SupplementStockService(org.springframework.jdbc.core.simple.JdbcClient.create(jdbc),audit,clock));
     }
     @org.springframework.beans.factory.annotation.Autowired
     public DataImportServiceImpl(JdbcTemplate jdbc,DataImportTemplateService templates,AccountRepository accounts,
             ClientService clients,PlanService plans,AuditService audit,DataImportFailureAudit failures,
             PasswordEncoder passwords,ObjectMapper mapper,Clock clock,EntityManager entityManager,
-            PlatformTransactionManager transactionManager,com.gymvip.security.TenantScopeResolver tenants) {
+            PlatformTransactionManager transactionManager,com.gymvip.security.TenantScopeResolver tenants,SupplementStockService stock) {
         this.jdbc = jdbc;
         this.templates = templates;
         this.accounts = accounts;
         this.clients = clients;
         this.plans = plans;
+        this.stock = stock;
         this.audit = audit;
         this.failures = failures;
         this.passwords = passwords;
@@ -113,7 +116,7 @@ public class DataImportServiceImpl implements DataImportService {
 
     @Override
     @Transactional(readOnly = true)
-    public byte[] getTemplate(String type, String email, UUID org, UUID branch, String requestedScope) {
+    public byte[] getTemplate(String type, String email, UUID org, UUID branch, String requestedScope, DataImportPolicy.Dataset dataset) {
         var access = authorize(email, org, branch, requestedScope, true);
         DataImportTemplateService.TemplateVariant variant;
         try {
@@ -123,7 +126,9 @@ public class DataImportServiceImpl implements DataImportService {
         }
         List<String> roles = StaffAccessPolicy.delegable(access.actor()).stream().map(role -> role.code())
                 .filter(role -> DataImportPolicy.canImportRole(access.actor(), role)).sorted().toList();
-        return templates.generateWorkbook(variant, access.scope(), catalog(access.scope()), roles);
+        boolean inventoryAllowed=DataImportPolicy.inventoryAllowed(access.actor());
+        if (dataset==DataImportPolicy.Dataset.INVENTARIO && !inventoryAllowed) throw DataImportPolicy.denied();
+        return templates.generateWorkbook(variant, access.scope(), catalog(access.scope()), roles,dataset,inventoryAllowed);
     }
 
     private List<Map<String, Object>> catalog(Scope scope) {
@@ -281,7 +286,8 @@ public class DataImportServiceImpl implements DataImportService {
     }
 
     private static String fingerprint(RowPlan row) {
-        return row.key() + ":" + row.state() + ":" + row.organization() + ":" + row.branch();
+        return row.key() + ":" + row.state() + ":" + row.organization() + ":" + row.branch()
+                + (row.supplement()==null ? "" : ":" + row.supplement());
     }
 
     @Override
@@ -391,6 +397,7 @@ public class DataImportServiceImpl implements DataImportService {
                     if (row.sheet().equals("PERSONAL") && !DataImportPolicy.canImportRole(current.actor(), row.data().get("rol"))) {
                         throw DataImportPolicy.denied();
                     }
+                    if (row.sheet().equals("INVENTARIO") && !DataImportPolicy.inventoryAllowed(current.actor())) throw DataImportPolicy.denied();
                     apply(row, current.actor().getEmail());
                     outcomes.put(row.key(), Outcome.CREATED);
                 }
@@ -454,6 +461,7 @@ public class DataImportServiceImpl implements DataImportService {
                     VALUES (?,?,?,?,?,?,?,?,?,false,'ACTIVO')
                     """, branch, org, d.get("sede_codigo"), d.get("nombre"), d.get("ciudad"), d.get("distrito"), d.get("direccion"),
                     nullable(d.get("telefono")), Integer.parseInt(d.get("capacidad")));
+            case "INVENTARIO" -> stock.recordOpening(branch,row.supplement(),Integer.parseInt(d.get("cantidad_inicial")),email);
             case "PERSONAL" -> createStaff(d, org, branch);
             case "MIEMBROS" -> clients.registerClient(new RegisterClientRequest(d.get("nombres"), d.get("apellidos"),
                     LocalDate.parse(d.get("fecha_nacimiento")), d.get("pais"), d.get("tipo_documento"), d.get("numero_documento"),

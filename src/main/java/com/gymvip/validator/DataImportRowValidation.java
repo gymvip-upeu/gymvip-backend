@@ -10,8 +10,9 @@ public final class DataImportRowValidation {
     private DataImportRowValidation() {}
     public static void validate(String sheet,Map<String,String> data,LocalDate today,LocalDateTime now,ObjectMapper mapper) {
         code(data,"empresa_codigo");
-        if(Set.of("SEDES","PERSONAL","MIEMBROS","CLASES").contains(sheet))code(data,"sede_codigo");
+        if(Set.of("SEDES","PERSONAL","MIEMBROS","CLASES","INVENTARIO").contains(sheet))code(data,"sede_codigo");
         switch(sheet) {
+            case "INVENTARIO"->{text(data,"codigo_barras",64,true);integer(data,"cantidad_inicial",1,100000);}
             case "EMPRESAS"->{text(data,"nombre",150,true);text(data,"ruc",30,true);if(!data.get("ruc").matches("[0-9]{11}"))fail("El RUC debe contener 11 dígitos.");email(data,"correo_contacto",true);}
             case "SEDES"->{text(data,"nombre",150,true);text(data,"ciudad",100,true);text(data,"distrito",100,true);text(data,"direccion",250,true);phone(data);integer(data,"capacidad",1,10000);}
             case "PERSONAL"->{text(data,"nombres",120,true);text(data,"apellidos",120,true);email(data,"correo",true);phone(data);data.put("rol",data.get("rol").toUpperCase(Locale.ROOT));text(data,"rol",50,true);}

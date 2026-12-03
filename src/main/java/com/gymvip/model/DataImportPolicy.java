@@ -8,6 +8,10 @@ import java.util.*;
 /** Every row is authorized independently; a spreadsheet never supplies actor privileges. */
 public final class DataImportPolicy {
     private DataImportPolicy() {}
+    public enum Dataset { COMPLETO, PERSONAL, INVENTARIO }
+    public static boolean inventoryAllowed(Account actor) {
+        return com.gymvip.security.PermissionCatalog.hasPermission(actor.getRoles(), "inventory.adjust");
+    }
     public enum Kind { GLOBAL_MULTIEMPRESA, EMPRESA, SEDE }
     public record Scope(boolean platform, boolean companyWide, UUID organizationId, UUID branchId) {
         public Kind kind() {

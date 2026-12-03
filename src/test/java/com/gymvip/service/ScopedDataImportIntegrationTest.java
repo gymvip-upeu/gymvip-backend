@@ -281,6 +281,60 @@ class ScopedDataImportIntegrationTest {
      .andExpect(status().isForbidden());
   assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM clients c JOIN documents d ON d.client_id=c.id WHERE d.document_number=? AND c.branch_id=?",Integer.class,document,site));
  }
+ @Test void inventoryOpeningUsesOnlyTheSelectedBranchAndReplaysWithoutAddingStock() throws Exception {
+  UUID org=company(),site=branch(org),sibling=branch(org);
+  String actor=account(org,site,"GERENTE_SEDE"),barcode="0000123";
+  UUID product=stockProduct(site,barcode),otherProduct=stockProduct(sibling,barcode);
+  String route="/api/v1/data-import/templates/empty";
+  var auth=apiUser(actor,"GERENTE_SEDE");
+  byte[] template=mvc.perform(get(route).with(auth).param("dataset","INVENTARIO").param("scope","SEDE"))
+      .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+  byte[] bytes;
+  try(var wb=WorkbookFactory.create(new ByteArrayInputStream(template));var out=new ByteArrayOutputStream()){
+   assertNull(wb.getSheet("PERSONAL"));assertNotNull(wb.getSheet("INVENTARIO"));
+   row(wb,"INVENTARIO",org.toString(),site.toString(),barcode,"15");
+   wb.write(out);bytes=out.toByteArray();
+  }
+  var file=new MockMultipartFile("file","inventario.xlsx","application/octet-stream",bytes);
+  var preview=imports.previewImport(file,actor,org,site,null,"SEDE");
+  assertTrue(preview.readyForImport());
+  for(int replay=0;replay<2;replay++) {
+   var result=imports.confirmImport(file,actor,org,site,"CREATE_ONLY",null,preview.previewHash(),false,"SEDE");
+   assertEquals("SUCCESS",result.status());assertEquals(1,result.totalInserted());
+  }
+  assertEquals(15,jdbc.queryForObject("SELECT stock FROM supplements WHERE id=?",Integer.class,product));
+  assertEquals(0,jdbc.queryForObject("SELECT stock FROM supplements WHERE id=?",Integer.class,otherProduct));
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM supplement_stock_movements WHERE supplement_id=? AND actor=?",Integer.class,product,actor));
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_movements WHERE supplement_id=? AND branch_id=? AND movement_type='INICIAL'",Integer.class,product,site));
+  // A separate batch cannot initialize an exhausted product with a prior movement.
+  jdbc.update("UPDATE supplements SET stock=0 WHERE id=?",product);
+  String secondActor=account(org,site,"ADMIN_EMPRESA");
+  var reviewed=imports.previewImport(file,secondActor,org,site,null,"SEDE");
+  assertEquals(1,reviewed.sheetSummaries().stream().filter(sheet->sheet.sheetName().equals("INVENTARIO")).findFirst().orElseThrow().existingRows());
+  var skipped=imports.confirmImport(file,secondActor,org,site,"CREATE_ONLY",null,reviewed.previewHash(),false,"SEDE");
+  assertEquals(0,skipped.totalInserted());assertEquals(1,skipped.totalSkipped());
+  assertEquals(0,jdbc.queryForObject("SELECT stock FROM supplements WHERE id=?",Integer.class,product));
+
+  try(var wb=WorkbookFactory.create(new ByteArrayInputStream(template));var out=new ByteArrayOutputStream()){
+   row(wb,"INVENTARIO",org.toString(),sibling.toString(),barcode,"3");wb.write(out);
+   var foreign=new MockMultipartFile("file","otra-sede.xlsx","application/octet-stream",out.toByteArray());
+   assertFalse(imports.previewImport(foreign,actor,org,site,null,"SEDE").readyForImport());
+  }
+  stockProduct(site,barcode);
+  var ambiguous=imports.previewImport(file,account(org,site,"ADMIN_EMPRESA"),org,site,null,"SEDE");
+  assertFalse(ambiguous.readyForImport());assertEquals(1,ambiguous.invalidRecords());
+ }
+
+ private UUID stockProduct(UUID site,String barcode) {
+  UUID id=UUID.randomUUID();
+  jdbc.update("""
+    INSERT INTO supplements(id,branch_id,barcode,name,brand,category,presentation,net_content,description,
+                           price_pen,availability,created_at_utc,updated_at_utc)
+    VALUES(?,?,?,?,'Marca QA','OTROS','Unidad','1','Prueba',1,'AGOTADO',NOW(),NOW())
+    """,id,site,barcode,id.toString());
+  return id;
+ }
+
  @Test void importsACompanyWorkspaceWithoutInventingConsentOrPublication() throws Exception {
   UUID org=company(),other=company(),branch=branch(org);String code=org.toString(),branchCode=branch.toString();
   String actor=account(org,branch,"ADMIN_EMPRESA"),trainer=account(org,branch,"ENTRENADOR");

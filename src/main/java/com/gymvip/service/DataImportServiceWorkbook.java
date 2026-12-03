@@ -43,7 +43,10 @@ final class DataImportServiceWorkbook {
             var text=workbook.createCellStyle();text.setDataFormat(workbook.createDataFormat().getFormat("@"));
             var help=workbook.createSheet("00_INSTRUCCIONES");
             help.createRow(0).createCell(0).setCellValue("Archivo corregido; no acredita aprobación ni activación. Para reanudar un lote previo usa el archivo original y las decisiones del historial.");
+            var includedSheets=new HashSet<String>();
+            for(var row:rows) includedSheets.add(row.sheet());
             for(var definition:DataImportTemplateService.COLUMNS.entrySet()) {
+                if (!includedSheets.contains(definition.getKey())) continue;
                 var sheet=workbook.createSheet(definition.getKey());
                 var header=sheet.createRow(0);
                 for(int i=0;i<definition.getValue().size();i++) { header.createCell(i).setCellValue(definition.getValue().get(i));sheet.setDefaultColumnStyle(i,text); }
@@ -144,7 +147,12 @@ final class DataImportServiceWorkbook {
                 var data = new LinkedHashMap<String, String>();
                 var errors = new ArrayList<String>();
                 for (int column = 0; column < columns.size(); column++) {
-                    String value = text(row.getCell(column), formatter);
+                    Cell cell = row.getCell(column);
+                    if (name.equals("INVENTARIO") && columns.get(column).equals("codigo_barras")
+                            && cell!=null && cell.getCellType()==CellType.NUMERIC) {
+                        errors.add("codigo_barras: escribe el código como texto para conservar todos sus dígitos.");
+                    }
+                    String value = text(cell, formatter);
                     if (value.length() > 15000) errors.add("Una celda supera el tamaño permitido.");
                     data.put(columns.get(column), value);
                 }
