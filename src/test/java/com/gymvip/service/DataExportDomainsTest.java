@@ -80,4 +80,16 @@ class DataExportDomainsTest {
         verify(audit).recordEvent(eq(email),eq("EXPORT_STAFF_PAGE"),eq("DataExport"),isNull(),anyString());
         verify(audit).recordEvent(eq(email),eq("EXPORT_INVENTORY_PAGE"),eq("DataExport"),isNull(),anyString());
     }
+    @Test void mixedCorporateAndBranchManagerRoleCannotBroadenStaffBeyondItsPrimaryBranch(){
+        for(String corporate:List.of("ADMIN_EMPRESA","ADMIN","GERENTE_GENERAL","GERENTE")){
+            actor(corporate);
+            accounts.findByEmailIgnoreCase(email).orElseThrow().setRoles(Set.of(corporate,"GERENTE_SEDE"));
+            assertThrows(AccessDeniedException.class,()->service.staff(email,"EMPRESA",company,null,0,100));
+            assertThrows(AccessDeniedException.class,()->service.staff(email,"SEDE",company,UUID.randomUUID(),0,100));
+            assertDoesNotThrow(()->service.staff(email,"SEDE",company,null,0,100));
+            assertDoesNotThrow(()->service.inventory(email,"EMPRESA",company,null,0,100));
+        }
+        verify(repository,times(4)).staff(new DataImportPolicy.Scope(false,false,company,site),100,0);
+        verify(repository,times(4)).inventory(new DataImportPolicy.Scope(false,true,company,null),100,0);
+    }
 }

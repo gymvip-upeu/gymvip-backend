@@ -23,6 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest @AutoConfigureMockMvc @Transactional
 class DataExportDomainsIntegrationTest {
     @Autowired MockMvc mvc;@Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;
+    @Autowired AccountService staffDirectory;
     @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager entities;
     @Test void canonicalAndHistoricalManagersExportOnlyTheirCompanyOrAssignedBranch() throws Exception {
         UUID org=company(),site=branch(org),sibling=branch(org),other=company(),foreign=branch(other);
@@ -97,6 +98,19 @@ class DataExportDomainsIntegrationTest {
             mvc.perform(request(domain,legacy,"GERENTE_SEDE","SEDE",other,foreign)).andExpect(status().isForbidden());
             mvc.perform(request(domain,platform,"SUPER_ADMIN","GLOBAL_MULTIEMPRESA",org,null)).andExpect(status().isBadRequest());
         }
+    }
+    @Test void corporateAndBranchManagerMultiRoleCannotExportAnotherStaffBranch()throws Exception {
+        UUID org=company(),site=branch(org),sibling=branch(org);
+        String actor=account(org,site,"ADMIN_EMPRESA","Operator");
+        UUID actorId=jdbc.queryForObject("SELECT id FROM accounts WHERE email=?",UUID.class,actor);
+        jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES(?,'GERENTE_SEDE')",actorId);
+        account(org,site,"ENTRENADOR","Local");account(org,sibling,"ENTRENADOR","Sibling");
+        assertEquals(2,staffDirectory.listStaffAccounts(actor,org,null).size());
+        mvc.perform(request("staff",actor,"ADMIN_EMPRESA","EMPRESA",org,null)).andExpect(status().isForbidden());
+        mvc.perform(request("staff",actor,"ADMIN_EMPRESA","SEDE",org,sibling)).andExpect(status().isForbidden());
+        JsonNode page=read("staff",actor,"ADMIN_EMPRESA","SEDE",org,null);
+        assertEquals("SEDE",page.get("scope").asText());assertEquals(2,page.get("totalElements").asInt());
+        for(JsonNode row:page.get("items"))assertNotEquals("Sibling",row.get("firstName").asText());
     }
     private Set<String> fields(JsonNode row){Set<String> values=new HashSet<>();row.fieldNames().forEachRemaining(values::add);return values;}
     private MockHttpServletRequestBuilder request(String domain,String actor,String role,String scope,UUID org,UUID site){

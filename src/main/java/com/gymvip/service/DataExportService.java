@@ -53,6 +53,13 @@ public class DataExportService {
         var actor=StaffAccessPolicy.actor(accounts,email);
         if(permission!=null)StaffAccessPolicy.requirePermission(actor,permission);
         if(requestedScope==null || requestedScope.isBlank()) throw new IllegalArgumentException("Selecciona el alcance de exportación.");
+        // Staff directory restrictions apply even when a branch manager also holds a corporate role.
+        if("employees.read".equals(permission) && StaffAccessPolicy.hasRole(actor,"GERENTE_SEDE")) {
+            UUID assigned=actor.getPrimaryBranchId();
+            if(assigned==null || !"SEDE".equals(requestedScope) || branch!=null && !assigned.equals(branch))
+                throw DataImportPolicy.denied();
+            branch=assigned;
+        }
         boolean platform=actor.getRoles().contains("SUPER_ADMIN");
         UUID own=platform?null:tenants.effectiveOrganizationId(actor,null);
         var scope=DataImportPolicy.scope(actor,org,branch,requestedScope,own);
