@@ -8,7 +8,7 @@ Núcleo REST bajo `/api/v1`. Valida la empresa, sede, rol y recurso antes de eje
 | SaaS | Solicitud B2B, consulta de RUC con caché y límites, aprobación idempotente, alta directa, licencias e invitación de un uso. V61 amplía el expediente y la activación. El solicitante define su contraseña. |
 | Operación | Sedes con códigos de servidor, designación auditada de gerentes, personal, socios, membresías, asistencia QR, agenda, clases y rutinas. |
 | Comercio | Catálogo, stock y Kardex por sede, carrito, pedidos, reservas, conciliación y retiro. Mercado Pago Orders en sandbox y proveedor alternativo según configuración. |
-| Datos | Plantillas y carga XLSX por ámbito, incluida afiliación empresarial, personal e inventario inicial de suplementos. Exportación paginada y auditada de miembros, personal, stock y activos fijos según los permisos de cada rol. |
+| Datos | Plantillas y carga XLSX por ámbito, incluida afiliación empresarial, personal e inventario inicial de suplementos. Exportación paginada y auditada de miembros, personal, stock, activos fijos y Kardex de suplementos según los permisos de cada rol. |
 | Integraciones | RUC/DNI, avisos, outbox, monitoreo y coordinación de correo, Meta y push con controles por canal. |
 
 ## Código y persistencia
@@ -36,7 +36,7 @@ La suite de integración de CI usa PostgreSQL sintético. Para ejecutarla fuera 
 
 La API conserva cobros reales apagados para el piloto. El ticket QR y la constancia interna tienen funciones distintas. La emisión tributaria SUNAT requiere su proveedor y pruebas propias. La existencia de un handler o control de salud no acredita entrega de mensajes, conciliación real ni migración aplicada.
 
-El PR #39 quedó integrado en `develop` como `d2df3be`. Su SHA `efe2fa6` aprobó 1029 pruebas en PostgreSQL sintético, incluidas exportaciones por rol, B2B y compra digital simulada hasta retiro. Esta revisión está en el piloto Azure con Flyway V63. La API de activos fijos es posterior y se revisa en el PR #41. POS de mostrador, emisión fiscal, exportación completa de Kardex y validación con proveedores externos siguen pendientes. [CI de integración](https://github.com/gymvip-upeu/gymvip-backend/actions/runs/47173158140)
+El PR #39 quedó integrado en `develop` como `d2df3be`. Su SHA `efe2fa6` aprobó 1029 pruebas en PostgreSQL sintético, incluidas exportaciones por rol, B2B y compra digital simulada hasta retiro. Esta revisión está en el piloto Azure con Flyway V63. El PR #41 añade activos fijos y movimientos del Kardex de inventario. La exportación usa la sede registrada en el movimiento y verifica que coincide con la del producto. Incluye fecha UTC, cantidad con signo y saldo posterior. Cada página queda auditada y omite el correo del operador y la justificación libre. POS de mostrador, emisión fiscal y validación con proveedores externos siguen pendientes. [CI de integración](https://github.com/gymvip-upeu/gymvip-backend/actions/runs/47173158140)
 
 ## Ecosistema y ramas
 
