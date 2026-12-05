@@ -5,6 +5,7 @@ import com.gymvip.dto.DataExportDtos.Page;
 import com.gymvip.dto.DataExportDtos.Staff;
 import com.gymvip.dto.DataExportDtos.Inventory;
 import com.gymvip.dto.DataExportDtos.Asset;
+import com.gymvip.dto.DataExportDtos.Kardex;
 import com.gymvip.model.DataImportPolicy;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.repository.DataExportRepository;
@@ -55,6 +56,12 @@ public class DataExportService {
         var scope=authorize(email,requestedScope,org,branch,"inventory.read");
         var window=window(page,size);
         return page(email,scope,window,exports.countAssets(scope),exports.assets(scope,window.limit(),window.offset()),"EXPORT_ASSETS_PAGE");
+    }
+    @Transactional(isolation=Isolation.REPEATABLE_READ)
+    public Page<Kardex> kardex(String email,String requestedScope,UUID org,UUID branch,int page,int size) {
+        var scope=authorize(email,requestedScope,org,branch,"inventory.read");
+        var window=window(page,size);
+        return page(email,scope,window,exports.countKardex(scope),exports.kardex(scope,window.limit(),window.offset()),"EXPORT_KARDEX_PAGE");
     }
     private DataImportPolicy.Scope authorize(String email,String requestedScope,UUID org,UUID branch,String permission) {
         var actor=StaffAccessPolicy.actor(accounts,email);
