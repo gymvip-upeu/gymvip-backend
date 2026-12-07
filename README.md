@@ -65,4 +65,4 @@ La rama incorpora V66 para registrar la APK20 verificada en el manifiesto públi
 
 ## Portal opcional de mismo origen
 
-El [adaptador del portal](docs/portal-runtime.md) valida un paquete frontend e inventario SHA-256 y separa las páginas HTML de la API protegida. Permanece desactivado por defecto. La obtención del artefacto aprobado, su incorporación a Jib y la publicación web Azure siguen pendientes; el frontend operativo continúa en Vercel. Este incremento conserva la salud JSON, los permisos REST y los cobros reales desactivados.
+El [adaptador del portal](docs/portal-runtime.md) valida un paquete frontend e inventario SHA-256 y separa las páginas HTML de la API protegida. Permanece desactivado por defecto. El operador de imagen permite seleccionar un artefacto frontend de CI por SHA, verificar su procedencia y ZIP, incorporarlo mediante un perfil Jib opt-in y registrar ambos commits. La publicación y su URL se comprueban por separado; Vercel conserva su despliegue. Se mantiene salud JSON, permisos REST y cobros reales desactivados, reutilizando la aplicación Azure existente.
