@@ -471,6 +471,11 @@ public class MemberWorkspaceService {
                 SELECT n.id::text, 'CONDICIONES_COMERCIALES', n.created_at,
                     EXISTS(SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=a.id AND r.item_id=n.id::text)
                 FROM commercial_change_notices n CROSS JOIN actor a WHERE n.account_id=a.id
+                UNION ALL
+                SELECT n.id::text,'TRASLADO_MEMBRESIA',n.created_at,
+                    CASE WHEN a.client_id IS NOT NULL THEN EXISTS(SELECT 1 FROM member_inbox_reads r WHERE r.client_id=a.client_id AND r.item_id=n.id::text)
+                    ELSE EXISTS(SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=a.id AND r.item_id=n.id::text) END
+                FROM membership_transfer_notices n CROSS JOIN actor a WHERE n.account_id=a.id
             )
             SELECT COUNT(DISTINCT n.item_id) FROM notices n CROSS JOIN actor a
             WHERE NOT n.is_read AND NOT EXISTS(SELECT 1 FROM inbox_archives x WHERE x.account_id=a.id AND x.item_id=n.item_id)
@@ -499,6 +504,14 @@ public class MemberWorkspaceService {
             WHERE LOWER(a.email)=LOWER(?) ORDER BY n.created_at DESC LIMIT 50
             """, (r,n) -> new MemberInboxItem(r.getString("id"),r.getString("account_id"),r.getString("title"),
             r.getString("message"),"CONDICIONES_COMERCIALES",r.getTimestamp("created_at").toInstant().toString(),r.getBoolean("is_read")),email));
+        items.addAll(jdbc.query("""
+            SELECT n.*,CASE WHEN c.id IS NOT NULL THEN EXISTS(SELECT 1 FROM member_inbox_reads r WHERE r.client_id=c.id AND r.item_id=n.id::text)
+              ELSE EXISTS(SELECT 1 FROM staff_inbox_reads r WHERE r.account_id=a.id AND r.item_id=n.id::text) END AS is_read
+            FROM membership_transfer_notices n JOIN accounts a ON a.id=n.account_id
+            LEFT JOIN clients c ON c.account_id=a.id AND c.status='ACTIVO'
+            WHERE LOWER(a.email)=LOWER(?) ORDER BY n.created_at DESC LIMIT 100
+            """,(r,n)->new MemberInboxItem(r.getString("id"),r.getString("account_id"),r.getString("title"),r.getString("message"),
+                "TRASLADO_MEMBRESIA",r.getTimestamp("created_at").toInstant().toString(),r.getBoolean("is_read")),email));
         return items;
     }
 
@@ -581,7 +594,8 @@ public class MemberWorkspaceService {
             boolean commercial = Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT EXISTS(SELECT 1 FROM commercial_change_notices WHERE id::text=? AND account_id=?)",
                     Boolean.class,itemId,accountId));
-            if (!commercial) throw new ResourceNotFoundException("Aviso no encontrado.");
+            boolean transfer=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM membership_transfer_notices WHERE id::text=? AND account_id=?)",Boolean.class,itemId,accountId));
+            if (!commercial && !transfer) throw new ResourceNotFoundException("Aviso no encontrado.");
         }
         jdbc.update("""
             INSERT INTO staff_inbox_reads(id, account_id, item_id, read_at_utc) VALUES (?, ?, ?, ?)
@@ -664,7 +678,8 @@ public class MemberWorkspaceService {
                 SELECT EXISTS(SELECT 1 FROM class_reservation_events e JOIN class_reservations r ON r.id=e.reservation_id
                     WHERE e.id::text=? AND r.client_id=?)
                 """, Boolean.class, itemId, clientId));
-        if (!existsAnnouncement && !existsReminder && !existsReservation) {
+        boolean existsTransfer=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM membership_transfer_notices n JOIN clients c ON c.account_id=n.account_id WHERE n.id::text=? AND c.id=?)",Boolean.class,itemId,clientId));
+        if (!existsAnnouncement && !existsReminder && !existsReservation && !existsTransfer) {
             throw new ResourceNotFoundException("Aviso no encontrado.");
         }
         jdbc.update("""
