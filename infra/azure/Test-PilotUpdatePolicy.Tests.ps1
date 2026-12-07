@@ -62,4 +62,39 @@ foreach($service in @('core','comms')){
      @($patch.properties.template.containers[0].env|Where-Object name -eq 'APP_GIT_COMMIT')[0].value -cne $sha){throw 'PATCH no conserva imagen/SHA'};$count++
   if(@($patch.properties.template.containers[0].env|Where-Object name -eq 'COMMS_SERVICE_TOKEN')[0].secretRef -cne 'service-token'){throw 'PATCH cambio referencia privada'};$count++
 }
+function PortalFixture {
+  $app=Fixture 'core'
+  $app.properties.configuration.ingress.ipSecurityRestrictions=@()
+  $app.properties.configuration.ingress|Add-Member -NotePropertyName fqdn -NotePropertyValue 'gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io'
+  $app.properties.template.containers[0].env += @(
+    @{name='CORS_ALLOWED_ORIGINS';value='https://gymvip-frontend.vercel.app'},
+    @{name='CORS_PUBLIC_ALLOWED_ORIGINS';value='https://gymvip.vercel.app'}
+  )
+  return $app
+}
+$portalCors='https://gymvip-frontend.vercel.app,https://gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io'
+$app=PortalFixture
+Assert-PilotUpdate -App $app -Service core -Image $coreImage -SourceSha $sha -AllowPublicApi -AllowPortalOrigin|Out-Null;$count++
+$original=$app|ConvertTo-Json -Depth 40 -Compress
+$patch=New-PilotImagePatch -App $app -Image $coreImage -SourceSha $sha -AllowPortalOrigin
+$cors=@($patch.properties.template.containers[0].env|Where-Object name -eq 'CORS_ALLOWED_ORIGINS')
+if($cors.Count -ne 1 -or $cors[0].value -cne $portalCors){throw 'Portal debe agregar solo su propio origen HTTPS exacto'};$count++
+$expected=New-PilotImagePatch -App $app -Image $coreImage -SourceSha $sha
+@($expected.properties.template.containers[0].env|Where-Object name -eq 'CORS_ALLOWED_ORIGINS')[0].value=$portalCors
+if(($patch|ConvertTo-Json -Depth 40 -Compress) -cne ($expected|ConvertTo-Json -Depth 40 -Compress)){throw 'Portal cambio datos fuera de imagen/SHA/CORS'};$count++
+if(($app|ConvertTo-Json -Depth 40 -Compress) -cne $original){throw 'Portal altero snapshot original'};$count++
+@($app.properties.template.containers[0].env|Where-Object name -eq 'CORS_ALLOWED_ORIGINS')[0].value=$portalCors
+Assert-PilotUpdate -App $app -Service core -Image $coreImage -SourceSha $sha -AllowPublicApi -AllowPortalOrigin|Out-Null;$count++
+$rejected=$false;try{Assert-PilotUpdate -App $app -Service core -Image $coreImage -SourceSha $sha -AllowPublicApi|Out-Null}catch{$rejected=$true}
+if(!$rejected){throw 'Portal exige opcion explicita para origen adicional'};$count++
+foreach($mutation in @('foreignOrigin','wrongHost','missingPublicApproval')){
+  $app=PortalFixture
+  switch($mutation){
+    foreignOrigin {@($app.properties.template.containers[0].env|Where-Object name -eq 'CORS_ALLOWED_ORIGINS')[0].value=$portalCors+',https://foreign.example.test'}
+    wrongHost {$app.properties.configuration.ingress.fqdn='foreign.example.test'}
+  }
+  $rejected=$false
+  try{Assert-PilotUpdate -App $app -Service core -Image $coreImage -SourceSha $sha -AllowPublicApi:($mutation -ne 'missingPublicApproval') -AllowPortalOrigin|Out-Null}catch{$rejected=$true}
+  if(!$rejected){throw "Portal no rechazo $mutation"};$count++
+}
 Write-Output "APROBADO: $count escenarios de politica, sin Azure ni secretos"

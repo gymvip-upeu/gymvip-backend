@@ -1,6 +1,14 @@
+function Get-PilotPortalCors {
+  param([object]$App)
+  if($App.name -ne 'gymvip-api-pilot' -or $App.properties.configuration.ingress.fqdn -cne 'gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io'){
+    throw 'Portal permitido solo en el host HTTPS existente de la API piloto'
+  }
+  return 'https://gymvip-frontend.vercel.app,https://gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io'
+}
 function Assert-PilotUpdate {
-  param([object]$App,[string]$Service,[string]$Image,[string]$SourceSha,[switch]$AllowPublicApi)
+  param([object]$App,[string]$Service,[string]$Image,[string]$SourceSha,[switch]$AllowPublicApi,[switch]$AllowPortalOrigin)
   if($Service -notin @('core','comms')){throw 'Servicio desconocido'}
+  if($AllowPortalOrigin -and ($Service -ne 'core' -or !$AllowPublicApi)){throw 'Portal requiere API publica autorizada'}
   if($SourceSha -cnotmatch '^[a-f0-9]{40}$'){throw 'Se exige SHA completo'}
   $name=if($Service -eq 'core'){'gymvip-api-pilot'}else{'gymvip-comms-pilot'}
   $repository=if($Service -eq 'core'){'gymvip-backend'}else{'gymvip-comunicaciones'}
@@ -18,7 +26,9 @@ function Assert-PilotUpdate {
   $envMap=@{};foreach($entry in $p.template.containers[0].env){$envMap[$entry.name]=$entry}
   if($AllowPublicApi){
     if($Service -ne 'core'){throw 'Acceso publico autorizado solo para la API'}
-    if($envMap['CORS_ALLOWED_ORIGINS'].value -cne 'https://gymvip-frontend.vercel.app' -or
+    $allowedCors=@('https://gymvip-frontend.vercel.app')
+    if($AllowPortalOrigin){$allowedCors+=Get-PilotPortalCors -App $App}
+    if($envMap['CORS_ALLOWED_ORIGINS'].value -cnotin $allowedCors -or
        $envMap['CORS_PUBLIC_ALLOWED_ORIGINS'].value -cne 'https://gymvip.vercel.app'){throw 'API publica exige los origenes Vercel exactos'}
   }
   if(!$envMap.ContainsKey('COMMS_SERVICE_TOKEN') -or !$envMap['COMMS_SERVICE_TOKEN'].secretRef){throw 'Token interno debe ser secretRef'}
@@ -32,11 +42,19 @@ function Assert-PilotUpdate {
 }
 
 function New-PilotImagePatch {
-  param([object]$App,[string]$Image,[string]$SourceSha)
+  param([object]$App,[string]$Image,[string]$SourceSha,[switch]$AllowPortalOrigin)
   $template=$App.properties.template|ConvertTo-Json -Depth 40|ConvertFrom-Json
   $template.containers[0].image=$Image
   $template|Add-Member -NotePropertyName revisionSuffix -NotePropertyValue "v4-$($SourceSha.Substring(0,12))" -Force
   $revisionEnv=@($template.containers[0].env|Where-Object name -ne 'APP_GIT_COMMIT')
   $template.containers[0].env=$revisionEnv+@([pscustomobject]@{name='APP_GIT_COMMIT';value=$SourceSha})
+  if($AllowPortalOrigin){
+    $portalCors=Get-PilotPortalCors -App $App
+    $cors=@($template.containers[0].env|Where-Object name -eq 'CORS_ALLOWED_ORIGINS')
+    if($cors.Count -ne 1 -or $cors[0].secretRef -or $cors[0].value -cnotin @('https://gymvip-frontend.vercel.app',$portalCors)){
+      throw 'CORS actual no verificado para agregar portal'
+    }
+    $cors[0].value=$portalCors
+  }
   return @{properties=@{template=$template}}
 }
