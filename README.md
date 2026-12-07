@@ -62,3 +62,7 @@ El alta de sede rechaza aforos explícitos fuera de 1–100000 y valores decimal
 ## Manifiesto de actualización Android
 
 La rama incorpora V66 para registrar la APK20 verificada en el manifiesto público, con actualización opcional y mínimo soportado1. Conserva versiones anteriores y desactivaciones; conflictos de metadatos o variantes ambiguas detienen la migración. Consulta [el contrato y sus límites](docs/android-release-manifest.md). La existencia de la migración no acredita que Azure ya la haya aplicado; se comprueba después del despliegue.
+
+## Portal opcional de mismo origen
+
+El [adaptador del portal](docs/portal-runtime.md) valida un paquete frontend e inventario SHA-256 y separa las páginas HTML de la API protegida. Permanece desactivado por defecto. La obtención del artefacto aprobado, su incorporación a Jib y la publicación web Azure siguen pendientes; el frontend operativo continúa en Vercel. Este incremento conserva la salud JSON, los permisos REST y los cobros reales desactivados.
