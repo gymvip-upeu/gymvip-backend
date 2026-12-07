@@ -7,12 +7,57 @@ from pathlib import Path
 import subprocess
 import xml.etree.ElementTree as ET
 import unittest
+import inspect
+import tempfile
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("pilot_image", Path(__file__).with_name("Build-ExistingPilotImage.py"))
 operator = importlib.util.module_from_spec(spec)
 
 class ImageOperatorPrivacyTest(unittest.TestCase):
+    def test_portal_cannot_be_added_to_the_private_communications_service(self):
+        output=io.StringIO()
+        with patch.object(operator,'source_gate') as source, contextlib.redirect_stdout(output):
+            result=operator.main(['--service','comms','--source-sha','a'*40,'--portal-source-sha','b'*40])
+        self.assertEqual(2,result);source.assert_not_called()
+        self.assertEqual('PORTAL_CORE_ONLY',json.loads(output.getvalue())['code'])
+    def test_portal_profile_rejects_a_second_unverified_extra_directory(self):
+        repo=Path(__file__).resolve().parents[2];ns={'m':'http://maven.apache.org/POM/4.0.0'}
+        root=ET.parse(repo/'pom.xml').getroot()
+        profile=next(p for p in root.findall('m:profiles/m:profile',ns) if p.findtext('m:id',namespaces=ns)=='azure-pilot-portal')
+        paths=profile.find('m:build/m:plugins/m:plugin/m:configuration/m:extraDirectories/m:paths',ns)
+        extra=ET.SubElement(paths,'{'+ns['m']+'}path');extra.text='unverified-fixture'
+        target=(repo/'target').resolve()
+        with tempfile.TemporaryDirectory(prefix='portal-profile-test-',dir=target) as temporary:
+            folder=Path(temporary).resolve();self.assertEqual(target,folder.parent)
+            ET.ElementTree(root).write(folder/'pom.xml',encoding='utf-8')
+            with self.assertRaises(operator.SafeFailure):operator.validate_portal_profile(folder)
+    def test_portal_has_a_separate_opt_in_profile_and_public_provenance_labels(self):
+        self.assertIn('portal', inspect.signature(operator.maven_command).parameters)
+        portal={'sourceSha':'b'*40,'artifactDigest':'sha256:'+'c'*64,'directory':Path('target/verified-fixture')}
+        command=operator.maven_command('mvn',Path('settings.xml'),'a'*40,portal)
+        self.assertIn('-Pazure-pilot-image,azure-pilot-portal',command)
+        self.assertFalse(any(arg.startswith('-Djib.container.labels=') for arg in command))
+    def test_verified_bundle_is_the_only_portal_input_in_the_maven_child(self):
+        self.assertIn('portal',inspect.signature(operator.maven_environment).parameters)
+        portal={'sourceSha':'b'*40,'artifactDigest':'sha256:'+'c'*64,'directory':Path('target/verified-fixture')}
+        child=operator.maven_environment({'GYMVIP_VERIFIED_PORTAL':'untrusted','DB_PASSWORD':'private'},'fixture-token','core','a'*40,portal)
+        self.assertEqual(str(portal['directory']),child.get('GYMVIP_VERIFIED_PORTAL'))
+        self.assertEqual('b'*40,child.get('GYMVIP_PORTAL_SOURCE_SHA'))
+        self.assertEqual('a'*40,child.get('GYMVIP_BACKEND_SOURCE_SHA'))
+        self.assertEqual(portal['artifactDigest'],child.get('GYMVIP_PORTAL_ARTIFACT_DIGEST'))
+        self.assertNotIn('DB_PASSWORD',child)
+    def test_portal_profile_adds_no_paid_services_or_application_source_files(self):
+        root=ET.parse(Path(__file__).resolve().parents[2]/'pom.xml').getroot();ns={'m':'http://maven.apache.org/POM/4.0.0'}
+        profiles={p.findtext('m:id',namespaces=ns):p for p in root.findall('m:profiles/m:profile',ns)}
+        self.assertIn('azure-pilot-portal',profiles)
+        profile=profiles['azure-pilot-portal']
+        prefix='m:build/m:plugins/m:plugin/m:configuration/'
+        self.assertEqual('${env.GYMVIP_VERIFIED_PORTAL}',profile.findtext(prefix+'m:extraDirectories/m:paths/m:path/m:from',namespaces=ns))
+        self.assertEqual('/app/portal',profile.findtext(prefix+'m:extraDirectories/m:paths/m:path/m:into',namespaces=ns))
+        self.assertEqual('true',profile.findtext(prefix+'m:container/m:environment/m:GYMVIP_PORTAL_ENABLED',namespaces=ns))
+        self.assertIsNone(profile.find(prefix+'m:from',ns))
+
     @classmethod
     def setUpClass(cls):
         spec.loader.exec_module(operator)
