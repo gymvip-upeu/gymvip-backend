@@ -192,6 +192,14 @@ public class SupplementOrderService {
             ORDER BY i.supplement_id
         """, (rs, n) -> new AbstractMap.SimpleEntry<>(rs.getObject("supplement_id", UUID.class), rs.getInt("quantity")), cartId);
 
+        OrderDetailDto result = createOrder(accountId, clientId, scope, cartRows, req, userEmail);
+        updateSql("DELETE FROM member_cart_items WHERE cart_id = ?", cartId);
+        return result;
+    }
+
+    /** Shared transactional reservation and server-price calculation; POS never uses the member cart. */
+    OrderDetailDto createOrder(UUID accountId, UUID clientId, MemberSupplementStock scope,
+            List<? extends Map.Entry<UUID, Integer>> cartRows, CheckoutRequest req, String actorEmail) {
         if (cartRows.isEmpty()) {
             throw new ConflictException("El carrito de compras está vacío. Agregue productos antes de confirmar el pedido.");
         }
@@ -284,7 +292,7 @@ public class SupplementOrderService {
             updateSql("""
                 INSERT INTO supplement_stock_movements (id, supplement_id, movement_type, quantity, previous_stock, new_stock, reason, actor, created_at_utc)
                 VALUES (?, ?, 'SALIDA', ?, ?, ?, ?, ?, ?)
-            """, UUID.randomUUID(), supId, reqQty, currentStock, newStock, "RESERVA_CHECKOUT_" + orderNumber, userEmail, now());
+            """, UUID.randomUUID(), supId, reqQty, currentStock, newStock, "RESERVA_CHECKOUT_" + orderNumber, actorEmail, now());
 
             orderItems.add(new Object[]{UUID.randomUUID(), orderId, supId, product.get("name"), product.get("brand"),
                     product.get("presentation"), product.get("flavor"), regularPrice, finalPrice, promoId, promoName,
@@ -316,11 +324,8 @@ public class SupplementOrderService {
             """, item);
         }
 
-        // Limpiar el carrito
-        updateSql("DELETE FROM member_cart_items WHERE cart_id = ?", cartId);
-
         // Auditoría
-        recordOrderAudit(orderId, "ORDER_CREATED", null, "PENDIENTE_PAGO", userEmail,
+        recordOrderAudit(orderId, "ORDER_CREATED", null, "PENDIENTE_PAGO", actorEmail,
                 "Pedido creado con reserva de stock por 30 minutos. Total: S/ " + total);
 
         return getOrderByIdInternal(orderId);
