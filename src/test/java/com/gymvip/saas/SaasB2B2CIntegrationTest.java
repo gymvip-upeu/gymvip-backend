@@ -129,8 +129,12 @@ public class SaasB2B2CIntegrationTest {
 
         mockMvc.perform(get("/api/v1/app/releases/latest?platform=ANDROID&currentVersionCode=100"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.available").value(false))
-                .andExpect(jsonPath("$.updateAvailable").doesNotExist());
+                .andExpect(jsonPath("$.available").value(true))
+                // The unverified placeholder 200 must not replace the published artifact 20.
+                .andExpect(jsonPath("$.versionCode").value(20))
+                .andExpect(jsonPath("$.sha256Checksum", matchesPattern("^[0-9a-f]{64}$")))
+                .andExpect(jsonPath("$.updateAvailable").value(false))
+                .andExpect(jsonPath("$.updateRequired").value(false));
     }
 
     private String validSyntheticRuc() {
