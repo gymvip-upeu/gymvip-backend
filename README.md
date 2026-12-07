@@ -58,3 +58,7 @@ La rama de trabajo `Desarrollo-de-gym-multiempresa` incorpora [traslados de memb
 La [venta POS sandbox](docs/pos-sandbox.md) crea un pedido de efectivo pendiente para un socio de la sede, con precios del servidor y comandos durables por actor/requestId (V65). Está deshabilitada por defecto y no activa pagos reales ni CPE. La reserva, preparación, retiro y constancia mantienen estados separados.
 
 El alta de sede rechaza aforos explícitos fuera de 1–100000 y valores decimales, antes de persistir; omitir el valor conserva el default previo. Se conservan los códigos externos y su normalización. Estos cambios locales requieren el CI del HEAD de su PR y la verificación de migraciones después del despliegue. Las pruebas focales aprobadas no sustituyen PostgreSQL, concurrencia ni pruebas externas de proveedor.
+
+## Manifiesto de actualización Android
+
+La rama incorpora V66 para registrar la APK20 verificada en el manifiesto público, con actualización opcional y mínimo soportado1. Conserva versiones anteriores y desactivaciones; conflictos de metadatos o variantes ambiguas detienen la migración. Consulta [el contrato y sus límites](docs/android-release-manifest.md). La existencia de la migración no acredita que Azure ya la haya aplicado; se comprueba después del despliegue.
