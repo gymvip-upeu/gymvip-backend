@@ -66,3 +66,7 @@ La rama incorpora V66 para registrar la APK20 verificada en el manifiesto públi
 ## Portal opcional de mismo origen
 
 El [adaptador del portal](docs/portal-runtime.md) valida un paquete frontend e inventario SHA-256 y separa las páginas HTML de la API protegida. Permanece desactivado por defecto. El operador de imagen permite seleccionar un artefacto frontend de CI por SHA, verificar su procedencia y ZIP, incorporarlo mediante un perfil Jib opt-in y registrar ambos commits. La publicación y su URL se comprueban por separado; Vercel conserva su despliegue. Se mantiene salud JSON, permisos REST y cobros reales desactivados, reutilizando la aplicación Azure existente.
+
+## Fase 1 · Derechos del plan y prueba
+
+La [política de licencias de prueba](docs/saas-trial-policy.md) centraliza la duración inicial predeterminada de14 días desde el alta de la licencia y prohíbe auto-renovación en TRIAL. El aprovisionamiento hereda los límites del plan, conservando la cantidad estimada de sedes en la solicitud. V67 protege la renovación también en PostgreSQL; no altera fechas, importes ni límites históricos aceptados. La consulta pública `/api/v1/public/saas-trial-policy` no crea empresas ni activa cobros. La aprobación y la activación del contacto siguen siendo obligatorias. Este incremento requiere CI del HEAD y publicación por separado; no certifica demo, prueba autónoma ni toda la fase comercial.
