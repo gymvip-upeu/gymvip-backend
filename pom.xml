@@ -220,5 +220,27 @@
                 </configuration>
             </plugin></plugins></build>
         </profile>
+        <profile>
+            <id>azure-pilot-portal</id>
+            <build><plugins><plugin>
+                <groupId>com.google.cloud.tools</groupId>
+                <artifactId>jib-maven-plugin</artifactId>
+                <version>3.5.2</version>
+                <configuration>
+                    <extraDirectories><paths><path>
+                        <from>${env.GYMVIP_VERIFIED_PORTAL}</from>
+                        <into>/app/portal</into>
+                    </path></paths></extraDirectories>
+                    <container>
+                        <environment><GYMVIP_PORTAL_ENABLED>true</GYMVIP_PORTAL_ENABLED><GYMVIP_PORTAL_ROOT>/app/portal</GYMVIP_PORTAL_ROOT></environment>
+                        <labels>
+                            <org.opencontainers.image.revision>${env.GYMVIP_BACKEND_SOURCE_SHA}</org.opencontainers.image.revision>
+                            <io.gymvip.frontend.revision>${env.GYMVIP_PORTAL_SOURCE_SHA}</io.gymvip.frontend.revision>
+                            <io.gymvip.frontend.artifact>${env.GYMVIP_PORTAL_ARTIFACT_DIGEST}</io.gymvip.frontend.artifact>
+                        </labels>
+                    </container>
+                </configuration>
+            </plugin></plugins></build>
+        </profile>
     </profiles>
 </project>

@@ -35,6 +35,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from contextlib import nullcontext
+from ApprovedPortalArtifact import PortalArtifactError, get_approved_artifact, prepared_bundle
 
 REGISTRY = "gymvippilot061cddc"
 REGISTRY_HOST = REGISTRY + ".azurecr.io"
@@ -109,7 +111,7 @@ def maven_settings():
             f'<id>{REGISTRY_HOST}</id><username>00000000-0000-0000-0000-000000000000</username>'
             '<password>${env.GYMVIP_ACR_TOKEN}</password></server></servers></settings>')
 
-def maven_environment(parent, token, service, sha):
+def maven_environment(parent, token, service, sha, portal=None):
     allowed = {"PATH", "JAVA_HOME", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
                "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}
     child = {key: value for key, value in parent.items() if key in allowed}
@@ -117,13 +119,51 @@ def maven_environment(parent, token, service, sha):
                   "GYMVIP_PILOT_IMAGE": f"{REGISTRY_HOST}/{SERVICES[service][0]}:{sha}",
                   "MAVEN_OPTS": "-Xms128m -Xmx768m -XX:ActiveProcessorCount=2",
                   "MAVEN_SKIP_RC": "true", "CI": "true"})
+    if portal is not None:
+        if service != 'core': raise SafeFailure('PORTAL_CORE_ONLY')
+        child.update({'GYMVIP_VERIFIED_PORTAL':str(portal['directory']),
+                      'GYMVIP_PORTAL_SOURCE_SHA':portal['sourceSha'],
+                      'GYMVIP_PORTAL_ARTIFACT_DIGEST':portal['artifactDigest'],
+                      'GYMVIP_BACKEND_SOURCE_SHA':sha})
     return child
 
-def maven_command(executable, settings, sha):
+def maven_command(executable, settings, sha, portal=None):
+    profile = '-Pazure-pilot-image,azure-pilot-portal' if portal is not None else '-Pazure-pilot-image'
+    labels = [] if portal is not None else [f'-Djib.container.labels=org.opencontainers.image.revision={sha}']
     return [str(executable), "--batch-mode", "--no-transfer-progress", "--settings", str(settings),
-            "-Pazure-pilot-image", "-DskipTests", "-Djib.console=plain", "-Djib.useOnlyProjectCache=true",
-            f"-Djib.container.labels=org.opencontainers.image.revision={sha}",
+            profile, "-DskipTests", "-Djib.console=plain", "-Djib.useOnlyProjectCache=true", *labels,
             "clean", "compile", "com.google.cloud.tools:jib-maven-plugin:3.5.2:build"]
+
+def validate_portal_profile(repo):
+    try:
+        ns={'m':'http://maven.apache.org/POM/4.0.0'}
+        root=ET.parse(repo/'pom.xml').getroot()
+        profile=next(p for p in root.findall('m:profiles/m:profile',ns) if p.findtext('m:id',namespaces=ns)=='azure-pilot-portal')
+        plugin=profile.find('m:build/m:plugins/m:plugin',ns)
+        if plugin.findtext('m:artifactId',namespaces=ns)!='jib-maven-plugin' or plugin.findtext('m:version',namespaces=ns)!='3.5.2':
+            raise ValueError()
+        configuration=plugin.find('m:configuration',ns)
+        if [node.tag.split('}')[-1] for node in configuration] != ['extraDirectories','container']:
+            raise ValueError()
+        paths=configuration.findall('m:extraDirectories/m:paths/m:path',ns)
+        if len(paths)!=1 or [node.tag.split('}')[-1] for node in paths[0]]!=['from','into']:
+            raise ValueError()
+        if configuration.findtext('m:extraDirectories/m:paths/m:path/m:from',namespaces=ns)!='${env.GYMVIP_VERIFIED_PORTAL}' or configuration.findtext('m:extraDirectories/m:paths/m:path/m:into',namespaces=ns)!='/app/portal':
+            raise ValueError()
+        if [node.tag.split('}')[-1] for node in configuration.find('m:container',ns)]!=['environment','labels']:
+            raise ValueError()
+        expected={'GYMVIP_PORTAL_ENABLED':'true','GYMVIP_PORTAL_ROOT':'/app/portal'}
+        if {entry.tag.split('}')[-1]:entry.text for entry in configuration.find('m:container/m:environment',ns)}!=expected:
+            raise ValueError()
+        labels=configuration.find('m:container/m:labels',ns)
+        if len(labels)!=3 or {entry.tag.split('}')[-1]:entry.text for entry in labels}!={
+            'org.opencontainers.image.revision':'${env.GYMVIP_BACKEND_SOURCE_SHA}',
+            'io.gymvip.frontend.revision':'${env.GYMVIP_PORTAL_SOURCE_SHA}',
+            'io.gymvip.frontend.artifact':'${env.GYMVIP_PORTAL_ARTIFACT_DIGEST}'}:
+            raise ValueError()
+        if configuration.find('m:from',ns) is not None or configuration.find('m:to',ns) is not None:
+            raise ValueError()
+    except Exception: raise SafeFailure('APPROVED_PORTAL_PROFILE_REQUIRED') from None
 
 def registry_request(path, method="GET", bearer=None, form=None, body=None):
     if not path.startswith(("/oauth2/", "/v2/", "/acr/v1/")) or ".." in path:
@@ -218,7 +258,7 @@ def source_gate(repo, service, sha):
     values = {entry["name"]: entry.get("value", "") for entry in variables.get("variables", [])}
     return ci, prefer_workflow(service, values)
 
-def publish(repo, service, sha, refresh, access, executable):
+def publish(repo, service, sha, refresh, access, executable, portal=None):
     if os.environ.get("GYMVIP_PILOT_PUBLISH_APPROVED") != "EXCLUSIVE_EXISTING_ACR_ONLY":
         raise SafeFailure("EXPLICIT_EXCLUSIVE_PUBLICATION_APPROVAL_REQUIRED")
     # Local O_EXCL lock prevents two copies of this operator sharing the checkout.
@@ -229,12 +269,13 @@ def publish(repo, service, sha, refresh, access, executable):
     os.close(descriptor)
     try:
         require_absent_tag(service, sha, access)
-        with tempfile.TemporaryDirectory(prefix="pilot-maven-", dir=operator_directory) as temporary:
+        bundle_context = prepared_bundle(repo,portal) if portal is not None else nullcontext(None)
+        with bundle_context as bundle, tempfile.TemporaryDirectory(prefix="pilot-maven-", dir=operator_directory) as temporary:
             settings = Path(temporary) / "settings.xml"
             settings.write_text(maven_settings(), encoding="utf-8")
-            child = maven_environment(os.environ, refresh, service, sha)
+            child = maven_environment(os.environ, refresh, service, sha, bundle)
             try:
-                capture(maven_command(executable, settings, sha), repo, "BUILD_OR_PUBLICATION_FAILED_CHECK_EXISTING_TAG", env=child, timeout=1800)
+                capture(maven_command(executable, settings, sha, bundle), repo, "BUILD_OR_PUBLICATION_FAILED_CHECK_EXISTING_TAG", env=child, timeout=1800)
             finally:
                 child.pop("GYMVIP_ACR_TOKEN", None); child.pop("GYMVIP_ACR_ACCESS_TOKEN", None)
         digest = (image_directory(repo) / "jib-image.digest").read_text(encoding="utf-8").strip()
@@ -256,15 +297,24 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--service", choices=tuple(SERVICES), required=True)
     parser.add_argument("--source-sha", required=True)
+    parser.add_argument("--portal-source-sha", help="Optional frontend CI artifact, core only; never accepts a local dist")
     parser.add_argument("--publish", action="store_true", help="Requires separate exclusive publication approval; never deploys")
     args = parser.parse_args(argv)
     try:
+        if args.portal_source_sha and args.service!='core': raise SafeFailure('PORTAL_CORE_ONLY')
         workspace = Path(__file__).resolve().parents[3]
         repo = workspace / SERVICES[args.service][0]
         ci, workflow = source_gate(repo, args.service, args.source_sha)
         report = {"service": args.service, "sourceSha": args.source_sha, "ciRun": ci,
                   "image": f"{REGISTRY_HOST}/{SERVICES[args.service][0]}:{args.source_sha}",
                   "preferredOidcWorkflow": workflow, "published": False, "deployed": False}
+        portal=None
+        if args.portal_source_sha:
+            if workflow: raise SafeFailure('PORTAL_OIDC_WORKFLOW_NOT_SUPPORTED')
+            validate_portal_profile(repo)
+            portal=get_approved_artifact(args.portal_source_sha,
+                lambda path:command_json(['gh','api',path],repo,'PORTAL_GITHUB_READ_FAILED'),approved_ci)
+            report['portal']=portal
         if workflow:
             report["workflow"] = "azure-pilot-images.yml"
             print(json.dumps(report, sort_keys=True)); return 0
@@ -278,11 +328,11 @@ def main(argv=None):
             version = capture([executable, "--version"], repo, "TOOLCHAIN_NOT_VERIFIED", env=maven_environment(os.environ, "", args.service, args.source_sha))
             if "Apache Maven 3.9.10" not in version or not re.search(r"Java version: 21(?:[., ]|$)", version):
                 raise SafeFailure("MAVEN_3_9_10_AND_JAVA_21_REQUIRED")
-            digest = publish(repo, args.service, args.source_sha, refresh, access, executable)
+            digest = publish(repo, args.service, args.source_sha, refresh, access, executable, portal)
             report.update({"published": True, "tagLocked": True, "digest": digest,
                            "image": f"{REGISTRY_HOST}/{SERVICES[args.service][0]}@{digest}"})
         print(json.dumps(report, sort_keys=True)); return 0
-    except SafeFailure as failure:
+    except (SafeFailure,PortalArtifactError) as failure:
         print(json.dumps({"state": "BLOCKED", "code": str(failure)})); return 2
     except Exception:
         print(json.dumps({"state": "BLOCKED", "code": "UNEXPECTED_OPERATOR_ERROR_CHECK_REGISTRY_BEFORE_RETRY"})); return 2
