@@ -13,6 +13,7 @@ import com.gymvip.security.TokenAuthenticationFilter;
 import com.gymvip.security.TenantScopeResolver;
 import com.gymvip.service.SupplementStockService;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -99,6 +100,44 @@ class CatalogSecurityTest {
         for (var path : List.of("/options", "/supplements", "/supplements/" + ID, "/supplements/" + ID + "/images/" + IMAGE,
                 "/promotions", "/promotions/" + ID))
             mvc.perform(get(BASE + path).with(anonymous())).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+    }
+    private org.springframework.test.web.servlet.request.RequestPostProcessor cashier(){
+        return user("caja").authorities(new SimpleGrantedAuthority("ROLE_CAJERO"),new SimpleGrantedAuthority("orders.dispatch"),new SimpleGrantedAuthority("payments.create"));
+    }
+    @Test void cashierReadsOnlyScopedSupplementListForCounterOrders()throws Exception{
+        reads();
+        var org=UUID.randomUUID();var branch=BRANCH.branchId();
+        when(tenants.operationalScopeForActor(any(),eq(org),eq(branch))).thenReturn(new TenantScopeResolver.OperationalScope(org,branch));
+        mvc.perform(get(BASE+"/supplements").param("organizationId",org.toString()).param("branchId",branch.toString())
+            .accept(MediaType.APPLICATION_JSON).with(cashier())).andExpect(status().isOk());
+        verify(service).supplements("","","",null,null,null,false,0,12,false,BRANCH);
+    }
+    @Test void cashierReadRequiresBothCounterPermissionsAndRejectsForeignScope()throws Exception{
+        mvc.perform(get(BASE+"/supplements").with(user("caja").authorities(new SimpleGrantedAuthority("ROLE_CAJERO"),new SimpleGrantedAuthority("orders.dispatch"))))
+            .andExpect(status().isForbidden());
+        var actor=new com.gymvip.entity.Account();actor.setRoles(java.util.Set.of("CAJERO"));
+        when(tenants.resolveActor(any())).thenReturn(actor);
+        var org=UUID.randomUUID();var branch=UUID.randomUUID();
+        when(tenants.operationalScopeForActor(actor,org,branch)).thenThrow(new org.springframework.security.access.AccessDeniedException("Fuera de sede"));
+        mvc.perform(get(BASE+"/supplements").param("organizationId",org.toString()).param("branchId",branch.toString()).with(cashier()))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+    }
+    @Test void cashierDoesNotGainCatalogDetailPromotionsHistoryOrWrites()throws Exception{
+        for(String path:List.of("/options","/products","/supplements/"+ID,"/promotions","/supplements/"+ID+"/history"))
+            mvc.perform(get(BASE+path).with(cashier())).andExpect(status().isForbidden());
+        var data=new MockMultipartFile("data","data.json","application/json","{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        mvc.perform(multipart(BASE+"/supplements").file(data).with(cashier())).andExpect(status().isForbidden());
+        mvc.perform(patch(BASE+"/supplements/"+ID+"/state").contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"availability\":\"DISPONIBLE\",\"published\":true}").with(cashier()))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+    }
+    @Test void mixedBranchManagerAndCorporateRoleCannotReadAnotherBranch()throws Exception{
+        var actor=new com.gymvip.entity.Account();actor.setRoles(java.util.Set.of("GERENTE_SEDE","ADMIN"));actor.setPrimaryBranchId(BRANCH.branchId());
+        when(tenants.resolveActor(any())).thenReturn(actor);
+        mvc.perform(get(BASE+"/supplements").param("organizationId",UUID.randomUUID().toString()).param("branchId",UUID.randomUUID().toString())
+            .with(user("gerente").roles("ADMIN","GERENTE_SEDE"))).andExpect(status().isForbidden());
         verifyNoInteractions(service);
     }
 

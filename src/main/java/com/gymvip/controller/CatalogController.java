@@ -88,10 +88,18 @@ public class CatalogController {
         return service.mobileProductsForBranch(page, size, isCustomer(auth), scope(auth,organizationId,branchId));
     }
 
-    @GetMapping("/supplements") public Page<Supplement> list(@RequestParam(defaultValue="") String query,@RequestParam(defaultValue="") String category,
+    @GetMapping("/supplements")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN_EMPRESA','ADMIN','GERENTE_GENERAL','GERENTE','GERENTE_SEDE','RECEPCION','CLIENTE') or (hasRole('CAJERO') and hasAuthority('orders.dispatch') and hasAuthority('payments.create'))")
+    public Page<Supplement> list(@RequestParam(defaultValue="") String query,@RequestParam(defaultValue="") String category,
         @RequestParam(defaultValue="") String availability,@RequestParam(required=false) Boolean published,@RequestParam(required=false) BigDecimal minPrice,@RequestParam(required=false) BigDecimal maxPrice,
         @RequestParam(defaultValue="false") boolean withPromotion,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="12") int size, @RequestParam(required=false) UUID branchId, @RequestParam(required=false) UUID organizationId, Authentication auth) {
         boolean cust = isCustomer(auth);
+        if(!cust){
+            var actor=tenants.resolveActor(auth);
+            if(actor.getRoles()!=null&&actor.getRoles().contains("GERENTE_SEDE")
+                    &&(actor.getPrimaryBranchId()==null||branchId!=null&&!Objects.equals(actor.getPrimaryBranchId(),branchId)))
+                throw new org.springframework.security.access.AccessDeniedException("Catálogo restringido a tu sede asignada.");
+        }
         Boolean filterPublished = cust ? Boolean.TRUE : published;
         return service.supplements(query,category,availability,filterPublished,minPrice,maxPrice,withPromotion,page,size,cust,scope(auth,organizationId,branchId));
     }
