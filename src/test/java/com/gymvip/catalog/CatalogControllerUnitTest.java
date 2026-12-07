@@ -36,7 +36,10 @@ class CatalogControllerUnitTest {
 
         Authentication auth = mock(Authentication.class);
         doReturn(List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))).when(auth).getAuthorities();
-        when(tenants.effectiveBranchId(null, null)).thenReturn(branch.branchId());
+        var actor = new com.gymvip.entity.Account();
+        actor.setRoles(java.util.Set.of("ADMIN"));
+        when(tenants.resolveActor(auth)).thenReturn(actor);
+        when(tenants.effectiveBranchId(actor, null)).thenReturn(branch.branchId());
 
         when(service.supplements(anyString(), anyString(), anyString(), isNull(), any(), any(), anyBoolean(), anyInt(), anyInt(), eq(false), eq(branch)))
                 .thenReturn(new CatalogDtos.Page<>(List.of(), 0, 0, 0));

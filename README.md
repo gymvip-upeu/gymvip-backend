@@ -49,3 +49,12 @@ El PR #39 quedó integrado en `develop` como `d2df3be`. Su SHA `efe2fa6` aprobó
 | Web pública | [gymvip-publico](https://github.com/gymvip-upeu/gymvip-Landing-Page/tree/develop) |
 
 Este README corresponde a `Desarrollo-de-gym-multiempresa`. Los cambios se revisan por PR hacia `develop`. Para una entrega, consulta CI del mismo SHA y evidencia del entorno. En el espacio de trabajo integrado, `../documentos/` contiene las reglas, API, arquitectura, pruebas e historial.
+
+
+## Fase 0 · Traslados, POS y validación de sedes
+
+La rama de trabajo `Desarrollo-de-gym-multiempresa` incorpora [traslados de membresía](docs/membership-transfers.md) con política explícita por plan, solicitud idempotente y decisión autorizada que conserva fechas e importes. V64 agrega solicitudes, revisión de política y avisos de ámbito coherente. Los planes heredados conservan traslados deshabilitados hasta decisión expresa.
+
+La [venta POS sandbox](docs/pos-sandbox.md) crea un pedido de efectivo pendiente para un socio de la sede, con precios del servidor y comandos durables por actor/requestId (V65). Está deshabilitada por defecto y no activa pagos reales ni CPE. La reserva, preparación, retiro y constancia mantienen estados separados.
+
+El alta de sede rechaza aforos explícitos fuera de 1–100000 y valores decimales, antes de persistir; omitir el valor conserva el default previo. Se conservan los códigos externos y su normalización. Estos cambios locales requieren el CI del HEAD de su PR y la verificación de migraciones después del despliegue. Las pruebas focales aprobadas no sustituyen PostgreSQL, concurrencia ni pruebas externas de proveedor.

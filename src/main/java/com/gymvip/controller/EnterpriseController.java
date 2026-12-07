@@ -12,6 +12,10 @@ import com.gymvip.security.TenantScopeResolver;
 import com.gymvip.exception.ResourceNotFoundException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
+import com.gymvip.config.json.StrictIntegerDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -111,7 +115,8 @@ public class EnterpriseController {
             String phone,
             String scheduleSummary,
             String servicesSummary,
-            Integer capacity
+            @Min(1) @Max(100000)
+            @JsonDeserialize(using = StrictIntegerDeserializer.class) Integer capacity
     ) {}
 
     @PostMapping("/branches")

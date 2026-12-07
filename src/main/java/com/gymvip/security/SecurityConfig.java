@@ -15,6 +15,8 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -109,6 +111,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/organization/commercial-profile/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE_GENERAL", "GERENTE")
                         .requestMatchers("/api/v1/group-enrollments/**").authenticated()
                         .requestMatchers("/api/v1/directory/membership-intents/**").hasRole("CLIENTE")
+                        .requestMatchers("/api/v1/member/membership-transfers", "/api/v1/member/membership-transfers/**").hasRole("CLIENTE")
+                        .requestMatchers("/api/v1/membership-transfers", "/api/v1/membership-transfers/**").hasAuthority("memberships.renew")
                         .requestMatchers(HttpMethod.POST, "/api/v1/gyms/*/reviews").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/v1/gyms/*/reviews/*/reply").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE_GENERAL", "GERENTE_SEDE", "GERENTE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/group-promotions/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE_GENERAL", "GERENTE_SEDE", "GERENTE")
@@ -122,6 +126,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/supplements/stock", "/api/v1/supplements/stock/**", "/api/v1/supplements/*/stock/**").authenticated()
                         .requestMatchers("/api/v1/member-app/session", "/api/v1/member-app/password", "/api/v1/member-app/faqs", "/api/v1/member-app/services", "/api/v1/member-app/inbox", "/api/v1/member-app/inbox/*/read", "/api/v1/member-app/inbox/*/archive").authenticated()
                         .requestMatchers("/api/v1/member-app/**").hasAnyRole("CLIENTE", "SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "AUDITOR", "AUDITOR_EMPRESA")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/catalog/supplements").access(AuthorizationManagers.anyOf(
+                                AuthorityAuthorizationManager.hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "CLIENTE"),
+                                AuthorizationManagers.allOf(AuthorityAuthorizationManager.hasRole("CAJERO"),
+                                        AuthorityAuthorizationManager.hasAuthority("orders.dispatch"), AuthorityAuthorizationManager.hasAuthority("payments.create"))))
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/catalog/products",
                                 "/api/v1/catalog/options",
