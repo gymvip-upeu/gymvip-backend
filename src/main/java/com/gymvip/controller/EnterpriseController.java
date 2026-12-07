@@ -14,11 +14,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Max;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.JsonMappingException;
+import com.gymvip.config.json.StrictIntegerDeserializer;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -120,18 +116,8 @@ public class EnterpriseController {
             String scheduleSummary,
             String servicesSummary,
             @Min(1) @Max(100000)
-            @JsonDeserialize(using = BranchCapacityDeserializer.class) Integer capacity
+            @JsonDeserialize(using = StrictIntegerDeserializer.class) Integer capacity
     ) {}
-
-    public static final class BranchCapacityDeserializer extends JsonDeserializer<Integer> {
-        @Override
-        public Integer deserialize(JsonParser parser, DeserializationContext context) throws java.io.IOException {
-            if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
-                throw JsonMappingException.from(parser, "El aforo debe ser un número entero.");
-            }
-            return parser.getIntValue();
-        }
-    }
 
     @PostMapping("/branches")
     @PreAuthorize("hasAuthority('branches.manage')")
