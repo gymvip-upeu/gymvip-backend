@@ -2,7 +2,7 @@
 
 `POST /api/v1/admin/orders/pos?organizationId&branchId` crea un pedido para un socio de la sede autorizada. No modifica su carrito móvil ni confirma un pago.
 
-Recibe requestId UUID, clientId, hasta 50 productos únicos `{supplementId,quantity}` y notas de hasta 500 caracteres. Cada cantidad está entre 1 y 20. Precios, promociones, disponibilidad y reserva se resuelven en el servidor con el flujo existente de inventario y Kardex.
+Recibe requestId UUID, clientId, hasta 50 productos únicos `{supplementId,quantity}` y notas de hasta 500 caracteres. Cada cantidad es un entero JSON entre 1 y 20. Se rechazan decimales, exponentes, cadenas numéricas y nulos antes de crear el pedido; no se truncan ni convierten silenciosamente. Precios, promociones, disponibilidad y reserva se resuelven en el servidor con el flujo existente de inventario y Kardex.
 
 Exige orders.dispatch y payments.create, además de ADMIN_EMPRESA/ADMIN, GERENTE_GENERAL/GERENTE, GERENTE_SEDE, RECEPCION o CAJERO. El gerente de sede conserva su límite de asignación aun con un rol corporativo adicional. SUPER_ADMIN y SOPORTE_PLATAFORMA no adquieren operación de caja por seleccionar empresa.
 
