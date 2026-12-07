@@ -429,6 +429,31 @@ public class SaasB2B2CIntegrationTest {
 
         String newOrgId = objectMapper.readTree(approved.getResponse().getContentAsString()).get("organizationId").asText();
 
+        // An estimated branch count is not an entitlement; approval inherits the actual plan.
+        Map<String, Object> trial = jdbc.queryForMap("SELECT status,auto_renew,max_branches,max_users,expires_at-started_at AS duration FROM saas_licenses WHERE organization_id=?", UUID.fromString(newOrgId));
+        Assertions.assertEquals("TRIAL", trial.get("status"));
+        Assertions.assertEquals(false, trial.get("auto_renew"));
+        Assertions.assertEquals(14, ((Number) trial.get("duration")).intValue());
+        Assertions.assertEquals(jdbc.queryForObject("SELECT max_branches FROM saas_plans WHERE code='PRO'", Integer.class), trial.get("max_branches"));
+        Assertions.assertEquals(jdbc.queryForObject("SELECT max_users FROM saas_plans WHERE code='PRO'", Integer.class), trial.get("max_users"));
+        Assertions.assertEquals("PENDIENTE_ACTIVACION", jdbc.queryForObject("SELECT status FROM organizations WHERE id=?", String.class, UUID.fromString(newOrgId)));
+
+        mockMvc.perform(post("/api/v1/platform/licenses")
+                        .header("Authorization", "Bearer " + superAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("organizationId", newOrgId,
+                                "planCode", "PRO", "status", "TRIAL", "autoRenew", true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.autoRenew").value(false))
+                .andExpect(jsonPath("$.maxBranches").value(trial.get("max_branches")));
+
+        mockMvc.perform(post("/api/v1/platform/licenses")
+                        .header("Authorization", "Bearer " + gerenteToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("organizationId", newOrgId,
+                                "planCode", "PRO", "status", "ACTIVA", "autoRenew", true))))
+                .andExpect(status().isForbidden());
+
         // Arbitrary client-supplied payment status never creates membership commissions.
         mockMvc.perform(post("/api/v1/platform/commission-ledger/calculate")
                         .header("Authorization", "Bearer " + superAdminToken)
