@@ -373,7 +373,7 @@ public class SupplementPaymentLinkService {
                 """,(r,n)->r.getString(1),link.orderId());
             if(owners.size()==1) {
                 jdbc.update("UPDATE supplement_payment_links SET status='EXPIRED',updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",link.id());
-                orders.cancelOrder(owners.getFirst(),link.orderId(),"Cancelacion Orders sandbox verificada");
+                orders.cancelConfirmedSandboxOrder(link.orderId(),event,payment.id());
                 result="APPLIED";
                 jdbc.update("UPDATE supplement_gateway_commands SET status='CONFIRMED',updated_at_utc=CURRENT_TIMESTAMP WHERE order_id=? AND kind='CANCEL' AND status IN ('REQUESTED','UNKNOWN')",link.orderId());
                 orders.releaseConfirmedSandboxCancellationHold(link.orderId(),payment.id());
@@ -382,7 +382,7 @@ public class SupplementPaymentLinkService {
                 jdbc.update("UPDATE supplement_payment_links SET status='REVIEW',updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",link.id());result="REVIEW";
             }
         }else if(payment.refundedAmountPen().signum()>0 || java.util.Set.of("refunded","charged_back","in_mediation").contains(payment.status())) {
-            orders.holdProviderPaymentForReview(link.orderId(),payment.id(),"MERCADOPAGO_SANDBOX",payment.status());
+            orders.holdProviderPaymentForReview(link.orderId(),payment.id(),"MERCADOPAGO_SANDBOX",payment.status(),payment.refundedAmountPen());
             jdbc.update("UPDATE supplement_payment_links SET status='REVIEW',updated_at_utc=CURRENT_TIMESTAMP WHERE id=?",link.id());result="REVIEW";
             if("refunded".equals(payment.status()))jdbc.update("UPDATE supplement_gateway_commands SET status='CONFIRMED',updated_at_utc=CURRENT_TIMESTAMP WHERE order_id=? AND kind='REFUND'",link.orderId());
         }else if("approved".equals(payment.status())) {

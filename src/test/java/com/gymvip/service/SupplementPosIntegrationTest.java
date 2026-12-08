@@ -14,6 +14,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.context.transaction.TestTransaction;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,13 +32,23 @@ class SupplementPosIntegrationTest {
     @Autowired ObjectMapper json;
     UUID org=UUID.randomUUID(),branch=UUID.randomUUID(),otherBranch=UUID.randomUUID();
     UUID actor=UUID.randomUUID(),member=UUID.randomUUID(),client=UUID.randomUUID(),product=UUID.randomUUID(),foreignProduct=UUID.randomUUID();
+    UUID cashRegister;
     String staffEmail=actor+"@example.test",memberEmail=member+"@example.test";
-    @BeforeEach void fixture(){
+    @BeforeEach void fixture()throws Exception{
         jdbc.update("INSERT INTO organizations(id,code,name) VALUES(?,?,?)",org,org.toString(),"POS QA");
         for(UUID id:List.of(branch,otherBranch))jdbc.update("INSERT INTO branches(id,organization_id,code,name) VALUES(?,?,?,?)",id,org,id.toString(),"Sede POS QA");
         account(actor,staffEmail,"RECEPCION");account(member,memberEmail,"CLIENTE");
         jdbc.update("INSERT INTO clients(id,account_id,branch_id,member_code,first_name,last_name,birth_date) VALUES(?,?,?,?,'Socio','POS',DATE '1990-01-01')",client,member,branch,client.toString().substring(0,16));
         for(UUID id:List.of(product,foreignProduct))jdbc.update("INSERT INTO supplements(id,branch_id,name,brand,category,presentation,net_content,description,price_pen,availability,published,stock,created_at_utc,updated_at_utc) VALUES(?,?,?,'QA','OTROS','Unidad','1','Sintetico',14,'DISPONIBLE',true,5,NOW(),NOW())",id,id.equals(product)?branch:otherBranch,id.toString());
+        String opened=mvc.perform(post("/api/v1/finance/cash-registers/open")
+            .param("organizationId",org.toString()).param("branchId",branch.toString())
+            .with(user(staffEmail).authorities(new SimpleGrantedAuthority("ROLE_RECEPCION"),new SimpleGrantedAuthority("payments.create")))
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of(
+                "requestId",UUID.randomUUID(),"openingPen",0,"notes","Apertura sintética POS QA"))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ABIERTA"))
+            .andExpect(jsonPath("$.revision").value(0)).andReturn().getResponse().getContentAsString();
+        cashRegister=UUID.fromString(json.readTree(opened).path("registerId").asText());
+        assertEquals("SANDBOX",jdbc.queryForObject("SELECT payment_environment FROM cash_registers WHERE id=?",String.class,cashRegister));
     }
     void account(UUID id,String email,String role){
         jdbc.update("INSERT INTO accounts(id,email,password_hash,organization_id,primary_branch_id) VALUES(?,?,'unused',?,?)",id,email,org,branch);
@@ -52,7 +64,8 @@ class SupplementPosIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(body)));
     }
     ResultActions submit(Map<String,Object> body)throws Exception{return submit(body,"RECEPCION","orders.dispatch","payments.create");}
-    @Test void posReservesOnceKeepsBuyerAndStaffSeparateAndDoesNotTouchMemberCart()throws Exception{
+    @Test @Transactional
+    void posReservesOnceKeepsBuyerAndStaffSeparateAndDoesNotTouchMemberCart()throws Exception{
         UUID cart=UUID.randomUUID();
         jdbc.update("INSERT INTO member_carts(id,account_id) VALUES(?,?)",cart,member);
         jdbc.update("INSERT INTO member_cart_items(id,cart_id,supplement_id,quantity) VALUES(?,?,?,1)",UUID.randomUUID(),cart,product);
@@ -66,7 +79,9 @@ class SupplementPosIntegrationTest {
         assertEquals(member,jdbc.queryForObject("SELECT account_id FROM supplement_orders WHERE id=?",UUID.class,order));
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM supplement_order_audit WHERE order_id=? AND action='ORDER_CREATED' AND actor=?",Integer.class,order,staffEmail));
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM member_cart_items WHERE cart_id=?",Integer.class,cart));
-        var staffAuth=user(staffEmail).authorities(new SimpleGrantedAuthority("ROLE_RECEPCION"),new SimpleGrantedAuthority("orders.dispatch"),new SimpleGrantedAuthority("payments.create"));
+        assertEquals(cashRegister,jdbc.queryForObject("SELECT cash_register_id FROM supplement_pos_commands WHERE order_id=?",UUID.class,order));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM cash_movements WHERE cash_register_id=?",Integer.class,cashRegister));
+        var staffAuth=user(staffEmail).authorities(new SimpleGrantedAuthority("ROLE_RECEPCION"),new SimpleGrantedAuthority("orders.dispatch"),new SimpleGrantedAuthority("payments.read"),new SimpleGrantedAuthority("payments.create"));
         mvc.perform(post("/api/v1/admin/orders/{id}/ready-for-pickup",order).with(staffAuth)).andExpect(status().isConflict());
         mvc.perform(post("/api/v1/admin/orders/{id}/approve-payment",order).with(staffAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"verifiedAmountPen\":28}")).andExpect(status().isOk()).andExpect(jsonPath("$.paymentStatus").value("VERIFICADO"));
@@ -98,6 +113,8 @@ class SupplementPosIntegrationTest {
             assertEquals(responses.get(0).get(60,TimeUnit.SECONDS),responses.get(1).get(60,TimeUnit.SECONDS));
             assertEquals(4,jdbc.queryForObject("SELECT stock FROM supplements WHERE id=?",Integer.class,product));
             assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM supplement_orders WHERE client_id=?",Integer.class,client));
+            assertEquals(cashRegister,jdbc.queryForObject("SELECT cash_register_id FROM supplement_pos_commands WHERE actor_account_id=?",UUID.class,actor));
+            assertEquals(1,jdbc.queryForObject("SELECT revision FROM cash_registers WHERE id=?",Integer.class,cashRegister));
         }finally{pool.shutdownNow();}
     }
     @Test void anotherCompanyAndAnotherStaffBranchCannotOperate()throws Exception{
@@ -173,8 +190,13 @@ class SupplementPosIntegrationTest {
         submit(request(UUID.randomUUID(),product,1),role,"orders.dispatch","payments.create").andExpect(status().isCreated());
     }
     @AfterEach void cleanup(){
+        // The payment lifecycle joins this test transaction; rollback preserves the
+        // append-only receipt/cash guards instead of deleting financial history.
+        if(TestTransaction.isActive())return;
         jdbc.update("DELETE FROM supplement_orders WHERE client_id=?",client);
         jdbc.update("DELETE FROM supplement_pos_commands WHERE actor_account_id=?",actor);
+        jdbc.update("DELETE FROM cash_operation_commands WHERE actor_account_id=?",actor);
+        jdbc.update("DELETE FROM cash_registers WHERE id=?",cashRegister);
         jdbc.update("DELETE FROM supplement_stock_movements WHERE supplement_id IN (?,?)",product,foreignProduct);
         jdbc.update("DELETE FROM member_carts WHERE account_id=?",member);
         jdbc.update("DELETE FROM notification_outbox WHERE recipient=?",client.toString());

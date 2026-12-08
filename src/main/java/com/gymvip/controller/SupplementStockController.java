@@ -44,7 +44,7 @@ public class SupplementStockController {
     }
 
     @PostMapping("/{id}/stock/entries")
-    @PreAuthorize("hasAuthority('supplements.stock.receive')")
+    @PreAuthorize("hasAuthority('supplements.stock.receive') and !hasAnyRole('SUPER_ADMIN','SOPORTE_PLATAFORMA')")
     @ResponseStatus(HttpStatus.CREATED)
     public StockMovementDto receive(@PathVariable UUID id, @Valid @RequestBody StockEntryRequest request, Authentication auth) {
         checkProduct(id, request.branchId(), auth);
@@ -52,7 +52,7 @@ public class SupplementStockController {
     }
 
     @PostMapping("/{id}/stock/movement")
-    @PreAuthorize("hasAuthority('supplements.stock.adjust')")
+    @PreAuthorize("hasAuthority('supplements.stock.adjust') and !hasAnyRole('SUPER_ADMIN','SOPORTE_PLATAFORMA')")
     @ResponseStatus(HttpStatus.CREATED)
     public StockMovementDto recordMovement(@PathVariable UUID id, @Valid @RequestBody StockMovementRequest request, Authentication auth) {
         checkProduct(id, null, auth);

@@ -67,46 +67,26 @@ class EnterpriseOperationsTest {
     }
 
     @Test
-    void cashRegisterPreventsDoubleOpenAndComputesExpectedBalanceOnMovementsAndClose() {
+    void legacyCashRequestsRequireIdentifiedAndRevisedContract() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         TenantScopeResolver scope = mock(TenantScopeResolver.class);
         AuditService audit = mock(AuditService.class);
-        Account actor = mockAdmin();
-        UUID branchId = TenantScopeResolver.DEFAULT_BRANCH_ID;
-        UUID cashId = UUID.randomUUID();
-
-        when(scope.resolveActor(any())).thenReturn(actor);
-        when(scope.effectiveBranchId(eq(actor), isNull())).thenReturn(branchId);
-        when(scope.effectiveBranchId(eq(actor), eq(branchId))).thenReturn(branchId);
-        when(scope.effectiveOrganizationId(eq(actor), isNull())).thenReturn(TenantScopeResolver.DEFAULT_ORG_ID);
-
         SupplementStockService stock = mock(SupplementStockService.class);
-        EnterpriseOperationsController ctrl = new EnterpriseOperationsController(jdbc, scope, audit, stock);
-        var auth = new UsernamePasswordAuthenticationToken("admin@vipcenterfit.pe", null);
-
-        when(jdbc.queryForObject(contains("FROM cash_registers WHERE branch_id"), eq(Integer.class), eq(branchId)))
-                .thenReturn(0);
-        var openResp = ctrl.openCashRegister(new EnterpriseOperationsController.OpenCashRequest(null, new BigDecimal("200.00"), "Turno mañana"), auth);
-        assertEquals(201, openResp.getStatusCode().value());
-
-        when(jdbc.queryForList(contains("FROM cash_registers WHERE id"), eq(cashId)))
-                .thenReturn(List.of(Map.of(
-                        "branch_id", branchId,
-                        "status", "ABIERTA",
-                        "expected_closing_pen", new BigDecimal("200.00")
-                )));
-        var movResp = ctrl.recordCashMovement(cashId, new EnterpriseOperationsController.CashMovementRequest(
-                "INGRESO", "EFECTIVO", new BigDecimal("50.00"), "Venta agua mineral"), auth);
-        assertEquals(201, movResp.getStatusCode().value());
-        assertEquals(new BigDecimal("250.00"), movResp.getBody().get("expectedClosingPen"));
-
-        var closeResp = ctrl.closeCashRegister(cashId, Map.of("declaredClosingPen", new BigDecimal("250.00")), auth);
-        assertEquals(200, closeResp.getStatusCode().value());
-        assertEquals("CERRADA", closeResp.getBody().get("status"));
+        var ctrl = new EnterpriseOperationsController(jdbc, scope, audit, stock);
+        var auth = new UsernamePasswordAuthenticationToken("admin@example.test", null);
+        UUID cashId = UUID.randomUUID();
+        assertAll(
+                () -> assertThrows(com.gymvip.exception.ConflictException.class, () -> ctrl.openCashRegister(
+                        new EnterpriseOperationsController.OpenCashRequest(null, new BigDecimal("200.00"), "Turno de prueba"), auth)),
+                () -> assertThrows(com.gymvip.exception.ConflictException.class, () -> ctrl.recordCashMovement(cashId,
+                        new EnterpriseOperationsController.CashMovementRequest("INGRESO", "EFECTIVO", new BigDecimal("50.00"), "Venta de prueba"), auth)),
+                () -> assertThrows(com.gymvip.exception.ConflictException.class, () -> ctrl.closeCashRegister(cashId,
+                        Map.of("declaredClosingPen", new BigDecimal("250.00")), auth)));
+        verifyNoInteractions(jdbc, scope, audit, stock);
     }
 
     @Test
-    void createSupplierValidatesElevenDigitRucAndLoyaltyRequiresOptIn() {
+    void supplierValidationAndLegacyLoyaltyContractRemainFailClosed() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         TenantScopeResolver scope = mock(TenantScopeResolver.class);
         AuditService audit = mock(AuditService.class);
@@ -127,24 +107,10 @@ class EnterpriseOperationsTest {
         assertEquals(201, okSupplier.getStatusCode().value());
 
         UUID clientId = UUID.randomUUID();
-        UUID branchId = TenantScopeResolver.DEFAULT_BRANCH_ID;
-        UUID orgId = TenantScopeResolver.DEFAULT_ORG_ID;
-        when(scope.effectiveBranchId(eq(actor), eq(branchId))).thenReturn(branchId);
-        when(scope.effectiveOrganizationId(eq(actor), eq(orgId))).thenReturn(orgId);
-        when(jdbc.queryForList(contains("FROM clients c LEFT JOIN branches b"), eq(clientId)))
-                .thenReturn(List.of(Map.of("branch_id", branchId, "organization_id", orgId)));
-
-        when(jdbc.queryForList(contains("FROM loyalty_balances"), eq(clientId)))
-                .thenReturn(List.of(Map.of("enrolled", false, "points_balance", 0, "lifetime_points", 0)));
-        var rejectedPts = ctrl.recordLoyaltyPoints(clientId, Map.of("pointsDelta", 50, "reason", "Bono"), auth);
-        assertEquals(400, rejectedPts.getStatusCode().value());
-
-        when(jdbc.queryForList(contains("FROM loyalty_balances"), eq(clientId)))
-                .thenReturn(List.of(Map.of("enrolled", true, "points_balance", 480, "lifetime_points", 480)));
-        var okPts = ctrl.recordLoyaltyPoints(clientId, Map.of("pointsDelta", 30, "reason", "Asistencia mensual"), auth);
-        assertEquals(200, okPts.getStatusCode().value());
-        assertEquals(510, okPts.getBody().get("pointsBalance"));
-        assertEquals("ORO", okPts.getBody().get("tierLevel"));
+        clearInvocations(jdbc, scope, audit, stock);
+        assertThrows(com.gymvip.exception.ConflictException.class, () -> ctrl.recordLoyaltyPoints(clientId,
+                Map.of("pointsDelta", 30, "reason", "Ajuste de prueba"), auth));
+        verifyNoInteractions(jdbc, scope, audit, stock);
 
         // Cross-tenant asset status mutation must be rejected by TenantScopeResolver
         UUID foreignAssetId = UUID.randomUUID();
@@ -193,19 +159,21 @@ class EnterpriseOperationsTest {
         verify(stock,never()).recordMovement(any(),any(),any());
     }
 
-    @Test void platformCashRegisterBelongsToTheSelectedBranchCompany() {
-        JdbcTemplate jdbc=mock(JdbcTemplate.class); TenantScopeResolver scope=mock(TenantScopeResolver.class);
-        Account actor=mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN"));
-        UUID branch=UUID.randomUUID(), company=UUID.randomUUID();
+    @Test void platformCannotOpenTheCurrentCashRegisterEvenWithExplicitCompanyAndBranch() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        TenantScopeResolver scope = mock(TenantScopeResolver.class);
+        AuditService audit = mock(AuditService.class);
+        Account actor = mockAdmin(); actor.setRoles(Set.of("SUPER_ADMIN"));
+        UUID branch = UUID.randomUUID(), company = UUID.randomUUID();
         when(scope.resolveActor(any())).thenReturn(actor);
-        when(scope.isGlobalPlatformRole(actor)).thenReturn(true);
-        when(scope.effectiveBranchId(actor,branch)).thenReturn(branch);
-        when(jdbc.queryForObject(contains("FROM branches"),eq(UUID.class),eq(branch))).thenReturn(company);
-        var controller=new EnterpriseOperationsController(jdbc,scope,mock(AuditService.class),mock(SupplementStockService.class));
-        controller.openCashRegister(new EnterpriseOperationsController.OpenCashRequest(branch,BigDecimal.TEN,"Inicio"),
-            new UsernamePasswordAuthenticationToken(actor.getEmail(),null));
-        verify(jdbc).update(contains("INSERT INTO cash_registers"),any(),eq(company),eq(branch),eq(actor.getEmail()),
-            eq(BigDecimal.TEN),eq(BigDecimal.TEN),eq("Inicio"));
+        var cash = new com.gymvip.service.CashRegisterService(jdbc, scope, audit, true);
+        var controller = new com.gymvip.controller.CashRegisterController(cash);
+        var auth = new UsernamePasswordAuthenticationToken(actor.getEmail(), null,
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("payments.create")));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> controller.open(company, branch,
+                new com.gymvip.controller.CashRegisterController.Open(UUID.randomUUID(), BigDecimal.TEN, "Inicio de prueba"), auth));
+        verifyNoInteractions(jdbc, audit);
+        verify(scope, never()).operationalScopeForActor(any(), any(), any());
     }
 
     @Test void platformCannotMixPurchaseBranchAndSupplierCompanies() {

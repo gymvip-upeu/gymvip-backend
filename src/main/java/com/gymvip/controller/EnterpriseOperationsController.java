@@ -34,14 +34,15 @@ public class EnterpriseOperationsController {
     private final TenantScopeResolver scope;
     private final AuditService audit;
     private final SupplementStockService stock;
+    private final com.gymvip.service.StaffShiftSchedulingService shiftScheduling;
 
-    public EnterpriseOperationsController(JdbcTemplate jdbc, TenantScopeResolver scope, AuditService audit, SupplementStockService stock) {
-        this.jdbc = jdbc;
-        this.scope = scope;
-        this.audit = audit;
-        this.stock = stock;
+    public EnterpriseOperationsController(JdbcTemplate jdbc,TenantScopeResolver scope,AuditService audit,SupplementStockService stock) {
+        this(jdbc,scope,audit,stock,new com.gymvip.service.StaffShiftSchedulingService(jdbc,scope,audit,java.time.Clock.systemUTC()));
     }
-
+    @org.springframework.beans.factory.annotation.Autowired
+    public EnterpriseOperationsController(JdbcTemplate jdbc,TenantScopeResolver scope,AuditService audit,SupplementStockService stock,com.gymvip.service.StaffShiftSchedulingService shiftScheduling) {
+        this.jdbc=jdbc;this.scope=scope;this.audit=audit;this.stock=stock;this.shiftScheduling=shiftScheduling;
+    }
     // =========================================================================
     // 1. RECURSOS HUMANOS Y TURNOS (EMP-03)
     // =========================================================================
@@ -94,36 +95,27 @@ public class EnterpriseOperationsController {
     @GetMapping("/hr/shifts")
     @PreAuthorize("hasAuthority('employees.read')")
     public List<Map<String, Object>> listShifts(Authentication auth, @RequestParam(required = false) UUID branchId) {
-        Account actor = scope.resolveActor(auth);
-        UUID effectiveBranch = operationalBranch(actor, branchId);
-        return jdbc.queryForList(
-                "SELECT s.id, s.account_id, a.email, s.branch_id, s.shift_date, s.start_time, s.end_time, s.status, s.notes " +
-                        "FROM staff_shifts s JOIN accounts a ON a.id = s.account_id WHERE s.branch_id = ? ORDER BY s.shift_date DESC, s.start_time ASC LIMIT 100",
-                effectiveBranch
-        );
+        return shiftScheduling.list(auth,branchId);
     }
+
+    public record ShiftCommand(@jakarta.validation.constraints.NotNull UUID requestId,
+            @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.DecimalMax("2147483646") @jakarta.validation.constraints.Digits(integer=10,fraction=0) BigDecimal expectedRevision,
+            @jakarta.validation.constraints.NotBlank String action,String shiftDate,String startTime,String endTime,@jakarta.validation.constraints.Size(max=400) String notes,
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(min=8,max=300) String reason,@jakarta.validation.constraints.AssertTrue boolean confirmed){}
+    @PostMapping("/hr/shifts/{id}/commands") @PreAuthorize("hasAuthority('employees.create')")
+    public ResponseEntity<?> changeShift(@PathVariable UUID id,@RequestParam UUID organizationId,@RequestParam UUID branchId,Authentication auth,@jakarta.validation.Valid @RequestBody ShiftCommand c){
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(shiftScheduling.change(auth,organizationId,branchId,id,new com.gymvip.service.StaffShiftSchedulingService.Command(c.requestId(),c.expectedRevision().intValueExact(),c.action(),c.shiftDate(),c.startTime(),c.endTime(),c.notes(),c.reason(),c.confirmed())));
+    }
+    @GetMapping("/hr/shifts/{id}/schedule-history") @PreAuthorize("hasAuthority('employees.read')")
+    public ResponseEntity<?> shiftHistory(@PathVariable UUID id,@RequestParam UUID organizationId,@RequestParam UUID branchId,Authentication auth){return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(shiftScheduling.history(auth,organizationId,branchId,id));}
 
     public record CreateShiftRequest(UUID accountId, UUID branchId, String shiftDate, String startTime, String endTime, String notes) {}
 
     @PostMapping("/hr/shifts")
     @PreAuthorize("hasAuthority('employees.create')")
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public ResponseEntity<Map<String, Object>> createShift(@RequestBody CreateShiftRequest req, Authentication auth) {
-        Account actor = scope.resolveActor(auth);
-        UUID branchId = operationalBranch(actor, req.branchId());
-        if (req.accountId() == null || req.shiftDate() == null || req.startTime() == null || req.endTime() == null) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Cuenta, fecha y horario son obligatorios."));
-        }
-        verifyAccountInOrg(req.accountId(), actor, branchId);
-        UUID id = UUID.randomUUID();
-        jdbc.update(
-                "INSERT INTO staff_shifts(id, account_id, branch_id, shift_date, start_time, end_time, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                id, req.accountId(), branchId, Date.valueOf(req.shiftDate()),
-                Time.valueOf(req.startTime().length() == 5 ? req.startTime() + ":00" : req.startTime()),
-                Time.valueOf(req.endTime().length() == 5 ? req.endTime() + ":00" : req.endTime()),
-                req.notes()
-        );
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id, "status", "PROGRAMADO"));
+        return ResponseEntity.status(HttpStatus.CREATED).body(shiftScheduling.create(auth,req.branchId(),req.accountId(),req.shiftDate(),req.startTime(),req.endTime(),req.notes()));
     }
 
     // =========================================================================
@@ -397,23 +389,7 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('payments.create')")
     @Transactional
     public ResponseEntity<Map<String, Object>> openCashRegister(@RequestBody OpenCashRequest req, Authentication auth) {
-        Account actor = scope.resolveActor(auth);
-        UUID branchId = operationalBranch(actor, req.branchId());
-        UUID orgId = organizationForBranch(actor, branchId);
-        BigDecimal opening = req.openingAmountPen() != null ? req.openingAmountPen() : BigDecimal.ZERO;
-        if (opening.signum() < 0) {
-            return ResponseEntity.badRequest().body(Map.of("message", "El monto inicial de caja no puede ser negativo."));
-        }
-        Integer openCount = jdbc.queryForObject("SELECT count(*) FROM cash_registers WHERE branch_id = ? AND status = 'ABIERTA'", Integer.class, branchId);
-        if (openCount != null && openCount > 0) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Ya existe una caja abierta en esta sede. Ciérrela antes de abrir otra."));
-        }
-        UUID id = UUID.randomUUID();
-        jdbc.update(
-                "INSERT INTO cash_registers(id, organization_id, branch_id, opened_by, opening_amount_pen, expected_closing_pen, status, notes) VALUES (?, ?, ?, ?, ?, ?, 'ABIERTA', ?)",
-                id, orgId, branchId, actor.getEmail(), opening, opening, req.notes()
-        );
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id, "status", "ABIERTA", "openingAmountPen", opening));
+        throw new com.gymvip.exception.ConflictException("El formulario de caja cambió. Actualiza el portal para usar la operación identificada y el arqueo explícito.");
     }
 
     public record CashMovementRequest(String movementType, String paymentMethod, BigDecimal amountPen, String concept) {}
@@ -422,50 +398,14 @@ public class EnterpriseOperationsController {
     @PreAuthorize("hasAuthority('payments.create')")
     @Transactional
     public ResponseEntity<Map<String, Object>> recordCashMovement(@PathVariable UUID id, @RequestBody CashMovementRequest req, Authentication auth) {
-        Account actor = scope.resolveActor(auth);
-        List<Map<String, Object>> reg = jdbc.queryForList("SELECT branch_id, status, expected_closing_pen FROM cash_registers WHERE id = ? FOR UPDATE", id);
-        if (reg.isEmpty()) return ResponseEntity.notFound().build();
-        if (!"ABIERTA".equals(reg.getFirst().get("status"))) {
-            return ResponseEntity.badRequest().body(Map.of("message", "No se pueden registrar movimientos en una caja cerrada."));
-        }
-        scope.effectiveBranchId(actor, (UUID) reg.getFirst().get("branch_id"));
-        if (req.amountPen() == null || req.amountPen().signum() <= 0 || req.concept() == null || req.concept().isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Monto positivo y concepto son obligatorios."));
-        }
-        String type = "EGRESO".equalsIgnoreCase(req.movementType()) ? "EGRESO" : "INGRESO";
-        BigDecimal currentExpected = (BigDecimal) reg.getFirst().get("expected_closing_pen");
-        BigDecimal nextExpected = "EGRESO".equals(type) ? currentExpected.subtract(req.amountPen()) : currentExpected.add(req.amountPen());
-        UUID movId = UUID.randomUUID();
-        jdbc.update(
-                "INSERT INTO cash_movements(id, cash_register_id, branch_id, movement_type, source_module, amount_pen, payment_method, concept, actor_email) VALUES (?, ?, ?, ?, 'CAJA_MANUAL', ?, ?, ?, ?)",
-                movId, id, reg.getFirst().get("branch_id"), type, req.amountPen(),
-                req.paymentMethod() != null ? req.paymentMethod().toUpperCase(Locale.ROOT) : "EFECTIVO",
-                req.concept().trim(), actor.getEmail()
-        );
-        jdbc.update("UPDATE cash_registers SET expected_closing_pen = ? WHERE id = ?", nextExpected, id);
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", movId, "expectedClosingPen", nextExpected));
+        throw new com.gymvip.exception.ConflictException("El formulario de caja cambió. Actualiza el portal para usar la operación identificada y el arqueo explícito.");
     }
 
     @PostMapping("/cash-registers/{id}/close")
     @PreAuthorize("hasAuthority('payments.create')")
     @Transactional
     public ResponseEntity<Map<String, Object>> closeCashRegister(@PathVariable UUID id, @RequestBody Map<String, Object> body, Authentication auth) {
-        Account actor = scope.resolveActor(auth);
-        List<Map<String, Object>> reg = jdbc.queryForList("SELECT branch_id, status, expected_closing_pen FROM cash_registers WHERE id = ? FOR UPDATE", id);
-        if (reg.isEmpty()) return ResponseEntity.notFound().build();
-        if (!"ABIERTA".equals(reg.getFirst().get("status"))) {
-            return ResponseEntity.badRequest().body(Map.of("message", "La caja ya se encuentra cerrada."));
-        }
-        scope.effectiveBranchId(actor, (UUID) reg.getFirst().get("branch_id"));
-        BigDecimal declared = body.get("declaredClosingPen") != null
-                ? new BigDecimal(String.valueOf(body.get("declaredClosingPen")))
-                : (BigDecimal) reg.getFirst().get("expected_closing_pen");
-        if (declared.signum() < 0) {
-            return ResponseEntity.badRequest().body(Map.of("message", "El monto de cierre declarado no puede ser negativo."));
-        }
-        jdbc.update("UPDATE cash_registers SET status = 'CERRADA', closed_by = ?, declared_closing_pen = ?, closed_at_utc = NOW() WHERE id = ?",
-                actor.getEmail(), declared, id);
-        return ResponseEntity.ok(Map.of("id", id, "status", "CERRADA", "declaredClosingPen", declared));
+        throw new com.gymvip.exception.ConflictException("El formulario de caja cambió. Actualiza el portal para usar la operación identificada y el arqueo explícito.");
     }
 
     // =========================================================================
@@ -475,58 +415,19 @@ public class EnterpriseOperationsController {
     @GetMapping("/loyalty/clients/{clientId}")
     @PreAuthorize("hasAuthority('members.read')")
     public Map<String, Object> getLoyaltyBalance(@PathVariable UUID clientId, Authentication auth) {
-        Account actor = scope.resolveActor(auth);
-        verifyClientScope(clientId, actor);
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT client_id, enrolled, points_balance, lifetime_points, tier_level FROM loyalty_balances WHERE client_id = ?",
-                clientId
-        );
-        if (rows.isEmpty()) {
-            return Map.of("clientId", clientId, "enrolled", false, "pointsBalance", 0, "lifetimePoints", 0, "tierLevel", "BRONCE");
-        }
-        return rows.getFirst();
+        throw new com.gymvip.exception.ConflictException("Actualiza la consulta de fidelización para utilizar empresa, sede y capacidades explícitas.");
     }
 
     @PostMapping("/loyalty/clients/{clientId}/opt-in")
     @PreAuthorize("hasAuthority('members.update')")
-    @Transactional
     public ResponseEntity<Map<String, Object>> toggleLoyalty(@PathVariable UUID clientId, @RequestBody Map<String, Boolean> body, Authentication auth) {
-        Account actor = scope.resolveActor(auth);
-        verifyClientScope(clientId, actor);
-        boolean enrolled = Boolean.TRUE.equals(body.get("enrolled"));
-        int count = jdbc.queryForObject("SELECT count(*) FROM loyalty_balances WHERE client_id = ?", Integer.class, clientId);
-        if (count == 0) {
-            jdbc.update("INSERT INTO loyalty_balances(client_id, enrolled) VALUES (?, ?)", clientId, enrolled);
-        } else {
-            jdbc.update("UPDATE loyalty_balances SET enrolled = ?, updated_at_utc = NOW() WHERE client_id = ?", enrolled, clientId);
-        }
-        return ResponseEntity.ok(Map.of("clientId", clientId, "enrolled", enrolled));
+        throw new com.gymvip.exception.ConflictException("Actualiza el formulario de fidelización: se requieren identidad de operación, revisión y consentimiento.");
     }
 
     @PostMapping("/loyalty/clients/{clientId}/points")
     @PreAuthorize("hasAuthority('members.update')")
-    @Transactional
     public ResponseEntity<Map<String, Object>> recordLoyaltyPoints(@PathVariable UUID clientId, @RequestBody Map<String, Object> body, Authentication auth) {
-        Account actor = scope.resolveActor(auth);
-        verifyClientScope(clientId, actor);
-        int delta = body.get("pointsDelta") instanceof Number n ? n.intValue() : 0;
-        String reason = String.valueOf(body.getOrDefault("reason", "Bonificación operativa"));
-        if (delta == 0) return ResponseEntity.badRequest().body(Map.of("message", "La variación de puntos debe ser distinta de 0."));
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT enrolled, points_balance, lifetime_points FROM loyalty_balances WHERE client_id = ? FOR UPDATE", clientId);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.getFirst().get("enrolled"))) {
-            return ResponseEntity.badRequest().body(Map.of("message", "El socio no tiene habilitada la fidelización opt-in."));
-        }
-        int cur = ((Number) rows.getFirst().get("points_balance")).intValue();
-        int life = ((Number) rows.getFirst().get("lifetime_points")).intValue();
-        int next = cur + delta;
-        if (next < 0) return ResponseEntity.badRequest().body(Map.of("message", "Saldo insuficiente de puntos."));
-        int nextLife = delta > 0 ? life + delta : life;
-        String tier = nextLife >= 2000 ? "BLACK_VIP" : nextLife >= 500 ? "ORO" : "BRONCE";
-        jdbc.update("UPDATE loyalty_balances SET points_balance = ?, lifetime_points = ?, tier_level = ?, updated_at_utc = NOW() WHERE client_id = ?",
-                next, nextLife, tier, clientId);
-        jdbc.update("INSERT INTO loyalty_transactions(id, client_id, points_delta, reason, actor_email) VALUES (?, ?, ?, ?, ?)",
-                UUID.randomUUID(), clientId, delta, reason, actor.getEmail());
-        return ResponseEntity.ok(Map.of("clientId", clientId, "pointsBalance", next, "tierLevel", tier));
+        throw new com.gymvip.exception.ConflictException("Actualiza el formulario de puntos para registrar un ajuste entero, revisado e identificado.");
     }
 
     private UUID requestedOrganization(Account actor, UUID requested) {
@@ -569,17 +470,5 @@ public class EnterpriseOperationsController {
             throw new AccessDeniedException("El colaborador no está asignado a tu sede.");
     }
 
-    private void verifyClientScope(UUID clientId, Account actor) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT c.branch_id, b.organization_id FROM clients c LEFT JOIN branches b ON b.id = c.branch_id WHERE c.id = ?",
-                clientId
-        );
-        if (rows.isEmpty()) {
-            throw new IllegalArgumentException("Socio no encontrado.");
-        }
-        UUID branchId = (UUID) rows.getFirst().get("branch_id");
-        UUID orgId = (UUID) rows.getFirst().get("organization_id");
-        if (orgId != null) scope.effectiveOrganizationId(actor, orgId);
-        if (branchId != null) scope.effectiveBranchId(actor, branchId);
-    }
+
 }

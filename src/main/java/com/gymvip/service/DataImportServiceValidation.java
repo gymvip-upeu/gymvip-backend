@@ -182,11 +182,28 @@ final class DataImportServiceValidation {
                     plannedTrainers.add(List.of(branch.toString(), normalizedEmail(row.data().get("correo"))));
                 }
                 result.add(resolved);
-            } catch (IllegalArgumentException | AccessDeniedException error) {
+            } catch (IllegalArgumentException | AccessDeniedException | com.gymvip.exception.ConflictException error) {
                 result.add(row.error(error));
             }
         }
+        rejectOverlappingClasses(result);
         return result;
+    }
+
+    private record ClassWindow(int index,LocalDateTime start,LocalDateTime end){}
+    private void rejectOverlappingClasses(List<RowPlan> rows){
+        var groups=new HashMap<String,List<ClassWindow>>();
+        for(int i=0;i<rows.size();i++){
+            var row=rows.get(i);if(!row.sheet().equals("CLASES")||row.state()!=State.VALID)continue;
+            var start=LocalDateTime.parse(row.data().get("inicio"));
+            groups.computeIfAbsent(row.organization()+":"+normalizedEmail(row.data().get("entrenador_correo")),ignored->new ArrayList<>()).add(new ClassWindow(i,start,start.plusMinutes(Integer.parseInt(row.data().get("duracion_minutos")))));
+        }
+        var conflicts=new HashSet<Integer>();
+        for(var windows:groups.values()){
+            windows.sort(Comparator.comparing(ClassWindow::start).thenComparingInt(ClassWindow::index));ClassWindow longest=null;
+            for(var window:windows){if(longest!=null&&window.start().isBefore(longest.end())){conflicts.add(longest.index());conflicts.add(window.index());}if(longest==null||window.end().isAfter(longest.end()))longest=window;}
+        }
+        for(int index:conflicts)rows.set(index,rows.get(index).error(new com.gymvip.exception.ConflictException("El archivo incluye clases del mismo entrenador con horarios cruzados. Corrige o excluye esas filas y vuelve a validar.")));
     }
 
     private String companyError(Organization org, RowPlan declaration, boolean aliasConflict, boolean alreadyStaged) {
@@ -278,7 +295,11 @@ final class DataImportServiceValidation {
         if (row.sheet().equals("CLASES")) {
             String coach = d.get("entrenador_correo");
             var trainer = trainer(org, branch, coach, lock);
-            if (trainer != null && "ACTIVO".equals(trainer.get("status"))) return row;
+            if (trainer != null && "ACTIVO".equals(trainer.get("status"))) {
+                var calendar=new OperationalSchedule(jdbc);var start=LocalDateTime.parse(d.get("inicio"));
+                calendar.require(calendar.classIssues(org,branch,(UUID)trainer.get("id"),start,start.plusMinutes(Integer.parseInt(d.get("duracion_minutos"))),null));
+                return row;
+            }
             if (trainer != null && "PENDIENTE_ACTIVACION".equals(trainer.get("status"))
                     || requestedTrainers.contains(List.of(branch.toString(), normalizedEmail(coach)))) {
                 return row.with(State.PENDING_TRAINER, "La clase espera que se active un entrenador de esta sede.");

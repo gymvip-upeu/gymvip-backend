@@ -9,6 +9,18 @@ import java.util.UUID;
 @Entity
 @Table(name = "plans")
 public class Plan {
+    @Enumerated(EnumType.STRING)
+    @Column(name="access_mode",nullable=false,length=20)
+    private com.gymvip.model.PlanAccessTerms.Mode accessMode = com.gymvip.model.PlanAccessTerms.Mode.INDIVIDUAL;
+    @Column(name="max_members",nullable=false)
+    private int maxMembers = 1;
+    @Column(name="included_sessions")
+    private Integer includedSessions;
+
+    public com.gymvip.model.PlanAccessTerms getAccessTerms() { return new com.gymvip.model.PlanAccessTerms(accessMode,maxMembers,includedSessions); }
+    public void setAccessTerms(com.gymvip.model.PlanAccessTerms terms) {
+        accessMode=terms.mode(); maxMembers=terms.maxMembers(); includedSessions=terms.includedSessions();
+    }
 
     @Id
     private UUID id;
@@ -68,6 +80,7 @@ public class Plan {
     }
 
     public void validateInvariants() {
+        getAccessTerms();
         if (name == null || name.isBlank()) {
             throw new InvalidPlanException("El nombre del plan no puede estar vacío");
         }

@@ -27,7 +27,7 @@ class SupplementPosServiceTest {
     TenantScopeResolver tenants=mock(TenantScopeResolver.class);
     Authentication auth=mock(Authentication.class);
     Account actor=mock(Account.class);
-    UUID actorId=UUID.randomUUID(),memberAccount=UUID.randomUUID(),client=UUID.randomUUID(),org=UUID.randomUUID(),branch=UUID.randomUUID(),requestId=UUID.randomUUID(),product=UUID.randomUUID(),orderId=UUID.randomUUID();
+    UUID actorId=UUID.randomUUID(),memberAccount=UUID.randomUUID(),client=UUID.randomUUID(),org=UUID.randomUUID(),branch=UUID.randomUUID(),requestId=UUID.randomUUID(),product=UUID.randomUUID(),orderId=UUID.randomUUID(),cashRegister=UUID.randomUUID();
     AtomicReference<String> storedHash=new AtomicReference<>();
     AtomicReference<UUID> storedOrder=new AtomicReference<>();
     OrderDetailDto order=mock(OrderDetailDto.class);
@@ -46,9 +46,10 @@ class SupplementPosServiceTest {
             return List.of(((RowMapper)i.getArgument(1)).mapRow(row,0));
         });
         when(jdbc.query(contains("FROM clients c JOIN accounts"),any(RowMapper.class),eq(client),eq(branch),eq(org))).thenReturn(List.of(memberAccount));
+        when(jdbc.query(eq("SELECT id FROM cash_registers WHERE branch_id=? AND status='ABIERTA' AND payment_environment='SANDBOX' FOR UPDATE"),any(RowMapper.class),eq(branch))).thenReturn(List.of(cashRegister));
         when(orders.createOrder(eq(memberAccount),eq(client),any(MemberSupplementStock.class),anyList(),any(CheckoutRequest.class),eq("staff@example.test"))).thenReturn(order);
         when(order.id()).thenReturn(orderId);when(orders.getOrderById(orderId)).thenReturn(order);
-        when(jdbc.update(startsWith("UPDATE supplement_pos_commands"),eq(orderId),eq(actorId),eq(requestId))).thenAnswer(i->{storedOrder.set(orderId);return 1;});
+        when(jdbc.update(startsWith("UPDATE supplement_pos_commands"),eq(orderId),eq(cashRegister),eq(actorId),eq(requestId))).thenAnswer(i->{storedOrder.set(orderId);return 1;});
     }
     @Test void defaultDisabledNeverReadsCustomerOrChangesStock(){
         assertThrows(ConflictException.class,()->new SupplementPosService(jdbc,orders,tenants,false).create(auth,org,branch,request(1)));
@@ -60,6 +61,8 @@ class SupplementPosServiceTest {
         verify(orders,times(1)).createOrder(eq(memberAccount),eq(client),eq(new MemberSupplementStock(branch,false)),anyList(),
             eq(new CheckoutRequest("EFECTIVO_MOSTRADOR","Venta sintetica",null)),eq("staff@example.test"));
         verify(jdbc).update("UPDATE supplement_orders SET payment_environment='SANDBOX' WHERE id=?",orderId);
+        verify(jdbc).update("UPDATE supplement_pos_commands SET order_id=?,cash_register_id=? WHERE actor_account_id=? AND request_id=?",orderId,cashRegister,actorId,requestId);
+        verify(jdbc).update("UPDATE cash_registers SET revision=revision+1 WHERE id=?",cashRegister);
     }
     @Test void sameRequestCannotChangeQuantityOrNotes(){
         service.create(auth,org,branch,request(1));

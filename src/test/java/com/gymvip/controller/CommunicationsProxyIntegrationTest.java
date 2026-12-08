@@ -22,11 +22,19 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@org.springframework.context.annotation.Import(com.gymvip.support.IsolatedPostgresTestConfiguration.class)
+@org.springframework.test.context.TestPropertySource(properties={"spring.config.import=","app.seed.dev-defaults-enabled=false"})
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
 @WithMockUser(username = "admin@vipcenterfit.pe", roles = "RECEPCION")
 class CommunicationsProxyIntegrationTest {
+    @Autowired org.springframework.context.ApplicationContext staffFixtureContext;
+    @org.junit.jupiter.api.BeforeEach void assignedStaffFixture() {
+        com.gymvip.support.IsolatedStaffFixtures.ensure(staffFixtureContext);
+    }
+
+
     private static final String PATH = "/api/v1/communications";
 
     @Autowired MockMvc mvc;

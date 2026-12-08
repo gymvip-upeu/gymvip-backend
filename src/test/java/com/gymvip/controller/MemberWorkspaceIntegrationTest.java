@@ -28,9 +28,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@org.springframework.context.annotation.Import(com.gymvip.support.IsolatedPostgresTestConfiguration.class)
+@org.springframework.test.context.TestPropertySource(properties={"spring.config.import=","app.seed.dev-defaults-enabled=false"})
 @SpringBootTest @AutoConfigureMockMvc
 @WithMockUser(username="admin@vipcenterfit.pe",roles="ADMIN")
 class MemberWorkspaceIntegrationTest {
+    @Autowired org.springframework.context.ApplicationContext staffFixtureContext;
+
     @Autowired MemberWorkspaceService workspace;
     @Autowired MembershipService memberships;
     @Autowired PlanService plans;
@@ -45,6 +49,7 @@ class MemberWorkspaceIntegrationTest {
     MemberWorkspaceService.Registered member;
     UUID plan;
     @BeforeEach void createFixtures() {
+        com.gymvip.support.IsolatedStaffFixtures.ensure(staffFixtureContext);
         String doc=String.valueOf(10000000+new java.security.SecureRandom().nextInt(89999999));
         var request=new RegisterClientRequest("DemoMiembro",UUID.randomUUID().toString().substring(0,8),LocalDate.of(1990,1,1),"PE","DNI",doc,"999888777","member-"+UUID.randomUUID()+"@example.test");
         member=workspace.register(new MemberWorkspaceService.Registration(request,"Nota inicial",false),ACTOR);

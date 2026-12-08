@@ -42,8 +42,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest @AutoConfigureMockMvc @Import(CatalogIntegrationTest.TimeConfig.class)
-@WithMockUser(username="admin@vipcenterfit.pe",roles="ADMIN")
+@SpringBootTest(properties="spring.config.import=") @AutoConfigureMockMvc
+@Import({CatalogIntegrationTest.TimeConfig.class,com.gymvip.support.IsolatedPostgresTestConfiguration.class})
+@WithMockUser(username="catalog-admin@example.test",roles="ADMIN")
 class CatalogIntegrationTest {
     @Autowired CatalogService catalog;
     @Autowired CatalogImageValidator images;
@@ -52,7 +53,8 @@ class CatalogIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired MutableClock clock;
     @Autowired com.gymvip.service.MemberWorkspaceService workspace;
-    static final String ACTOR="admin@vipcenterfit.pe";
+    static final String ACTOR="catalog-admin@example.test";
+    final UUID adminFixture=UUID.randomUUID(), receptionFixture=UUID.randomUUID();
     static class MutableClock extends Clock {
         Instant now=Instant.parse("2026-11-02T17:00:00Z");
         public ZoneId getZone(){return ZoneOffset.UTC;}
@@ -60,7 +62,20 @@ class CatalogIntegrationTest {
         public Instant instant(){return now;}
     }
     @TestConfiguration static class TimeConfig {@Bean @Primary MutableClock catalogClock(){return new MutableClock();}}
-    @BeforeEach void resetClock(){clock.now=Instant.parse("2026-11-02T17:00:00Z");}
+    @BeforeEach void resetClock(){
+        clock.now=Instant.parse("2026-11-02T17:00:00Z");
+        assignedStaff(adminFixture,ACTOR,"ADMIN_EMPRESA");
+        assignedStaff(receptionFixture,"catalog-reception@example.test","RECEPCION");
+    }
+    private void assignedStaff(UUID id,String email,String role){
+        jdbc.update("INSERT INTO accounts(id,email,password_hash,status,organization_id,primary_branch_id) VALUES(?,?,'unused-catalog-fixture','ACTIVO',?,?)",
+            id,email,com.gymvip.security.TenantScopeResolver.DEFAULT_ORG_ID,com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID);
+        jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES(?,?)",id,role);
+    }
+    @AfterEach void removeOnlyOwnStaffFixtures(){
+        jdbc.update("DELETE FROM account_roles WHERE account_id IN (?,?)",adminFixture,receptionFixture);
+        jdbc.update("DELETE FROM accounts WHERE id IN (?,?)",adminFixture,receptionFixture);
+    }
     MockMultipartFile photo(String name) throws IOException {
         var out=new ByteArrayOutputStream();ImageIO.write(new BufferedImage(10,10,BufferedImage.TYPE_INT_RGB),"png",out);
         return new MockMultipartFile("images",name,"image/png",out.toByteArray());
@@ -144,11 +159,22 @@ class CatalogIntegrationTest {
         var current=catalog.supplement(p.id(),false);var promotion=active(current);catalog.deactivatePromotion(promotion.id(),new PromotionCancellation(promotion.version()),ACTOR);
         assertThrows(ConflictException.class,()->catalog.savePromotion(promotion.id(),offer(current,new BigDecimal("135.00"),promotion.startDate(),promotion.endDate(),promotion.version()),ACTOR));
     }
-    @Test @WithMockUser(username="recepcion@vipcenterfit.pe",roles="RECEPCION")
+    @Test @WithMockUser(username="catalog-reception@example.test",roles="RECEPCION")
     void receptionCanReadButCannotWrite() throws Exception {
         var p=create();mvc.perform(get("/api/v1/catalog/supplements")).andExpect(status().isOk());
         mvc.perform(multipart("/api/v1/catalog/supplements").file(new MockMultipartFile("data","data.json","application/json",json.writeValueAsBytes(input("No permitido",BigDecimal.TEN,null,List.of(),null)))).file(photo("f.png"))).andExpect(status().isForbidden());
         mvc.perform(patch("/api/v1/catalog/supplements/"+p.id()+"/state").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new StateInput(p.version(),"AGOTADO",true)))).andExpect(status().isForbidden());
+    }
+    @Test @WithMockUser(username="missing-catalog-account@example.test",roles="RECEPCION")
+    void aRoleWithoutARegisteredAccountDoesNotGrantCatalogAccess() throws Exception {
+        mvc.perform(get("/api/v1/catalog/supplements")).andExpect(status().isForbidden());
+    }
+    @Test @WithMockUser(username="catalog-reception@example.test",roles="RECEPCION")
+    void branchSelectionDoesNotReplaceAnAssignedReceptionBranch() throws Exception {
+        jdbc.update("UPDATE accounts SET primary_branch_id=NULL WHERE id=?",receptionFixture);
+        mvc.perform(get("/api/v1/catalog/supplements")
+                .param("branchId",com.gymvip.security.TenantScopeResolver.DEFAULT_BRANCH_ID.toString()))
+            .andExpect(status().isForbidden());
     }
     @Test @org.springframework.transaction.annotation.Transactional
     void publishedLifecycleReachesMobileApiWithoutMembershipOrDuplicates() throws Exception {

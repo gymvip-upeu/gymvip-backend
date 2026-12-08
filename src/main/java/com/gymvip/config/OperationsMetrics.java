@@ -16,8 +16,14 @@ public class OperationsMetrics {
         return registry -> {
             Gauge.builder("gymvip.push.oldest.pending.seconds", jdbc, db -> number(db, """
                     SELECT COALESCE(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(created_at_utc))), 0)
-                    FROM notification_outbox WHERE channel='PUSH' AND status='PENDING'
+                    FROM notification_outbox WHERE channel IN ('PUSH','PUSH_AFFILIATION','PUSH_SCHEDULE') AND status='PENDING'
                     """)).description("Age of the oldest push pending dispatch").register(registry);
+            Gauge.builder("gymvip.push.schedule.pending", jdbc, db -> number(db,
+                    "SELECT COUNT(*) FROM notification_outbox WHERE channel='PUSH_SCHEDULE' AND status='PENDING'"))
+                    .description("Schedule push rows awaiting dispatch, not device deliveries").register(registry);
+            Gauge.builder("gymvip.push.schedule.unknown", jdbc, db -> number(db,
+                    "SELECT COUNT(*) FROM notification_outbox WHERE channel='PUSH_SCHEDULE' AND status='UNKNOWN'"))
+                    .description("Uncertain schedule dispatches requiring review, never automatically replayed").register(registry);
             Gauge.builder("gymvip.payments.review.pending", jdbc, db -> number(db, """
                     SELECT (SELECT COUNT(*) FROM supplement_payment_links WHERE status='REVIEW')
                          + (SELECT COUNT(*) FROM membership_payment_links WHERE status='REVIEW')

@@ -24,6 +24,7 @@ public class PlanMapper {
                 1
         );
         plan.setConditions(request.conditions());
+        if (request.accessTerms() != null) plan.setAccessTerms(request.accessTerms().toTerms());
         return plan;
     }
 
@@ -38,7 +39,7 @@ public class PlanMapper {
                 plan.getStatus(),
                 plan.getVersion(),
                 plan.getCreatedAt(),
-                plan.getUpdatedAt(), plan.getConditions()
+                plan.getUpdatedAt(), plan.getConditions(), plan.getAccessTerms()
         );
     }
 

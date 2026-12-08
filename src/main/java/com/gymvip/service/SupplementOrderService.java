@@ -34,12 +34,20 @@ public class SupplementOrderService {
     private final JdbcTemplate jdbc;
     private final MemberWorkspaceService workspaceService;
     private final Clock clock;
+    private final boolean sandboxBookkeeping;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public SupplementOrderService(JdbcTemplate jdbc, MemberWorkspaceService workspaceService, Clock clock) {
+        this(jdbc,workspaceService,clock,false);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SupplementOrderService(JdbcTemplate jdbc, MemberWorkspaceService workspaceService, Clock clock,
+            @org.springframework.beans.factory.annotation.Value("${GYMVIP_POS_SANDBOX_ENABLED:false}") boolean sandboxBookkeeping) {
         this.jdbc = jdbc;
         this.workspaceService = workspaceService;
         this.clock = clock;
+        this.sandboxBookkeeping = sandboxBookkeeping;
     }
 
     private Instant now() {
@@ -314,6 +322,8 @@ public class SupplementOrderService {
             VALUES (?, ?, ?, ?, ?, 'PENDIENTE_PAGO', 'PENDIENTE', 'PENDIENTE', ?, ?, ?, ?, ?, true, false, ?, ?, ?, ?)
         """, orderId, orderNumber, clientId, accountId, scope.branchId(), subtotal, discountTotal, total, paymentMethod,
                 reservationExpiry, customerNotes, idempotencyKey, now(), now());
+        if(sandboxBookkeeping && Set.of("EFECTIVO_MOSTRADOR","YAPE","PLIN","TRANSFERENCIA_MANUAL").contains(paymentMethod))
+            jdbc.update("UPDATE supplement_orders SET payment_environment='SANDBOX' WHERE id=?",orderId);
 
         for (Object[] item : orderItems) {
             updateSql("""
@@ -373,15 +383,18 @@ public class SupplementOrderService {
         }
 
         String ref = req.paymentReference().trim();
+        if(ref.isBlank() || ref.length()>100 || ref.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("La referencia debe tener entre 1 y 100 caracteres válidos.");
 
         // Control estricto anti-reutilización de referencia de pago
         var duplicateRef = jdbc.query("""
-            SELECT order_number FROM supplement_orders
-            WHERE payment_reference = ? AND id <> ? AND payment_status IN ('EVIDENCIA_SUBIDA', 'VERIFICADO')
-        """, (rs, n) -> rs.getString("order_number"), ref, orderId);
+            SELECT o.order_number FROM supplement_orders o JOIN branches b ON b.id=o.branch_id
+            JOIN supplement_orders target ON target.id=? JOIN branches tb ON tb.id=target.branch_id
+            WHERE upper(trim(o.payment_reference))=upper(?) AND o.id<>? AND b.organization_id=tb.organization_id
+                AND o.payment_method=target.payment_method AND o.payment_status IN ('EVIDENCIA_SUBIDA','VERIFICADO')
+        """, (rs, n) -> rs.getString("order_number"), orderId,ref,orderId);
 
         if (!duplicateRef.isEmpty()) {
-            throw new ConflictException("La referencia de pago '" + ref + "' ya fue registrada previamente en el pedido " + duplicateRef.get(0) + ".");
+            throw new ConflictException("La referencia ya está en revisión o confirmada en esta empresa. No se registró otra evidencia.");
         }
 
         updateSql("""
@@ -407,9 +420,12 @@ public class SupplementOrderService {
     }
 
     public OrderDetailDto approvePayment(UUID orderId, PaymentApprovalRequest req, String actor, boolean cashOnly) {
+        if(req==null || req.verifiedAmountPen()==null || req.verifiedAmountPen().signum()<=0 || req.verifiedAmountPen().scale()>2
+                || req.verifiedAmountPen().compareTo(new BigDecimal("9999999999.99"))>0 || req.notes()!=null && req.notes().length()>500)
+            throw new IllegalArgumentException("Indica un importe positivo válido con hasta dos decimales y notas de hasta 500 caracteres.");
         var order = jdbc.query("""
             SELECT id, order_number, order_status, payment_status, payment_method, total_pen, stock_released, client_id,
-                   reservation_expires_at_utc
+                   reservation_expires_at_utc,financial_review_required
             FROM supplement_orders
             WHERE id = ?
             FOR UPDATE
@@ -422,7 +438,8 @@ public class SupplementOrderService {
                         ? Instant.MAX : rs.getTimestamp("reservation_expires_at_utc").toLocalDateTime().toInstant(ZoneOffset.UTC),
                 "total_pen", rs.getBigDecimal("total_pen"),
                 "stock_released", rs.getBoolean("stock_released"),
-                "client_id", rs.getObject("client_id", UUID.class)
+                "client_id", rs.getObject("client_id", UUID.class),
+                "financial_review_required",rs.getBoolean("financial_review_required")
         ), orderId);
 
         if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
@@ -433,16 +450,17 @@ public class SupplementOrderService {
         BigDecimal expectedTotal = (BigDecimal) data.get("total_pen");
         boolean stockReleased = (boolean) data.get("stock_released");
         UUID clientId = (UUID) data.get("client_id");
+        if(Boolean.TRUE.equals(data.get("financial_review_required")))throw new ConflictException("El pedido tiene una revisión financiera pendiente; no se confirmó otro pago.");
 
         if (cashOnly && !"EFECTIVO_MOSTRADOR".equals(data.get("payment_method"))) {
             throw new AccessDeniedException("Recepción solo puede confirmar pagos en efectivo.");
         }
         if ("TARJETA_PASARELA".equals(data.get("payment_method"))) {
-            throw new AccessDeniedException("El pago digital solo se confirma mediante conciliación con Culqi.");
+            throw new AccessDeniedException("El pago digital solo se confirma mediante verificación del proveedor.");
         }
 
         if ("VERIFICADO".equalsIgnoreCase(currentPaymentStatus)) {
-            // Idempotente si ya fue aprobado
+            new OrderPaymentLedger(jdbc).manualReplay(orderId,req.verifiedAmountPen(),req.existingCashMovementId());
             return getOrderByIdInternal(orderId);
         }
 
@@ -454,9 +472,12 @@ public class SupplementOrderService {
         }
 
         BigDecimal verifiedAmount = req.verifiedAmountPen().setScale(2, RoundingMode.HALF_UP);
-        if (verifiedAmount.compareTo(expectedTotal) < 0) {
-            throw new ConflictException("El monto verificado (S/ " + verifiedAmount + ") es menor al total requerido (S/ " + expectedTotal + ").");
+        if (verifiedAmount.compareTo(expectedTotal) != 0) {
+            throw new ConflictException("Confirma el importe exacto aplicado al pedido. El vuelto no se registra como otro ingreso.");
         }
+
+        // A synthetic counter sale and its cash posting commit or roll back together.
+        new OrderPaymentLedger(jdbc).recordManual(orderId,req.verifiedAmountPen(),actor,req.existingCashMovementId());
 
         updateSql("""
             UPDATE supplement_orders
@@ -503,6 +524,8 @@ public class SupplementOrderService {
         ), orderId);
         if (rows.isEmpty()) throw new ConflictException("El pedido pagado ya no existe.");
         var data = rows.getFirst();
+        if("VERIFICADO".equals(data.get("payment_status")) && !Boolean.TRUE.equals(data.get("financial_review_required"))
+                && new OrderPaymentLedger(jdbc).providerReplay(orderId,amountPen,provider,chargeId)) return getOrderByIdInternal(orderId);
         if (Boolean.TRUE.equals(data.get("financial_review_required")) || !"TARJETA_PASARELA".equals(data.get("payment_method")) ||
                 !"PENDIENTE".equals(data.get("payment_status")) ||
                 (boolean) data.get("stock_released") ||
@@ -510,6 +533,7 @@ public class SupplementOrderService {
                 !((Instant) data.get("reservation_expires_at_utc")).isAfter(now()) ||
                 ((BigDecimal) data.get("total_pen")).compareTo(amountPen) != 0)
             throw new ConflictException("El pedido requiere revisión: reserva, importe o estado ya no coinciden.");
+        new OrderPaymentLedger(jdbc).recordProvider(orderId,amountPen,provider,chargeId);
         updateSql("""
             UPDATE supplement_orders
             SET order_status='CONFIRMADO_PREPARACION',payment_status='VERIFICADO',
@@ -526,12 +550,16 @@ public class SupplementOrderService {
 
     /** A refund/dispute holds delivery; stock and financial reversals require their own reviewed process. */
     public void holdProviderPaymentForReview(UUID orderId,String paymentId,String provider,String reason) {
+        holdProviderPaymentForReview(orderId,paymentId,provider,reason,null);
+    }
+    public void holdProviderPaymentForReview(UUID orderId,String paymentId,String provider,String reason,BigDecimal refundedAmount) {
         if(!"MERCADOPAGO_SANDBOX".equals(provider) || paymentId==null || !com.gymvip.integration.MercadoPagoSandboxPolicy.testOrderId(paymentId))
             throw new IllegalArgumentException("Referencia de conciliación inválida.");
         var rows=jdbc.query("SELECT order_status FROM supplement_orders WHERE id=? FOR UPDATE",(r,n)->r.getString(1),orderId);
         if(rows.isEmpty())throw new ResourceNotFoundException("Pedido no encontrado.");
         boolean refunded=Set.of("refunded","charged_back").contains(reason);
         updateSql("UPDATE supplement_orders SET financial_review_required=true,payment_status=CASE WHEN ? THEN 'DEVUELTO' ELSE payment_status END,updated_at_utc=? WHERE id=?",refunded,now(),orderId);
+        new OrderPaymentLedger(jdbc).review(orderId,provider,paymentId,reason,refundedAmount);
         recordOrderAudit(orderId,"GATEWAY_PAYMENT_REVIEW",rows.getFirst(),rows.getFirst(),provider,"Revisión financiera requerida: "+paymentId+" / "+reason);
     }
 
@@ -570,7 +598,7 @@ public class SupplementOrderService {
 
     public OrderDetailDto rejectPayment(UUID orderId, PaymentRejectionRequest req, String adminActor) {
         var order = jdbc.query("""
-            SELECT id, order_number, order_status, payment_status, payment_method, stock_reserved, stock_released, client_id
+            SELECT id, order_number, order_status, payment_status, payment_method, stock_reserved, stock_released, client_id,financial_review_required
             FROM supplement_orders
             WHERE id = ?
             FOR UPDATE
@@ -581,14 +609,19 @@ public class SupplementOrderService {
                 "payment_method", rs.getString("payment_method"),
                 "stock_reserved", rs.getBoolean("stock_reserved"),
                 "stock_released", rs.getBoolean("stock_released"),
-                "client_id", rs.getObject("client_id", UUID.class)
+                "client_id", rs.getObject("client_id", UUID.class),
+                "financial_review_required",rs.getBoolean("financial_review_required")
         ), orderId);
 
         if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
 
         var data = order.get(0);
+        boolean rejectable=("PAGADO_POR_VERIFICAR".equals(data.get("order_status")) && "EVIDENCIA_SUBIDA".equals(data.get("payment_status")))
+                || ("PENDIENTE_PAGO".equals(data.get("order_status")) && "PENDIENTE".equals(data.get("payment_status")) && "EFECTIVO_MOSTRADOR".equals(data.get("payment_method")));
+        if(!rejectable || Boolean.TRUE.equals(data.get("financial_review_required")) || Boolean.TRUE.equals(data.get("stock_released")))
+            throw new ConflictException("Este pedido no admite rechazo de pago. Los cobros y devoluciones confirmados conservan su cierre propio.");
         if ("TARJETA_PASARELA".equals(data.get("payment_method")))
-            throw new ConflictException("Un pedido Culqi no se rechaza manualmente; revise la conciliación del enlace.");
+            throw new ConflictException("Un pedido de pasarela no se rechaza manualmente; revise su conciliación.");
         String currentOrderStatus = (String) data.get("order_status");
         boolean stockReserved = (boolean) data.get("stock_reserved");
         boolean stockReleased = (boolean) data.get("stock_released");
@@ -851,10 +884,37 @@ public class SupplementOrderService {
     // =========================================================================
 
     public OrderDetailDto cancelOrder(String userEmail, UUID orderId, String reason) {
+        return cancelOrder(userEmail, orderId, reason, false);
+    }
+
+    /** Internal reconciliation only: the event must come from a bound, verified sandbox GET. */
+    public OrderDetailDto cancelConfirmedSandboxOrder(UUID orderId, UUID eventId, String paymentId) {
+        if (!com.gymvip.integration.MercadoPagoSandboxPolicy.testOrderId(paymentId))
+            throw new ConflictException("La cancelación requiere conciliación verificada.");
+        // Serialize with manual payment/fulfillment before examining the persisted proof.
+        jdbc.query("SELECT id FROM supplement_orders WHERE id=? FOR UPDATE", (r,n)->r.getObject(1,UUID.class), orderId);
+        var owners = jdbc.query("""
+            SELECT a.email FROM supplement_orders o JOIN accounts a ON a.id=o.account_id
+            JOIN branches b ON b.id=o.branch_id
+            JOIN supplement_payment_links l ON l.order_id=o.id AND l.organization_id=b.organization_id
+            JOIN supplement_gateway_events e ON e.order_id=o.id AND e.organization_id=b.organization_id
+            WHERE o.id=? AND e.id=? AND e.provider_payment_id=? AND l.provider_link_id=e.provider_payment_id
+              AND e.provider='MERCADOPAGO_SANDBOX' AND l.provider=e.provider AND l.status='EXPIRED'
+              AND e.payment_status='canceled' AND e.refunded_amount_pen=0 AND e.result='PROCESSING'
+              AND e.amount_pen=o.total_pen AND l.amount_pen=o.total_pen
+              AND o.payment_environment='SANDBOX' AND o.payment_method='TARJETA_PASARELA'
+              AND o.order_status='PENDIENTE_PAGO' AND o.payment_status='PENDIENTE'
+            """, (r,n)->r.getString(1), orderId, eventId, paymentId);
+        if (owners.size()!=1) throw new ConflictException("La cancelación requiere conciliación verificada.");
+        // Keep any review hold. Its independent provenance is checked separately before release.
+        return cancelOrder(owners.getFirst(), orderId, "Cancelación Orders sandbox verificada", true);
+    }
+
+    private OrderDetailDto cancelOrder(String userEmail, UUID orderId, String reason, boolean verifiedSandboxCancellation) {
         UUID accountId = getAccountIdByEmail(userEmail);
 
         var order = jdbc.query("""
-            SELECT id, order_number, order_status, payment_status, payment_method, stock_reserved, stock_released
+            SELECT id, order_number, order_status, payment_status, payment_method, stock_reserved, stock_released,financial_review_required
             FROM supplement_orders
             WHERE id = ? AND account_id = ?
             FOR UPDATE
@@ -864,7 +924,8 @@ public class SupplementOrderService {
                 "payment_status", rs.getString("payment_status"),
                 "payment_method", rs.getString("payment_method"),
                 "stock_reserved", rs.getBoolean("stock_reserved"),
-                "stock_released", rs.getBoolean("stock_released")
+                "stock_released", rs.getBoolean("stock_released"),
+                "financial_review_required",rs.getBoolean("financial_review_required")
         ), orderId, accountId);
 
         if (order.isEmpty()) throw new ResourceNotFoundException("Pedido no encontrado.");
@@ -883,8 +944,11 @@ public class SupplementOrderService {
         boolean stockReserved = (boolean) data.get("stock_reserved");
         boolean stockReleased = (boolean) data.get("stock_released");
 
-        if ("VERIFICADO".equalsIgnoreCase(paymentStatus) || "ENTREGADO".equalsIgnoreCase(currentStatus)) {
+        if (Set.of("VERIFICADO","DEVUELTO").contains(paymentStatus) || "ENTREGADO".equalsIgnoreCase(currentStatus)) {
             throw new ConflictException("No se puede cancelar un pedido con pago verificado o entregado.");
+        }
+        if (Boolean.TRUE.equals(data.get("financial_review_required")) && !verifiedSandboxCancellation) {
+            throw new ConflictException("El pago está en revisión. Consulta su estado con el gimnasio antes de cancelar o volver a pagar.");
         }
 
         if (stockReserved && !stockReleased) {

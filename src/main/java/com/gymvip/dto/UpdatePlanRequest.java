@@ -20,9 +20,17 @@ public record UpdatePlanRequest(
         @Positive(message = "El precio en PEN debe ser mayor a 0")
         BigDecimal pricePen,
 
-        String benefits, String conditions
+        String benefits, String conditions, @jakarta.validation.Valid PlanAccessTermsRequest accessTerms,
+        @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Digits(integer=10,fraction=0)
+        @jakarta.validation.constraints.DecimalMax("2147483647") BigDecimal expectedVersion
 ) {
  public UpdatePlanRequest(String name, String description, Integer durationDays, BigDecimal pricePen, String benefits) {
- this(name, description, durationDays, pricePen, benefits, null);
+ this(name, description, durationDays, pricePen, benefits, null, null, null);
+ }
+ public UpdatePlanRequest(String name, String description, Integer durationDays, BigDecimal pricePen, String benefits, String conditions) {
+ this(name, description, durationDays, pricePen, benefits, conditions, null, null);
+ }
+ public UpdatePlanRequest(String name, String description, Integer durationDays, BigDecimal pricePen, String benefits, String conditions, PlanAccessTermsRequest accessTerms) {
+ this(name, description, durationDays, pricePen, benefits, conditions, accessTerms, null);
  }
 }

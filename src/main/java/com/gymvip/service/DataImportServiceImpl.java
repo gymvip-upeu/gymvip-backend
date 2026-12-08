@@ -37,6 +37,7 @@ import java.util.*;
 
 @Service
 public class DataImportServiceImpl implements DataImportService {
+    private final OperationalSchedule calendar;
     private final JdbcTemplate jdbc;
     private final DataImportTemplateService templates;
     private final AccountRepository accounts;
@@ -74,7 +75,7 @@ public class DataImportServiceImpl implements DataImportService {
             ClientService clients,PlanService plans,AuditService audit,DataImportFailureAudit failures,
             PasswordEncoder passwords,ObjectMapper mapper,Clock clock,EntityManager entityManager,
             PlatformTransactionManager transactionManager,com.gymvip.security.TenantScopeResolver tenants,SupplementStockService stock) {
-        this.jdbc = jdbc;
+        this.jdbc = jdbc;this.calendar=new OperationalSchedule(jdbc);
         this.templates = templates;
         this.accounts = accounts;
         this.clients = clients;
@@ -87,6 +88,7 @@ public class DataImportServiceImpl implements DataImportService {
         this.clock = clock;
         this.entityManager = entityManager;
         this.transaction = new TransactionTemplate(transactionManager);
+        this.transaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.batches = new DataImportServiceBatches(jdbc, mapper);
         this.validation = new DataImportServiceValidation(jdbc, mapper, clock);
         this.tenants=tenants;
@@ -354,6 +356,10 @@ public class DataImportServiceImpl implements DataImportService {
     }
 
     private void processUnit(Request request, Attempt attempt, String company, List<RowPlan> expected, Unit prior) {
+        if(expected.stream().anyMatch(row->row.sheet().equals("CLASES")&&row.state()==State.VALID)){
+            UUID organization=expected.stream().filter(row->row.sheet().equals("CLASES")&&row.state()==State.VALID).map(RowPlan::organization).filter(Objects::nonNull).findFirst().orElseThrow(()->new ConflictException("Selecciona la empresa real de las clases antes de importar."));
+            calendar.lockOrganization(organization);
+        }
         batches.renew(attempt.batchId(), attempt.lease());
         var scope = request.access().scope();
         var current = authorize(request.access().actor().getEmail(), scope.organizationId(), scope.branchId(), scope.kind().name(), true);
@@ -474,6 +480,8 @@ public class DataImportServiceImpl implements DataImportService {
                 if (coach == null || !"ACTIVO".equals(coach.get("status"))) {
                     throw new ConflictException("El entrenador dejó de estar disponible.");
                 }
+                var start=LocalDateTime.parse(d.get("inicio"));
+                calendar.require(calendar.classIssues(org,branch,(UUID)coach.get("id"),start,start.plusMinutes(Integer.parseInt(d.get("duracion_minutos"))),null));
                 jdbc.update("""
                         INSERT INTO gym_classes(id,organization_id,branch_id,title,category,trainer_name,trainer_account_id,
                             starts_at,duration_minutes,capacity,status)

@@ -23,9 +23,13 @@ import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@org.springframework.context.annotation.Import(com.gymvip.support.IsolatedPostgresTestConfiguration.class)
+@org.springframework.test.context.TestPropertySource(properties={"spring.config.import=","app.seed.dev-defaults-enabled=false"})
 @SpringBootTest
 @AutoConfigureMockMvc
 public class PlanIntegrationTest {
+    @Autowired org.springframework.context.ApplicationContext staffFixtureContext;
+
 
     @Autowired
     private MockMvc mockMvc;
@@ -44,6 +48,7 @@ public class PlanIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        com.gymvip.support.IsolatedStaffFixtures.ensure(staffFixtureContext);
         AuthResponse adminLogin = authService.login(new LoginRequest("admin@vipcenterfit.pe", "Admin123!"), "127.0.0.1", "test-agent");
         adminToken = adminLogin.token();
 

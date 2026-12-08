@@ -152,6 +152,10 @@ class OrdersPickupWebIntegrationTest {
         jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES(?,?)",id,role);
     }
     @AfterEach void removeFixture() {
+        // Verified financial evidence is immutable. Keep this uniquely named fixture until the
+        // disposable QA schema is removed; deleting its parent would violate the ledger contract.
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM order_payment_receipts WHERE organization_id=?",Integer.class,organization)>0)
+            return;
         jdbc.update("DELETE FROM supplement_gateway_events WHERE organization_id=?",organization);
         jdbc.update("DELETE FROM supplement_payment_links WHERE organization_id=?",organization);
         jdbc.update("DELETE FROM supplement_orders WHERE account_id=?",member);

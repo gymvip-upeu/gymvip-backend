@@ -22,7 +22,11 @@ public class MembershipRepository {
     }
 
     public record Contract(UUID id, LocalDate end, String status) {}
-    public record PlanSnapshot(UUID id, String name, String benefits, int duration, BigDecimal price) {}
+    public record PlanSnapshot(UUID id, String name, String benefits, int duration, BigDecimal price, com.gymvip.model.PlanAccessTerms accessTerms) {
+        public PlanSnapshot(UUID id, String name, String benefits, int duration, BigDecimal price) {
+            this(id,name,benefits,duration,price,com.gymvip.model.PlanAccessTerms.individual());
+        }
+    }
     public record GroupDiscount(UUID enrollmentId, BigDecimal percentage) {}
     public GroupDiscount groupDiscount(UUID client, UUID plan, boolean lock) {
         return jdbc.query("""
@@ -82,20 +86,51 @@ public class MembershipRepository {
         return Boolean.TRUE.equals(pending);
     }
     public PlanSnapshot plan(UUID planId, boolean lock) {
-        var plans = jdbc.query("SELECT name,benefits,duration_days,price_pen,status FROM plans WHERE id=?" +
+        var plans = jdbc.query("SELECT name,benefits,duration_days,price_pen,status,access_mode,max_members,included_sessions FROM plans WHERE id=?" +
                         (lock ? " FOR SHARE" : ""), (rs, n) -> new Object[]{rs.getString(1), rs.getString(2),
-                        rs.getInt(3), rs.getBigDecimal(4), rs.getString(5)}, planId);
+                        rs.getInt(3), rs.getBigDecimal(4), rs.getString(5), new com.gymvip.model.PlanAccessTerms(
+                                com.gymvip.model.PlanAccessTerms.Mode.valueOf(rs.getString(6)),rs.getInt(7),rs.getObject(8,Integer.class))}, planId);
         if (plans.isEmpty()) throw new ResourceNotFoundException("Plan no encontrado.");
         var plan = plans.getFirst();
         if (!"ACTIVO".equals(plan[4])) throw new com.gymvip.exception.InvalidPlanException("El plan está inactivo.");
-        var snapshot = jdbc.query("SELECT id,name,benefits,duration_days,price_pen FROM plan_versions WHERE plan_id=? ORDER BY version_number DESC LIMIT 1",
-                (rs, n) -> new PlanSnapshot(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getBigDecimal(5)),
+        var snapshot = jdbc.query("SELECT id,name,benefits,duration_days,price_pen,access_mode,max_members,included_sessions FROM plan_versions WHERE plan_id=? ORDER BY version_number DESC LIMIT 1",
+                (rs, n) -> new PlanSnapshot(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getBigDecimal(5),
+                        new com.gymvip.model.PlanAccessTerms(com.gymvip.model.PlanAccessTerms.Mode.valueOf(rs.getString(6)),rs.getInt(7),rs.getObject(8,Integer.class))),
                 planId).stream().findFirst().orElseThrow(() -> new com.gymvip.exception.InvalidPlanException("El plan no tiene versión histórica."));
         if (!Objects.equals(plan[0], snapshot.name()) || !Objects.equals(plan[1], snapshot.benefits()) ||
-                (int) plan[2] != snapshot.duration() || ((BigDecimal) plan[3]).compareTo(snapshot.price()) != 0) {
+                (int) plan[2] != snapshot.duration() || ((BigDecimal) plan[3]).compareTo(snapshot.price()) != 0 || !Objects.equals(plan[5],snapshot.accessTerms())) {
             throw new com.gymvip.exception.ConflictException("El plan y su versión histórica no coinciden. Solicite revisión del catálogo.");
         }
         return snapshot;
+    }
+
+    public UUID requireAccessEligibility(UUID clientId, PlanSnapshot plan, LocalDate start, LocalDate end, boolean lock) {
+        boolean beneficiary = Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM membership_access_periods WHERE client_id=? AND beneficiary
+                    AND start_date<? AND end_date>?)
+                """,Boolean.class,clientId,end,start));
+        if (beneficiary) throw new com.gymvip.exception.ConflictException("El socio ya es beneficiario de un período familiar que se solapa. Revisa su cobertura antes de contratar.");
+        if (plan.accessTerms().mode()!=com.gymvip.model.PlanAccessTerms.Mode.STUDENT) return null;
+        return jdbc.query("""
+                SELECT id FROM student_verifications WHERE client_id=? AND revoked_at IS NULL
+                  AND valid_from<=? AND valid_until>=?
+                """+(lock?" FOR SHARE":""),(r,n)->r.getObject(1,UUID.class),clientId,start,end.minusDays(1)).stream().findFirst()
+                .orElseThrow(()->new com.gymvip.exception.ConflictException("Registra una acreditación estudiantil verificada que cubra todo el período antes de cobrar."));
+    }
+
+    public boolean canAttendAt(UUID clientId, LocalDate day) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM membership_access_periods WHERE client_id=? AND eligible
+                    AND start_date<=? AND end_date>? AND (access_mode<>'SESSIONS' OR remaining_sessions>0))
+                """,Boolean.class,clientId,day,day));
+    }
+    public boolean currentSessionsExhausted(UUID clientId,LocalDate day) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM membership_access_periods WHERE client_id=? AND NOT beneficiary AND access_mode='SESSIONS'
+                    AND eligible AND start_date<=? AND end_date>?)
+                AND NOT EXISTS(SELECT 1 FROM membership_access_periods WHERE client_id=? AND eligible AND start_date<=? AND end_date>?
+                    AND (access_mode<>'SESSIONS' OR remaining_sessions>0))
+                """,Boolean.class,clientId,day,day,clientId,day,day));
     }
     public void requirePlanOwnership(UUID clientId, UUID planId) {
         Boolean allowed = jdbc.queryForObject("""
@@ -118,7 +153,7 @@ public class MembershipRepository {
                 id, client, version, start, end);
     }
     public void extendContract(UUID id, LocalDate start, LocalDate end) {
-        jdbc.update("UPDATE memberships SET start_date=least(start_date,?),end_date=?,status='VIGENTE' WHERE id=?", start, end, id);
+        jdbc.update("UPDATE memberships SET start_date=least(start_date,?),end_date=greatest(end_date,?),status='VIGENTE' WHERE id=?", start, end, id);
     }
     public void addPeriod(UUID id, UUID contract, UUID version, LocalDate start, LocalDate end, LocalDateTime at, String policy) {
         jdbc.update("INSERT INTO membership_periods(id,membership_id,plan_version_id,start_date,end_date,created_at,policy_text) VALUES (?,?,?,?,?,?,?)",

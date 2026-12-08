@@ -181,7 +181,12 @@ public class TrainingController {
 
     public record CreateClassRequest(UUID branchId, @NotBlank @Size(max = 140) String title,
             @NotBlank @Size(max = 60) String category, UUID trainerAccountId, @Size(max = 120) String trainerName,
-            @NotNull LocalDateTime startsAt, @Min(15) @Max(480) int durationMinutes, @Min(1) @Max(1000) int capacity) {}
+            @NotNull LocalDateTime startsAt, @Min(15) @Max(480) int durationMinutes, @Min(1) @Max(1000) int capacity, UUID spaceId) {
+        public CreateClassRequest(UUID branchId, String title, String category, UUID trainerAccountId, String trainerName,
+                                  LocalDateTime startsAt, int durationMinutes, int capacity) {
+            this(branchId, title, category, trainerAccountId, trainerName, startsAt, durationMinutes, capacity, null);
+        }
+    }
 
     @PostMapping("/classes")
     @PreAuthorize("hasAuthority('training.classes.manage')")
@@ -191,19 +196,51 @@ public class TrainingController {
             throw new org.springframework.security.access.AccessDeniedException("La clase pertenece a otra sede.");
         return ResponseEntity.status(HttpStatus.CREATED).body(classes.create(auth.getName(), selected,
                 request.title(), request.category(), request.trainerAccountId(), request.trainerName(),
-                request.startsAt(), request.durationMinutes(), request.capacity()));
+                request.startsAt(), request.durationMinutes(), request.capacity(), request.spaceId()));
     }
 
     @PostMapping("/classes/{classId}/reserve")
     @PreAuthorize("hasAuthority('training.classes.reserve')")
-    public ResponseEntity<Map<String, Object>> reserveClass(@PathVariable UUID classId, Authentication auth) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(classes.reserve(auth.getName(), classId));
+    public ResponseEntity<Map<String, Object>> reserveClass(@PathVariable UUID classId,
+            @Valid @RequestBody(required=false) ReservationAttempt request, Authentication auth) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(classes.reserve(auth.getName(), classId, request==null ? null : request.requestId()));
     }
 
     @PostMapping("/classes/{classId}/cancel")
     @PreAuthorize("hasAuthority('training.classes.reserve')")
-    public Map<String, Object> cancelClass(@PathVariable UUID classId, Authentication auth) {
+    public Map<String, Object> cancelClass(@PathVariable UUID classId,
+            @Valid @RequestBody(required=false) ReservationCancellation request, Authentication auth) {
+        return classes.cancel(auth.getName(), classId, request==null ? null : request.reservationId());
+    }
+
+    public record ReservationAttempt(@NotNull UUID requestId) {}
+    public record ClassReschedule(@NotNull UUID requestId,@NotNull @Min(0) @DecimalMax("2147483646") @Digits(integer=10,fraction=0) java.math.BigDecimal expectedRevision,
+            @NotBlank @Pattern(regexp="RESCHEDULE") String action,@NotBlank String startsAtLima,
+            @NotNull @Min(15) @Max(480) @Digits(integer=3,fraction=0) java.math.BigDecimal durationMinutes,@NotBlank @Size(min=8,max=300) String reason,@AssertTrue boolean confirmed){}
+    @PostMapping("/classes/{classId}/reschedule") @PreAuthorize("hasAuthority('training.classes.manage')")
+    public ResponseEntity<?> reschedule(@PathVariable UUID classId,@RequestParam(required=false) UUID organizationId,@RequestParam UUID branchId,Authentication auth,@Valid @RequestBody ClassReschedule c){
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(classes.reschedule(auth,classId,organizationId,branchId,new ClassReservationsService.RescheduleCommand(c.requestId(),c.expectedRevision().intValueExact(),c.action(),c.startsAtLima(),c.durationMinutes().intValueExact(),c.reason(),c.confirmed())));
+    }
+    @GetMapping("/classes/{classId}/schedule-history") @PreAuthorize("hasAnyAuthority('training.classes.roster','training.classes.manage')")
+    public ResponseEntity<?> scheduleHistory(@PathVariable UUID classId,@RequestParam(required=false) UUID organizationId,@RequestParam UUID branchId,Authentication auth){return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(classes.scheduleHistory(auth,classId,organizationId,branchId));}
+    public record ReservationCancellation(@NotNull UUID reservationId) {}
+    public ResponseEntity<Map<String, Object>> reserveClass(UUID classId, Authentication auth) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(classes.reserve(auth.getName(), classId));
+    }
+    public Map<String, Object> cancelClass(UUID classId, Authentication auth) {
         return classes.cancel(auth.getName(), classId);
+    }
+    public record ScheduledClassCancellation(@NotNull @Min(0) @DecimalMax("2147483646")
+            @Digits(integer=10,fraction=0) java.math.BigDecimal expectedRevision,
+            @NotBlank @Size(min=5,max=300) String reason) {}
+
+    @PostMapping("/classes/{classId}/cancel-class")
+    @PreAuthorize("hasAuthority('training.classes.manage')")
+    public Map<String,Object> cancelScheduledClass(@PathVariable UUID classId,
+            @Valid @RequestBody ScheduledClassCancellation request,
+            @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId,Authentication auth) {
+        return classes.cancelScheduledClass(auth.getName(),classId,organizationId,branchId,
+                request.expectedRevision().intValueExact(),request.reason());
     }
 
     private boolean hasCoachAuthority(Authentication auth) {

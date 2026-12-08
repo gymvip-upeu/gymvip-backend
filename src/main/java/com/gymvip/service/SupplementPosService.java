@@ -64,12 +64,14 @@ public class SupplementPosService {
             """,(r,n)->r.getObject(1,UUID.class),request.clientId(),scope.branchId(),scope.organizationId());
         if(customers.size()!=1)throw new ResourceNotFoundException("El socio no tiene una cuenta activa disponible en esta sede.");
         if(command.orderId()!=null)return orders.getOrderById(command.orderId());
+        UUID cashRegister=new CashLedgerPosting(jdbc).lockOpenSandbox(scope.branchId());
         var stockScope=new MemberSupplementStock(scope.branchId(),TenantScopeResolver.DEFAULT_ORG_ID.equals(scope.organizationId())
             &&TenantScopeResolver.DEFAULT_BRANCH_ID.equals(scope.branchId()));
         var order=orders.createOrder(customers.getFirst(),request.clientId(),stockScope,items,
             new CheckoutRequest("EFECTIVO_MOSTRADOR",notes,null),auth.getName());
         jdbc.update("UPDATE supplement_orders SET payment_environment='SANDBOX' WHERE id=?",order.id());
-        jdbc.update("UPDATE supplement_pos_commands SET order_id=? WHERE actor_account_id=? AND request_id=?",order.id(),actor.getId(),request.requestId());
+        jdbc.update("UPDATE supplement_pos_commands SET order_id=?,cash_register_id=? WHERE actor_account_id=? AND request_id=?",order.id(),cashRegister,actor.getId(),request.requestId());
+        jdbc.update("UPDATE cash_registers SET revision=revision+1 WHERE id=?",cashRegister);
         return orders.getOrderById(order.id());
     }
     private record Command(String hash,UUID orderId){}

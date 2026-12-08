@@ -29,11 +29,14 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@org.springframework.test.context.TestPropertySource(properties={"spring.config.import=","app.seed.dev-defaults-enabled=false"})
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(JorgeIntegrationTest.TimeConfig.class)
+@Import({JorgeIntegrationTest.TimeConfig.class,com.gymvip.support.IsolatedPostgresTestConfiguration.class})
 @WithMockUser(username="recepcion@vipcenterfit.pe",roles="RECEPCION")
 class JorgeIntegrationTest {
+    @Autowired org.springframework.context.ApplicationContext staffFixtureContext;
+
     static class MutableClock extends Clock {
         volatile Instant now=Instant.parse("2026-10-26T17:00:00Z");
         public ZoneId getZone() {return ZoneOffset.UTC;}
@@ -54,6 +57,7 @@ class JorgeIntegrationTest {
     @Autowired PlanService plans;
     UUID client,plan; String document,code;
     @BeforeEach void fixtures() {
+        com.gymvip.support.IsolatedStaffFixtures.ensure(staffFixtureContext);
         assertEquals("gymvip_test_jorge",jdbc.queryForObject("SELECT current_schema()",String.class));
         clock.now=Instant.parse("2026-10-26T17:00:00Z");
         client=UUID.randomUUID();code="JOR-"+client.toString().substring(0,8);

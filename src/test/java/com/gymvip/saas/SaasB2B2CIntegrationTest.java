@@ -30,9 +30,13 @@ import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@org.springframework.context.annotation.Import(com.gymvip.support.IsolatedPostgresTestConfiguration.class)
+@org.springframework.test.context.TestPropertySource(properties={"spring.config.import=","app.seed.dev-defaults-enabled=false"})
 @SpringBootTest(properties={"COMPANY_ACTIVATION_URL=https://portal.example.test/activar-empresa", "app.member-access.email-enabled=false"})
 @AutoConfigureMockMvc
 public class SaasB2B2CIntegrationTest {
+    @Autowired org.springframework.context.ApplicationContext staffFixtureContext;
+
 
     @Autowired
     private MockMvc mockMvc;
@@ -62,6 +66,7 @@ public class SaasB2B2CIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        com.gymvip.support.IsolatedStaffFixtures.ensure(staffFixtureContext);
         var totp = new TotpService();
         var operator = new Account(UUID.randomUUID(), "platform-" + UUID.randomUUID() + "@example.test",
                 passwordEncoder.encode("TestPlatformPassword123!"), Set.of("SUPER_ADMIN"), "ACTIVO", false);

@@ -30,6 +30,7 @@ public class MembershipServiceImpl implements MembershipService {
     private final ObjectMapper json;
     private final Clock clock;
     private final List<String> methods;
+    private record LegacyQuotePlan(UUID id,String name,String benefits,int duration,java.math.BigDecimal price) { }
 
     public MembershipServiceImpl(MembershipRepository repository, AuditService audit, ObjectMapper json, Clock clock,
             @Value("${MEMBERSHIP_PAYMENT_METHODS:EFECTIVO,YAPE,PLIN,TRANSFERENCIA}") String enabled) {
@@ -60,6 +61,8 @@ public class MembershipServiceImpl implements MembershipService {
         LocalDate today = MembershipDates.today(clock);
         LocalDate previousEnd = contract == null || "CANCELADA".equals(contract.status()) ? null : contract.end();
         LocalDate start = MembershipDates.start(today, previousEnd);
+        if(request.operation()==MembershipQuoteRequest.Operation.RENEW && plan.accessTerms().mode()==com.gymvip.model.PlanAccessTerms.Mode.SESSIONS
+                && repository.currentSessionsExhausted(request.clientId(),today)) start=today;
         if(request.startDate()!=null) {
             if(request.startDate().isBefore(today)) throw new IllegalArgumentException("La fecha de inicio no puede ser anterior a hoy.");
             if(request.operation()==MembershipQuoteRequest.Operation.RENEW && !request.startDate().equals(start))
@@ -67,17 +70,23 @@ public class MembershipServiceImpl implements MembershipService {
             start=request.startDate();
         }
         LocalDate end = start.plusDays(plan.duration());
+        UUID studentVerification = repository.requireAccessEligibility(request.clientId(),plan,start,end,lock);
         UUID membership = contract == null ? null : contract.id();
-        var group = request.operation() == MembershipQuoteRequest.Operation.ENROLL
+        var group = request.operation() == MembershipQuoteRequest.Operation.ENROLL && plan.accessTerms().mode()==com.gymvip.model.PlanAccessTerms.Mode.INDIVIDUAL
                 ? repository.groupDiscount(request.clientId(),request.planId(),lock) : null;
         var discount = group == null ? java.math.BigDecimal.ZERO
                 : plan.price().multiply(group.percentage()).divide(java.math.BigDecimal.valueOf(100),2,java.math.RoundingMode.HALF_UP);
         var finalPrice = plan.price().subtract(discount);
         // Include the local date: a summary cannot silently survive the midnight cutoff.
-        String fingerprint = hash(Arrays.asList(request, membership, plan, previousEnd, today, start, end, POLICY, group));
+        boolean individual=plan.accessTerms().mode()==com.gymvip.model.PlanAccessTerms.Mode.INDIVIDUAL;
+        String policy = individual ? POLICY : POLICY + " " + plan.accessTerms().description();
+        // Keep the individual quote's original shape/policy so this additive rollout does not invalidate an unchanged pending payment link.
+        String fingerprint = individual
+                ? hash(Arrays.asList(request,membership,new LegacyQuotePlan(plan.id(),plan.name(),plan.benefits(),plan.duration(),plan.price()),previousEnd,today,start,end,POLICY,group))
+                : hash(Arrays.asList(request, membership, plan, previousEnd, today, start, end, policy, group, studentVerification));
         return new MembershipQuoteResponse(request.clientId(), request.planId(), membership, plan.id(), plan.name(),
                 plan.benefits(), finalPrice, previousEnd, start, end.minusDays(1), end,
-                MembershipDates.ZONE.getId(), POLICY, fingerprint,plan.price(),discount,group==null?null:group.enrollmentId());
+                MembershipDates.ZONE.getId(), policy, fingerprint,plan.price(),discount,group==null?null:group.enrollmentId(),plan.accessTerms());
     }
 
     @Override @Transactional

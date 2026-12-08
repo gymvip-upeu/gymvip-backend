@@ -123,8 +123,13 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/security/accounts/*/recovery", "/api/v1/security/members/*/recovery").authenticated()
                         .requestMatchers("/api/v1/security/privileged/**").hasRole("SUPER_ADMIN")
                         .requestMatchers("/api/v1/training/**").authenticated()
+                        .requestMatchers(HttpMethod.GET,"/api/v1/enterprise/ops/hr/shifts","/api/v1/enterprise/ops/hr/shifts/*/schedule-history").authenticated()
+                        .requestMatchers(HttpMethod.POST,"/api/v1/enterprise/ops/hr/shifts","/api/v1/enterprise/ops/hr/shifts/*/commands").authenticated()
+                        // Resource services apply live role/permission and tenant checks, including assigned-only coaches.
+                        .requestMatchers("/api/v1/loyalty/benefit-agenda", "/api/v1/loyalty/benefit-agenda/**").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/loyalty/benefits", "/api/v1/loyalty/benefits/*", "/api/v1/loyalty/benefit-requests").authenticated()
                         .requestMatchers("/api/v1/supplements/stock", "/api/v1/supplements/stock/**", "/api/v1/supplements/*/stock/**").authenticated()
-                        .requestMatchers("/api/v1/member-app/session", "/api/v1/member-app/password", "/api/v1/member-app/faqs", "/api/v1/member-app/services", "/api/v1/member-app/inbox", "/api/v1/member-app/inbox/*/read", "/api/v1/member-app/inbox/*/archive").authenticated()
+                        .requestMatchers("/api/v1/member-app/session", "/api/v1/member-app/password", "/api/v1/member-app/faqs", "/api/v1/member-app/services", "/api/v1/member-app/inbox", "/api/v1/member-app/inbox/unread-count", "/api/v1/member-app/inbox/*/schedule", "/api/v1/member-app/inbox/*/schedule/push-eligibility", "/api/v1/member-app/inbox/*/schedule/notice", "/api/v1/member-app/schedule-devices", "/api/v1/member-app/schedule-devices/unregister", "/api/v1/member-app/inbox/*/read", "/api/v1/member-app/inbox/*/archive").authenticated()
                         .requestMatchers("/api/v1/member-app/**").hasAnyRole("CLIENTE", "SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "AUDITOR", "AUDITOR_EMPRESA")
                         .requestMatchers(HttpMethod.GET, "/api/v1/catalog/supplements").access(AuthorizationManagers.anyOf(
                                 AuthorityAuthorizationManager.hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "CLIENTE"),
