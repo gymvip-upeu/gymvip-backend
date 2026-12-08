@@ -1,5 +1,9 @@
 # Venta de mostrador de prueba
 
+## Ampliación local V72 · pendiente de validación
+
+El nuevo corte vincula cada venta POS a una caja SANDBOX abierta y aumenta su revisión al crear la dependencia. Crear pedido aún no ingresa efectivo. Confirmarlo exige el importe exacto y publica una sola entrada de caja junto al estado de pago, en la misma transacción. Una caja cerrada impide esa confirmación. Pedidos anteriores sin vínculo o vinculados a un turno cerrado requieren asignación explícita por gerente, motivo y revisión; nunca se inventa su caja ni su pago. Detalle y límites: [caja de prueba](cash-register-sandbox.md). Este cambio está local, sin pruebas/build/CI/despliegue nuevos.
+
 `POST /api/v1/admin/orders/pos?organizationId&branchId` crea un pedido para un socio de la sede autorizada. No modifica su carrito móvil ni confirma un pago.
 
 Recibe requestId UUID, clientId, hasta 50 productos únicos `{supplementId,quantity}` y notas de hasta 500 caracteres. Cada cantidad es un entero JSON entre 1 y 20. Se rechazan decimales, exponentes, cadenas numéricas y nulos antes de crear el pedido; no se truncan ni convierten silenciosamente. Precios, promociones, disponibilidad y reserva se resuelven en el servidor con el flujo existente de inventario y Kardex.
