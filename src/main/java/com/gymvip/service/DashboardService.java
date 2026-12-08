@@ -105,14 +105,16 @@ public class DashboardService {
 
         // 5. Asistencia de los últimos 7 días (Evolución temporal)
         List<DashboardMetricsResponse.AttendanceDayMetric> recentAttendance = new ArrayList<>();
+        LocalDateTime weekStartUtc = todayLima.minusDays(6).atStartOfDay(ZONE_LIMA).withZoneSameInstant(ZONE_UTC).toLocalDateTime();
+        Map<LocalDate, Long> attendanceByDay = new HashMap<>();
+        jdbc.query(SCOPED_TABLES + """
+                SELECT (checked_at_utc AT TIME ZONE 'UTC' AT TIME ZONE 'America/Lima')::date AS day,COUNT(*)
+                FROM scoped_attendance WHERE checked_at_utc>=? AND checked_at_utc<? GROUP BY 1
+                """, rs -> { attendanceByDay.put(rs.getDate(1).toLocalDate(), rs.getLong(2)); },
+                scope.parameters(Timestamp.valueOf(weekStartUtc), Timestamp.valueOf(tomorrowStartUtc)));
         for (int i = 6; i >= 0; i--) {
             LocalDate day = todayLima.minusDays(i);
-            LocalDateTime dayStart = day.atStartOfDay(ZONE_LIMA).withZoneSameInstant(ZONE_UTC).toLocalDateTime();
-            LocalDateTime dayEnd = day.plusDays(1).atStartOfDay(ZONE_LIMA).withZoneSameInstant(ZONE_UTC).toLocalDateTime();
-            long count = queryCount(scope, 
-                    "SELECT count(*) FROM scoped_attendance WHERE checked_at_utc >= ? AND checked_at_utc < ?",
-                    Timestamp.valueOf(dayStart), Timestamp.valueOf(dayEnd)
-            );
+            long count = attendanceByDay.getOrDefault(day, 0L);
             String dayName = day.getDayOfWeek().getDisplayName(TextStyle.SHORT, new Locale("es", "PE"));
             recentAttendance.add(new DashboardMetricsResponse.AttendanceDayMetric(
                     day.toString(),

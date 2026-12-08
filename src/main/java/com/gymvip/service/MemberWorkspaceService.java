@@ -180,11 +180,20 @@ public class MemberWorkspaceService {
     }
     @Transactional public Map<String,Object> checkIn(UUID id,String actor) {
         lockClient(id);
-        var verified=coverage.verify(id);
-        if(!verified.allowed()) throw new ConflictException("No se puede registrar asistencia: "+verified.reason());
+        if(!"ACTIVO".equals(jdbc.queryForObject("SELECT status FROM clients WHERE id=?",String.class,id))) throw new ConflictException("La ficha del socio está inactiva.");
         LocalDate day=LocalDate.now(clock.withZone(ZoneId.of("America/Lima")));
-        int inserted=jdbc.update("INSERT INTO member_attendance(id,client_id,attendance_date,checked_at_utc,recorded_by) VALUES (?,?,?,?,?) ON CONFLICT(client_id,attendance_date) DO NOTHING",UUID.randomUUID(),id,day,now(),actor);
-        if(inserted==1) audit.recordEvent(actor,"MEMBER_CHECK_IN","Client",id.toString(),"Asistencia: "+day);
+        boolean alreadyRecorded=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM member_attendance WHERE client_id=? AND attendance_date=?)",Boolean.class,id,day));
+        var verified=coverage.verify(id);
+        if (alreadyRecorded && (verified.allowed() || coverage.recordedSessionStillValid(id,day))) {
+            return Map.of("recorded",false,"attendanceDate",day,"message","La asistencia de hoy ya estaba registrada.");
+        }
+        if(!verified.allowed()) throw new ConflictException("No se puede registrar asistencia: "+verified.reason());
+        UUID attendance=UUID.randomUUID();
+        int inserted=jdbc.update("INSERT INTO member_attendance(id,client_id,attendance_date,checked_at_utc,recorded_by) VALUES (?,?,?,?,?) ON CONFLICT(client_id,attendance_date) DO NOTHING",attendance,id,day,now(),actor);
+        if(inserted==1) {
+            coverage.consumeAttendance(id,attendance,day);
+            audit.recordEvent(actor,"MEMBER_CHECK_IN","Client",id.toString(),"Asistencia: "+day);
+        }
         return Map.of("recorded",inserted==1,"attendanceDate",day,"message",inserted==1?"Asistencia registrada.":"La asistencia de hoy ya estaba registrada.");
     }
     @Transactional public void cancel(UUID id,UUID period,Cancellation request,String actor) {
@@ -463,7 +472,7 @@ public class MemberWorkspaceService {
                 FROM sent_reminder_dispatches n CROSS JOIN actor a
                 WHERE n.client_id=a.client_id AND n.channel='APP' AND n.status='DISPONIBLE'
                 UNION ALL
-                SELECT e.id::text, 'RESERVA', e.created_at,
+                SELECT e.id::text, CASE WHEN e.event_type='REPROGRAMADA' THEN 'HORARIO' ELSE 'RESERVA' END, e.created_at,
                     EXISTS(SELECT 1 FROM member_inbox_reads mr WHERE mr.client_id=a.client_id AND mr.item_id=e.id::text)
                 FROM class_reservation_events e JOIN class_reservations r ON r.id=e.reservation_id CROSS JOIN actor a
                 WHERE r.client_id=a.client_id
@@ -488,7 +497,7 @@ public class MemberWorkspaceService {
     public void archiveInboxItem(String email, String itemId) {
         UUID accountId = jdbc.queryForObject("SELECT id FROM accounts WHERE email=?", UUID.class, email);
         MemberInboxItem item = accountNotices(email).stream().filter(notice -> notice.id().equals(itemId)).findFirst()
-                .orElseThrow(() -> new ResourceNotFoundException("Aviso no encontrado."));
+                .orElseGet(() -> ownClassScheduleNotice(email,itemId));
         if (!item.isRead() || !item.archivable()) {
             throw new com.gymvip.exception.ConflictException("Este aviso debe estar leído y ser archivable.");
         }
@@ -513,6 +522,26 @@ public class MemberWorkspaceService {
             """,(r,n)->new MemberInboxItem(r.getString("id"),r.getString("account_id"),r.getString("title"),r.getString("message"),
                 "TRASLADO_MEMBRESIA",r.getTimestamp("created_at").toInstant().toString(),r.getBoolean("is_read")),email));
         return items;
+    }
+
+    /** Exact own reprogramming event, independent of the bounded inbox preview. */
+    @Transactional(readOnly=true)
+    public MemberInboxItem ownClassScheduleNotice(String email,String itemId){
+        UUID event;
+        try{if(itemId==null||!itemId.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))throw new IllegalArgumentException();event=UUID.fromString(itemId);}
+        catch(IllegalArgumentException invalid){throw new ResourceNotFoundException("Aviso no encontrado.");}
+        UUID client=findOwnClient(email).orElseThrow(()->new ResourceNotFoundException("Aviso no encontrado."));
+        var rows=jdbc.query("""
+            SELECT e.id,c.account_id,e.title,e.message,e.created_at,
+                EXISTS(SELECT 1 FROM member_inbox_reads m WHERE m.client_id=c.id AND m.item_id=e.id::text) AS is_read,
+                EXISTS(SELECT 1 FROM inbox_archives x WHERE x.account_id=c.account_id AND x.item_id=e.id::text) AS archived
+            FROM class_reservation_events e JOIN class_reservations r ON r.id=e.reservation_id
+            JOIN clients c ON c.id=r.client_id WHERE r.client_id=? AND e.id=? AND e.event_type='REPROGRAMADA'
+            """,(r,n)->{
+                var item=new MemberInboxItem(r.getString("id"),r.getString("account_id"),r.getString("title"),r.getString("message"),"HORARIO",r.getTimestamp("created_at").toInstant().toString(),r.getBoolean("is_read"));
+                return item.archivedState(r.getBoolean("archived")||automaticallyArchived(item));
+            },client,event);
+        return rows.stream().findFirst().orElseThrow(()->new ResourceNotFoundException("Aviso no encontrado."));
     }
 
     private boolean automaticallyArchived(MemberInboxItem item) {
@@ -646,11 +675,11 @@ public class MemberWorkspaceService {
         ), clientId));
 
         items.addAll(jdbc.query("""
-            SELECT e.id,e.title,e.message,e.created_at FROM class_reservation_events e
+            SELECT e.id,e.title,e.message,e.created_at,e.event_type FROM class_reservation_events e
             JOIN class_reservations r ON r.id=e.reservation_id WHERE r.client_id=?
             ORDER BY e.created_at DESC LIMIT 100
         """, (row, n) -> new MemberInboxItem(row.getString("id"), clientId.toString(), row.getString("title"),
-                row.getString("message"), "RESERVA", row.getTimestamp("created_at").toInstant().toString(),
+                row.getString("message"), "REPROGRAMADA".equals(row.getString("event_type"))?"HORARIO":"RESERVA", row.getTimestamp("created_at").toInstant().toString(),
                 readIds.contains(row.getString("id"))), clientId));
 
         return items;

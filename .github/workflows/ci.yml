@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - develop
+      - Desarrollo-de-gym-multiempresa
       - ACOSTA-MEJORAS-Y-ACTUALIZACIONES
       - S2-REVISION-QA
       - 'feature/**'
       - main
+  workflow_dispatch:
   pull_request:
     branches:
       - develop

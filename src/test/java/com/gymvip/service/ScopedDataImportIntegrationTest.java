@@ -338,6 +338,8 @@ class ScopedDataImportIntegrationTest {
  @Test void importsACompanyWorkspaceWithoutInventingConsentOrPublication() throws Exception {
   UUID org=company(),other=company(),branch=branch(org);String code=org.toString(),branchCode=branch.toString();
   String actor=account(org,branch,"ADMIN_EMPRESA"),trainer=account(org,branch,"ENTRENADOR");
+  LocalDate classDay=LocalDate.now(ZoneId.of("America/Lima")).plusDays(10);
+  scheduledTrainerShift(trainer,classDay);
   byte[] empty=templates.generateWorkbook(DataImportTemplateService.TemplateVariant.EMPTY,new DataImportPolicy.Scope(false,true,org,null),List.of());
   byte[] bytes;
   String member=UUID.randomUUID()+"@example.test",staff=UUID.randomUUID()+"@example.test";
@@ -346,7 +348,7 @@ class ScopedDataImportIntegrationTest {
    row(wb,"PERSONAL",code,branchCode,staff,"Ana","Prueba","RECEPCION","");
    row(wb,"MIEMBROS",code,branchCode,"Nombre","Apellido","PE","DNI","00000991","1990-01-01","",member);
    row(wb,"PLANES",code,"Plan QA "+org,"Plan de prueba","30","100.00","","Condiciones de prueba");
-   row(wb,"CLASES",code,branchCode,"Clase QA","FUNCIONAL",trainer,LocalDate.now(ZoneId.of("America/Lima")).plusDays(10)+"T18:00","60","20");
+   row(wb,"CLASES",code,branchCode,"Clase QA","FUNCIONAL",trainer,classDay+"T18:00","60","20");
    row(wb,"PERFIL_COMERCIAL",code,"gym-import-"+org,"Gym QA","Propuesta de prueba","Descripción de prueba","[]","{}","[]","Referencia de prueba","","","");
    wb.write(out);bytes=out.toByteArray();
   }
@@ -367,6 +369,7 @@ class ScopedDataImportIntegrationTest {
   String actor=account(oldOrg,oldBranch,"SUPER_ADMIN"),employee=account(oldOrg,oldBranch,"ADMIN_EMPRESA");
   String companyCode="qa-pendiente-"+UUID.randomUUID(),siteCode="qa-site",taxId="99000000111";
   String trainer="trainer-"+UUID.randomUUID()+"@example.test";
+  LocalDate classDay=LocalDate.now(ZoneId.of("America/Lima")).plusDays(30);
   String scope="GLOBAL_MULTIEMPRESA";
   var permitted=imports.getImportScopes(actor);
   assertEquals(scope,permitted.defaultScope());
@@ -379,7 +382,7 @@ class ScopedDataImportIntegrationTest {
    row(wb,"EMPRESAS",companyCode,"Empresa sintética QA",taxId,"contact@example.test");
    row(wb,"SEDES",companyCode,siteCode,"Sede sintética","Lima","Lima","Dirección sintética","","100");
    row(wb,"PERSONAL",companyCode,siteCode,trainer,"Ana","Sintética","ENTRENADOR","");
-   row(wb,"CLASES",companyCode,siteCode,"Clase sintética","FUNCIONAL",trainer,LocalDate.now(ZoneId.of("America/Lima")).plusDays(30)+"T18:00","60","20");
+   row(wb,"CLASES",companyCode,siteCode,"Clase sintética","FUNCIONAL",trainer,classDay+"T18:00","60","20");
    row(wb,"PLANES",oldOrg.toString(),"Plan autorizado QA","", "30","50.00","","");
    wb.write(out);bytes=out.toByteArray();
   }
@@ -461,6 +464,7 @@ class ScopedDataImportIntegrationTest {
   assertEquals("PENDING_TRAINER",waitingForCredential.status(),()->"Synthetic fixture validation: "+waitingForCredential.issues());
   // Simulate possession verification after the independent recovery flow without contacting a provider.
   jdbc.update("UPDATE accounts SET must_change_password=false WHERE id=?",trainerId);
+  scheduledTrainerShift(trainer,classDay);
   var resumed=imports.previewImport(file,actor,null,null,null,scope);
   var complete=imports.confirmImport(file,actor,null,null,"CREATE_ONLY",null,resumed.previewHash(),false,scope);
   assertEquals("SUCCESS",complete.status());
@@ -576,6 +580,13 @@ class ScopedDataImportIntegrationTest {
  }
  private void row(Workbook wb,String sheet,String...values){var row=wb.getSheet(sheet).createRow(1);for(int i=0;i<values.length;i++)row.createCell(i).setCellValue(values[i]);}
  private UUID company(){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO organizations(id,code,name) VALUES(?,?,?)",id,id.toString(),"Empresa importación QA");return id;}
+ private void scheduledTrainerShift(String trainerEmail,LocalDate day){
+  assertEquals(1,jdbc.update("""
+    INSERT INTO staff_shifts(id,account_id,branch_id,shift_date,start_time,end_time,status,notes)
+    SELECT ?,id,primary_branch_id,?,TIME '18:00',TIME '19:00','PROGRAMADO','Turno sintético para clase importada'
+    FROM accounts WHERE email=?
+    """,UUID.randomUUID(),day,trainerEmail));
+ }
  private UUID branch(UUID org){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO branches(id,organization_id,code,name) VALUES(?,?,?,?)",id,org,id.toString(),"Sede QA");return id;}
  private String account(UUID org,UUID branch,String role){UUID id=UUID.randomUUID();String email=id+"@example.test";jdbc.update("INSERT INTO accounts(id,email,password_hash,organization_id,primary_branch_id) VALUES(?,?,?,?,?)",id,email,"unused",org,branch);jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES(?,?)",id,role);return email;}
 }

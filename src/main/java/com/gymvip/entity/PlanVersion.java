@@ -10,6 +10,18 @@ import java.util.UUID;
         @UniqueConstraint(name = "uk_plan_versions_plan_version", columnNames = {"plan_id", "version_number"})
 })
 public class PlanVersion {
+    @Enumerated(EnumType.STRING)
+    @Column(name="access_mode",nullable=false,length=20)
+    private com.gymvip.model.PlanAccessTerms.Mode accessMode = com.gymvip.model.PlanAccessTerms.Mode.INDIVIDUAL;
+    @Column(name="max_members",nullable=false)
+    private int maxMembers = 1;
+    @Column(name="included_sessions")
+    private Integer includedSessions;
+
+    public com.gymvip.model.PlanAccessTerms getAccessTerms() { return new com.gymvip.model.PlanAccessTerms(accessMode,maxMembers,includedSessions); }
+    public void setAccessTerms(com.gymvip.model.PlanAccessTerms terms) {
+        accessMode=terms.mode(); maxMembers=terms.maxMembers(); includedSessions=terms.includedSessions();
+    }
 
     @Id
     private UUID id;
@@ -64,6 +76,7 @@ public class PlanVersion {
                 LocalDateTime.now()
         );
         snapshot.setConditions(plan.getConditions());
+        snapshot.setAccessTerms(plan.getAccessTerms());
         return snapshot;
     }
 

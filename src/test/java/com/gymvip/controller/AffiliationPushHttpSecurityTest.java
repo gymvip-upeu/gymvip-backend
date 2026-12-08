@@ -29,6 +29,8 @@ class AffiliationPushHttpSecurityTest {
     @MockitoBean MemberWorkspaceService workspace;
     @MockitoBean SupportNoticeService support;
     @MockitoBean AffiliationNoticeService notices;
+    @MockitoBean LoyaltyBenefitNoticeService benefitNotices;
+    @MockitoBean ScheduleChangeNoticeService scheduleNotices;
     @MockitoBean AttendanceProcessingService attendance;
     @MockitoBean SessionRepository sessions;
     @MockitoBean AccountRepository accounts;

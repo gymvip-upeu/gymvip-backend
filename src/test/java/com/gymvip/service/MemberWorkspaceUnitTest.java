@@ -120,6 +120,7 @@ class MemberWorkspaceUnitTest {
     @DisplayName("checkIn debe registrar asistencia cuando el miembro cuenta con cobertura autorizada (HU-13 T09)")
     void testCheckInSuccessWhenCoverageAllowed() {
         UUID clientId = UUID.randomUUID();
+        when(jdbc.queryForObject("SELECT status FROM clients WHERE id=?", String.class, clientId)).thenReturn("ACTIVO");
         when(jdbc.query(contains("FOR UPDATE"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(clientId));
 
         var coverageResponse = new com.gymvip.dto.CoverageResponse(
@@ -144,6 +145,7 @@ class MemberWorkspaceUnitTest {
     @DisplayName("checkIn debe ser idempotente y no fallar si el miembro ya registró asistencia hoy (HU-13 T09)")
     void testCheckInDuplicateTodayHandledGracefully() {
         UUID clientId = UUID.randomUUID();
+        when(jdbc.queryForObject("SELECT status FROM clients WHERE id=?", String.class, clientId)).thenReturn("ACTIVO");
         when(jdbc.query(contains("FOR UPDATE"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(clientId));
 
         var coverageResponse = new com.gymvip.dto.CoverageResponse(
@@ -169,6 +171,7 @@ class MemberWorkspaceUnitTest {
     @DisplayName("checkIn debe lanzar ConflictException si el miembro no cuenta con cobertura activa (HU-13 T07)")
     void testCheckInFailsWhenCoverageDenied() {
         UUID clientId = UUID.randomUUID();
+        when(jdbc.queryForObject("SELECT status FROM clients WHERE id=?", String.class, clientId)).thenReturn("ACTIVO");
         when(jdbc.query(contains("FOR UPDATE"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(clientId));
 
         var coverageResponse = new com.gymvip.dto.CoverageResponse(
@@ -183,6 +186,18 @@ class MemberWorkspaceUnitTest {
                 () -> service.checkIn(clientId, "recepcion@vipcenterfit.pe"));
         assertTrue(ex.getMessage().contains("No se puede registrar asistencia"));
         verify(jdbc, never()).update(contains("INSERT INTO member_attendance"), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void inactiveClientCannotCheckInOrConsumeCoverage() {
+        UUID clientId = UUID.randomUUID();
+        when(jdbc.query(contains("FOR UPDATE"), any(RowMapper.class), eq(clientId))).thenReturn(List.of(clientId));
+        when(jdbc.queryForObject("SELECT status FROM clients WHERE id=?", String.class, clientId)).thenReturn("INACTIVO");
+
+        assertThrows(ConflictException.class, () -> service.checkIn(clientId, "reception@example.test"));
+
+        verifyNoInteractions(coverage, audit);
+        verify(jdbc, never()).update(contains("INSERT INTO member_attendance"), any(Object[].class));
     }
 
     @Test

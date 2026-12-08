@@ -74,7 +74,7 @@ public class GlobalExceptionHandler {
         ErrorResponse error = new ErrorResponse(
                 HttpStatus.CONFLICT.value(),
                 HttpStatus.CONFLICT.getReasonPhrase(),
-                ex instanceof InsufficientSupplementStockException ? "STOCK_INSUFFICIENT" : "RESOURCE_CONFLICT",
+                ex instanceof ScheduleConflictException schedule ? schedule.code() : ex instanceof InsufficientSupplementStockException ? "STOCK_INSUFFICIENT" : "RESOURCE_CONFLICT",
                 ex.getMessage(),
                 request.getRequestURI(),
                 getCorrelationId(request)

@@ -112,6 +112,28 @@ class CompanyFiscalVerificationIntegrationTest {
         assertThrows(ConflictException.class,()->companies.approveAndProvisionCompanyRequest(request,operator,false));
     }
 
+    @Test void approvalDoesNotGrantEstimatedBranchesBeyondTheSelectedPlan() {
+        String operator = operator("SUPER_ADMIN");
+        UUID request = request();
+        String prefix = "20" + String.format(Locale.ROOT, "%08d", Math.floorMod(UUID.randomUUID().getLeastSignificantBits(), 100_000_000L));
+        String ruc = java.util.stream.IntStream.range(0, 10).mapToObj(n -> prefix + n).filter(ApiPeruDevRucClient::validRuc).findFirst().orElseThrow();
+        jdbc.update("UPDATE organization_requests SET ruc=?,requested_plan_code='STARTER',branches_count=100 WHERE id=?", ruc, request);
+        verification.recordReview(operator, request, new CompanyFiscalVerificationService.Review("ACTIVO", "HABIDO", "Empresa de prueba", "Representación QA revisada", true, "SUNAT_MANUAL", Instant.now().minusSeconds(60), "SUNAT-QA-LIMITS"));
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            UUID organization = (UUID) companies.approveAndProvisionCompanyRequest(request, operator, true).get("organizationId");
+            var license = jdbc.queryForMap("SELECT max_branches,max_users,auto_renew FROM saas_licenses WHERE organization_id=?", organization);
+            assertEquals(jdbc.queryForObject("SELECT max_branches FROM saas_plans WHERE code='STARTER'", Integer.class), license.get("max_branches"));
+            assertEquals(jdbc.queryForObject("SELECT max_users FROM saas_plans WHERE code='STARTER'", Integer.class), license.get("max_users"));
+            assertEquals(false, license.get("auto_renew"));
+            assertEquals(100, jdbc.queryForObject("SELECT branches_count FROM organization_requests WHERE id=?", Integer.class, request));
+            jdbc.update("UPDATE saas_licenses SET auto_renew=DEFAULT WHERE organization_id=?", organization);
+            assertEquals(false, jdbc.queryForObject("SELECT auto_renew FROM saas_licenses WHERE organization_id=?", Boolean.class, organization));
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                    () -> jdbc.update("UPDATE saas_licenses SET auto_renew=TRUE WHERE organization_id=?", organization));
+            tx.setRollbackOnly();
+        });
+    }
+
     private UUID request() {
         UUID id=(UUID) companies.submitCompanyRequest("Empresa de prueba", "Gimnasio de prueba", "20131312955", "Lima",
                 "Lima", "Dirección de prueba", "Solicitante de prueba", UUID.randomUUID() + "@example.test",

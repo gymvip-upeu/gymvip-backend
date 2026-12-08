@@ -25,6 +25,14 @@ public class CoverageService {
     public CoverageResponse verify(UUID id) {
         return calculate(id,"",null).stream().findFirst().orElseThrow(()->new ClientNotFoundException("Cliente no encontrado."));
     }
+    @Transactional
+    public void lockAttendanceClient(UUID clientId) { repository.lockAttendanceClient(clientId); }
+
+    @Transactional
+    public void consumeAttendance(UUID clientId,UUID attendanceId,LocalDate day) {
+        repository.consumeAttendance(clientId,attendanceId,day);
+    }
+    public boolean recordedSessionStillValid(UUID clientId,LocalDate day) { return repository.recordedSessionStillValid(clientId,day); }
     public CoverageResponse verify(UUID id, com.gymvip.security.TenantScopeResolver.OperationalScope scope) {
         Objects.requireNonNull(scope, "El ámbito operativo es obligatorio.");
         Objects.requireNonNull(scope.organizationId(), "La empresa operativa es obligatoria.");

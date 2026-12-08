@@ -130,7 +130,15 @@ public class AttendanceProcessingService {
         }
 
         // 3. Validar vigencia de membresía (Coverage)
+        coverage.lockAttendanceClient(clientId);
+        String currentStatus=jdbc.sql("SELECT status FROM clients WHERE id=:client").param("client",clientId).query(String.class).single();
+        if (!"ACTIVO".equals(currentStatus)) return MemberCheckInResponse.rejected("MEMBER_INACTIVE","Su cuenta de socio se encuentra inactiva.",memberName,memberCode);
+        boolean alreadyRecorded=Boolean.TRUE.equals(jdbc.sql("SELECT EXISTS(SELECT 1 FROM member_attendance WHERE client_id=:client AND attendance_date=:day)")
+                .param("client",clientId).param("day",today).query(Boolean.class).single());
         var verified = coverage.verify(clientId);
+        if (alreadyRecorded && (verified.allowed() || coverage.recordedSessionStillValid(clientId,today))) {
+            return MemberCheckInResponse.alreadyRegistered(today,now,memberName,memberCode);
+        }
         if (!verified.allowed()) {
             String state = verified.state() != null ? verified.state() : "SIN_MEMBRESIA";
             String reasonCode = switch (state) {
@@ -165,6 +173,7 @@ public class AttendanceProcessingService {
                 .update();
 
         if (inserted == 1) {
+            coverage.consumeAttendance(clientId,attendanceId,today);
             audit.recordEvent(memberIdentifier, "MEMBER_SELF_CHECK_IN", "Client", clientId.toString(),
                     "Asistencia autoservicio en " + terminalName + " (" + today + ")");
             return MemberCheckInResponse.recorded(today, now, memberName, memberCode);

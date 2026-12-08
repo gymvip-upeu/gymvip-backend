@@ -39,12 +39,13 @@ public class AdminOrderController {
     }
 
     @PostMapping("/{id}/approve-payment")
+    @PreAuthorize("hasAuthority('orders.dispatch') and hasAuthority('payments.read') and hasAuthority('payments.create') and !hasAnyRole('SUPER_ADMIN','SOPORTE_PLATAFORMA')")
     public OrderDetailDto approvePayment(
             @PathVariable UUID id,
             @Valid @RequestBody PaymentApprovalRequest request,
             Authentication auth,@RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId
     ) {
-        scope.requireOrder(id,organizationId,branchId);
+        scope.requirePaymentOrder(id,organizationId,branchId);
         boolean cashOnly = auth.getAuthorities().stream()
                 .noneMatch(a -> java.util.Set.of(
                         "ROLE_SUPER_ADMIN", "ROLE_ADMIN", "ROLE_ADMIN_EMPRESA",
@@ -54,17 +55,18 @@ public class AdminOrderController {
     }
 
     @PostMapping("/{id}/reject-payment")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE')")
+    @PreAuthorize("hasAuthority('orders.dispatch') and hasAuthority('payments.read') and hasAuthority('payments.create') and hasAnyRole('ADMIN','ADMIN_EMPRESA','GERENTE','GERENTE_GENERAL','GERENTE_SEDE') and !hasAnyRole('SUPER_ADMIN','SOPORTE_PLATAFORMA')")
     public OrderDetailDto rejectPayment(
             @PathVariable UUID id,
             @Valid @RequestBody PaymentRejectionRequest request,
             Authentication auth,@RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId
     ) {
-        scope.requireOrder(id,organizationId,branchId);
+        scope.requirePaymentOrder(id,organizationId,branchId);
         return orderService.rejectPayment(id, request, auth.getName());
     }
 
     @PostMapping("/{id}/ready-for-pickup")
+    @PreAuthorize("hasAuthority('orders.dispatch') and !hasAnyRole('SUPER_ADMIN','SOPORTE_PLATAFORMA')")
     public OrderDetailDto markReadyForPickup(@PathVariable UUID id, Authentication auth,
             @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
         scope.requireOrder(id,organizationId,branchId);
@@ -79,6 +81,7 @@ public class AdminOrderController {
     }
 
     @PostMapping("/pickup/{token}/deliver")
+    @PreAuthorize("hasAuthority('orders.dispatch') and !hasAnyRole('SUPER_ADMIN','SOPORTE_PLATAFORMA')")
     public OrderDetailDto deliverOrder(
             @PathVariable String token,
             @RequestBody(required = false) DeliverOrderRequest request,
@@ -90,6 +93,7 @@ public class AdminOrderController {
     }
 
     @PostMapping("/cleanup-expired")
+    @PreAuthorize("hasAuthority('orders.dispatch') and !hasAnyRole('SUPER_ADMIN','SOPORTE_PLATAFORMA')")
     public ResponseEntity<Map<String, Object>> cleanupExpiredReservations(
             @RequestParam(required=false) UUID organizationId,@RequestParam(required=false) UUID branchId) {
         int releasedCount = orderService.releaseExpiredReservations(scope.scope(organizationId,branchId));

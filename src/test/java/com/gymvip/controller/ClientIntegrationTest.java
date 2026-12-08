@@ -22,9 +22,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@org.springframework.context.annotation.Import(com.gymvip.support.IsolatedPostgresTestConfiguration.class)
+@org.springframework.test.context.TestPropertySource(properties={"spring.config.import=","app.seed.dev-defaults-enabled=false"})
 @SpringBootTest
 @AutoConfigureMockMvc
 public class ClientIntegrationTest {
+    @Autowired org.springframework.context.ApplicationContext staffFixtureContext;
+
 
     @Autowired
     private MockMvc mockMvc;
@@ -39,6 +43,7 @@ public class ClientIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        com.gymvip.support.IsolatedStaffFixtures.ensure(staffFixtureContext);
         AuthResponse login = authService.login(new LoginRequest("recepcion@vipcenterfit.pe", "Recepcion123!"), "127.0.0.1", "test-agent");
         recepcionToken = login.token();
     }

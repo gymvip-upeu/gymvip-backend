@@ -57,13 +57,15 @@ class MercadoPagoCancellationHoldTest {
     @Test void canceledWithARefundCannotCancelTheLocalOrderOrResolveItsHold() throws Exception {
         observe(BigDecimal.ONE,1);
         verify(orders,never()).cancelOrder(anyString(),any(),anyString());
-        verify(orders).holdProviderPaymentForReview(ORDER,REMOTE,"MERCADOPAGO_SANDBOX","canceled");
+        verify(orders,never()).cancelConfirmedSandboxOrder(any(),any(),anyString());
+        verify(orders).holdProviderPaymentForReview(ORDER,REMOTE,"MERCADOPAGO_SANDBOX","canceled",BigDecimal.ONE);
         verify(orders,never()).releaseConfirmedSandboxCancellationHold(any(),anyString());
     }
 
     @Test void duplicateCanceledObservationWithARefundStillHoldsTheOrderForReview() throws Exception {
         observe(BigDecimal.ONE,0);
         verify(orders,never()).cancelOrder(anyString(),any(),anyString());
+        verify(orders,never()).cancelConfirmedSandboxOrder(any(),any(),anyString());
         verify(orders).holdProviderPaymentForReview(ORDER,REMOTE,"MERCADOPAGO_SANDBOX","canceled");
         verify(jdbc).update(contains("UPDATE supplement_payment_links SET status='REVIEW'"),eq(LINK));
         verify(orders,never()).releaseConfirmedSandboxCancellationHold(any(),anyString());
@@ -71,10 +73,12 @@ class MercadoPagoCancellationHoldTest {
 
     @Test void confirmedCancellationAndDuplicateBothAttemptOnlyTheGuardedHoldResolution() throws Exception {
         observe(BigDecimal.ZERO,1);
+        verify(orders).cancelConfirmedSandboxOrder(eq(ORDER),any(UUID.class),eq(REMOTE));
         verify(orders).releaseConfirmedSandboxCancellationHold(ORDER,REMOTE);
         clearInvocations(orders);
         observe(BigDecimal.ZERO,0);
         verify(orders,never()).cancelOrder(anyString(),any(),anyString());
+        verify(orders,never()).cancelConfirmedSandboxOrder(any(),any(),anyString());
         verify(orders).releaseConfirmedSandboxCancellationHold(ORDER,REMOTE);
     }
 }

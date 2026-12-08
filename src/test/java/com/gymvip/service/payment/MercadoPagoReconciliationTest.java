@@ -89,7 +89,7 @@ class MercadoPagoReconciliationTest {
     }
     @Test void disputedPaymentPlacesDeliveryOnHoldWithoutRestoringStock() throws Exception {
         authenticated(payment("in_mediation",new BigDecimal("120.00")));link("PAID");claim(1);notifyPayment();
-        verify(orders).holdProviderPaymentForReview(ORDER,"ORDTST01KS5AJ6HTK2HRQ3XJ3C2JCKP9","MERCADOPAGO_SANDBOX","in_mediation");
+        verify(orders).holdProviderPaymentForReview(ORDER,"ORDTST01KS5AJ6HTK2HRQ3XJ3C2JCKP9","MERCADOPAGO_SANDBOX","in_mediation",BigDecimal.ZERO);
         verify(orders,never()).confirmProviderPayment(any(),any(),anyString(),anyString());
     }
 
@@ -118,6 +118,7 @@ class MercadoPagoReconciliationTest {
     @Test void cancellationCannotRewriteAlreadyPaidLocalOrder() throws Exception {
         authenticated(payment("canceled",new BigDecimal("120.00")));link("PAID");claim(1);notifyPayment();
         verify(orders,never()).cancelOrder(anyString(),any(),anyString());
+        verify(orders,never()).cancelConfirmedSandboxOrder(any(),any(),anyString());
         verify(jdbc,never()).update(contains("SET status='EXPIRED'"),eq(LINK));
         verify(orders).holdProviderPaymentForReview(ORDER,"ORDTST01KS5AJ6HTK2HRQ3XJ3C2JCKP9","MERCADOPAGO_SANDBOX","canceled_state_mismatch");
     }

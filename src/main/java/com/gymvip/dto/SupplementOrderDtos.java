@@ -59,8 +59,13 @@ public class SupplementOrderDtos {
             @NotNull(message = "El monto verificado es obligatorio")
             @DecimalMin(value = "0.01", message = "El monto debe ser positivo")
             BigDecimal verifiedAmountPen,
-            String notes
-    ) {}
+            @jakarta.validation.constraints.Size(max=500) String notes,
+            UUID existingCashMovementId
+    ) {
+        public PaymentApprovalRequest(BigDecimal verifiedAmountPen,String notes) {
+            this(verifiedAmountPen,notes,null);
+        }
+    }
 
     public record PaymentRejectionRequest(
             @NotBlank(message = "El motivo de rechazo es obligatorio") String reason

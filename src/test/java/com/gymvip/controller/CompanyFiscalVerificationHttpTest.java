@@ -21,7 +21,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest({CompanyFiscalVerificationController.class,SaasPlatformController.class,PublicCompanyRucController.class})
+@WebMvcTest({CompanyFiscalVerificationController.class,SaasPlatformController.class,PublicCompanyRucController.class,PublicSaasController.class})
 @Import({SecurityConfig.class,TokenAuthenticationFilter.class})
 class CompanyFiscalVerificationHttpTest {
     @Autowired MockMvc mvc;
@@ -33,8 +33,20 @@ class CompanyFiscalVerificationHttpTest {
     @MockitoBean AccountRepository accounts;
     @MockitoBean SessionRepository sessions;
     @MockitoBean JwtService jwt;
+    @MockitoBean B2CExperienceRepository experience;
+    @MockitoBean AffiliationPushService affiliationPush;
     final UUID id=UUID.randomUUID();
     String base(){return "/api/v1/platform/company-requests/"+id;}
+    @Test void publicTrialPolicyIsReadOnlyAndDoesNotPromiseActivationBasedExpiry() throws Exception {
+        mvc.perform(get("/api/v1/public/saas-trial-policy"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.defaultDurationDays").value(14))
+                .andExpect(jsonPath("$.startsAt").value("LICENSE_CREATION"))
+                .andExpect(jsonPath("$.approvalRequired").value(true))
+                .andExpect(jsonPath("$.contactActivationRequired").value(true))
+                .andExpect(jsonPath("$.automaticRenewal").value(false));
+        verifyNoInteractions(platform, invitations, affiliationPush, experience);
+    }
     @Test void publicLookupAcceptsAnonymousPostAndUsesRemoteAddress() throws Exception {
         String ruc = "20131312955";
         when(rucLookup.publicLookup(ruc,"127.0.0.1")).thenReturn(new ApiPeruDevRucClient.Lookup(false,

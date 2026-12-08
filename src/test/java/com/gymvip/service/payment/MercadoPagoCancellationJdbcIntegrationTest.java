@@ -27,9 +27,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /** Real PostgreSQL and both real services; provider HTTP is mocked. Uses the existing CI database. */
+@org.springframework.context.annotation.Import(com.gymvip.support.IsolatedPostgresTestConfiguration.class)
+@org.springframework.test.context.TestPropertySource(properties={"spring.config.import=","app.seed.dev-defaults-enabled=false"})
 @SpringBootTest
 @Transactional
 class MercadoPagoCancellationJdbcIntegrationTest {
+    @Autowired org.springframework.context.ApplicationContext staffFixtureContext;
+
     private static final Instant NOW=Instant.parse("2026-12-02T18:00:00Z");
     private static final String REMOTE="ORDTST01KS5AJ6HTK2HRQ3XJ3C2JCKP9", REASON="Cancelacion solicitada de QA";
     @Autowired JdbcTemplate jdbc;
@@ -43,6 +47,7 @@ class MercadoPagoCancellationJdbcIntegrationTest {
     private String email;
 
     @BeforeEach void fixture() {
+        com.gymvip.support.IsolatedStaffFixtures.ensure(staffFixtureContext);
         var clock=Clock.fixed(NOW,ZoneOffset.UTC);
         orders=new SupplementOrderService(jdbc,workspace,clock);
         provider=mock(MercadoPagoSandboxClient.class);
@@ -109,7 +114,10 @@ class MercadoPagoCancellationJdbcIntegrationTest {
     private void legacyCanceledObservation(BigDecimal refunded) {
         pendingCancellation();
         jdbc.update("UPDATE supplement_payment_links SET status='EXPIRED' WHERE id=?",link);
+        // Reconstruct a legacy cancellation predating the financial-review guard, not a user bypass.
+        jdbc.update("UPDATE supplement_orders SET financial_review_required=false WHERE id=?",order);
         orders.cancelOrder(email,order,REASON);
+        jdbc.update("UPDATE supplement_orders SET financial_review_required=true WHERE id=?",order);
         jdbc.update("UPDATE supplement_gateway_commands SET status='CONFIRMED' WHERE id=?",command);
         jdbc.update("""
             INSERT INTO supplement_gateway_events(organization_id,order_id,provider,provider_payment_id,payment_status,amount_pen,refunded_amount_pen,result)
@@ -179,5 +187,16 @@ class MercadoPagoCancellationJdbcIntegrationTest {
         links.reconcileSandbox(order);
         assertEquals("PENDIENTE_PAGO",state());assertTrue(review());assertEquals(4,stock());
         assertEquals(0,auditCount("GATEWAY_CANCEL_HOLD_RELEASED"));
+    }
+
+    @Test void aMemberCannotBypassAReviewHoldOrInventAProviderCancellationProof() {
+        pendingCancellation();
+        jdbc.update("UPDATE supplement_payment_links SET status='EXPIRED' WHERE id=?",link);
+        var conflict=assertThrows(com.gymvip.exception.ConflictException.class,()->orders.cancelOrder(email,order,REASON));
+        assertTrue(conflict.getMessage().contains("en revisión"));
+        assertThrows(com.gymvip.exception.ConflictException.class,
+                ()->orders.cancelConfirmedSandboxOrder(order,UUID.randomUUID(),REMOTE));
+        assertEquals("PENDIENTE_PAGO",state());assertTrue(review());assertEquals(4,stock());
+        assertEquals(0,auditCount("ORDER_CANCELLED"));
     }
 }

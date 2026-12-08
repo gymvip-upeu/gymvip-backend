@@ -196,6 +196,24 @@ class AttendanceAndStockUnitTest {
         when(result.single()).thenReturn(allowed);
     }
 
+    private void mockLockedAttendanceState(UUID clientId) {
+        JdbcClient.StatementSpec statusSpec = mock(JdbcClient.StatementSpec.class);
+        JdbcClient.MappedQuerySpec<String> statusResult = mock(JdbcClient.MappedQuerySpec.class);
+        when(jdbc.sql("SELECT status FROM clients WHERE id=:client")).thenReturn(statusSpec);
+        when(statusSpec.param("client", clientId)).thenReturn(statusSpec);
+        when(statusSpec.query(String.class)).thenReturn(statusResult);
+        when(statusResult.single()).thenReturn("ACTIVO");
+
+        JdbcClient.StatementSpec attendanceSpec = mock(JdbcClient.StatementSpec.class);
+        JdbcClient.MappedQuerySpec<Boolean> attendanceResult = mock(JdbcClient.MappedQuerySpec.class);
+        when(jdbc.sql("SELECT EXISTS(SELECT 1 FROM member_attendance WHERE client_id=:client AND attendance_date=:day)"))
+                .thenReturn(attendanceSpec);
+        when(attendanceSpec.param("client", clientId)).thenReturn(attendanceSpec);
+        when(attendanceSpec.param("day", LocalDate.of(2026, 11, 18))).thenReturn(attendanceSpec);
+        when(attendanceSpec.query(Boolean.class)).thenReturn(attendanceResult);
+        when(attendanceResult.single()).thenReturn(false);
+    }
+
     @Test
     void selfCheckInRejectsForeignTerminalBeforeCoverageOrAttendance() {
         UUID clientId = UUID.randomUUID();
@@ -275,6 +293,8 @@ class AttendanceAndStockUnitTest {
         assertEquals("CHALLENGE_EXPIRED", response.status());
         assertFalse(response.recorded());
         assertTrue(response.message().contains("expirado"));
+        verifyNoInteractions(coverage, audit);
+        verify(jdbc, never()).sql(contains("INSERT INTO member_attendance"));
     }
 
     @Test
@@ -285,6 +305,7 @@ class AttendanceAndStockUnitTest {
         when(workspace.ownClient("socio@gymvip.local")).thenReturn(clientId);
 
         mockClient(clientId, "María Rodríguez", "MAR-WYTQ3V");
+        mockLockedAttendanceState(clientId);
         Instant validExpiresAt = clock.instant().plusSeconds(15);
         mockChallenge("gymvip:challenge:v1:valid-token", Optional.of(Map.of(
                 "terminalId", terminalId,
@@ -312,6 +333,9 @@ class AttendanceAndStockUnitTest {
         assertEquals("MEMBERSHIP_EXPIRED", response.status());
         assertFalse(response.recorded());
         assertTrue(response.message().contains("Acceso no autorizado"));
+        verify(coverage).lockAttendanceClient(clientId);
+        verify(coverage, never()).consumeAttendance(any(), any(), any());
+        verify(jdbc, never()).sql(contains("INSERT INTO member_attendance"));
     }
 
     @Test
@@ -322,6 +346,7 @@ class AttendanceAndStockUnitTest {
         when(workspace.ownClient("socio@gymvip.local")).thenReturn(clientId);
 
         mockClient(clientId, "María Rodríguez", "MAR-WYTQ3V");
+        mockLockedAttendanceState(clientId);
         Instant validExpiresAt = clock.instant().plusSeconds(15);
         mockChallenge("gymvip:challenge:v1:valid-token", Optional.of(Map.of(
                 "terminalId", terminalId,
@@ -348,6 +373,8 @@ class AttendanceAndStockUnitTest {
         assertTrue(response.recorded());
         assertEquals("María Rodríguez", response.memberName());
         assertEquals("MAR-WYTQ3V", response.memberCode());
+        verify(coverage).lockAttendanceClient(clientId);
+        verify(coverage).consumeAttendance(eq(clientId), any(UUID.class), eq(LocalDate.of(2026, 11, 18)));
         verify(audit, times(1)).recordEvent(eq("socio@gymvip.local"), eq("MEMBER_SELF_CHECK_IN"), eq("Client"), eq(clientId.toString()), anyString());
     }
 
@@ -359,6 +386,7 @@ class AttendanceAndStockUnitTest {
         when(workspace.ownClient("socio@gymvip.local")).thenReturn(clientId);
 
         mockClient(clientId, "María Rodríguez", "MAR-WYTQ3V");
+        mockLockedAttendanceState(clientId);
         Instant validExpiresAt = clock.instant().plusSeconds(15);
         mockChallenge("gymvip:challenge:v1:valid-token", Optional.of(Map.of(
                 "terminalId", terminalId,
@@ -384,5 +412,8 @@ class AttendanceAndStockUnitTest {
         assertEquals("ALREADY_REGISTERED", response.status());
         assertFalse(response.recorded());
         assertTrue(response.message().contains("ya fue registrada"));
+        verify(coverage).lockAttendanceClient(clientId);
+        verify(coverage, never()).consumeAttendance(any(), any(), any());
+        verifyNoInteractions(audit);
     }
 }

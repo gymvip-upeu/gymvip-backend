@@ -5,6 +5,8 @@ cors:
   allowed-origins: "*"
 
 app:
+  seed:
+    dev-defaults-enabled: false
   member-access:
     email-enabled: false
 
@@ -12,8 +14,7 @@ spring:
   application:
     name: gymvip-backend-test
   config:
-    import:
-      - "optional:file:./.env[.properties]"
+    import: ""
   datasource:
     url: ${TEST_DB_JDBC_URL:jdbc:postgresql://127.0.0.1:55432/gymvip_checks_jorge}
     driver-class-name: org.postgresql.Driver

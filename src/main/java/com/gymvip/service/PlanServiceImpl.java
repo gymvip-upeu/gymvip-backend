@@ -92,6 +92,11 @@ public class PlanServiceImpl implements PlanService {
                 .orElseThrow(() -> new PlanNotFoundException("Plan no encontrado con ID: " + id));
         PlanOwnershipPolicy.requireOwner(organizationId, plan.getOrganizationId());
 
+        if (request.accessTerms()!=null && request.expectedVersion()==null) throw new InvalidPlanException("Actualiza el catálogo antes de cambiar la modalidad del plan.");
+        if (request.expectedVersion()!=null && request.expectedVersion().intValueExact()!=plan.getVersion()) {
+            throw new com.gymvip.exception.ConflictException("El plan cambió. Consulta la versión actual antes de guardar.");
+        }
+
         String trimmedName = request.name() != null ? request.name().trim() : "";
         if (planRepository.existsByOrganizationIdAndNameIgnoreCaseAndIdNot(organizationId, trimmedName, id)) {
             throw new DuplicatePlanNameException("Ya existe otro plan registrado con el nombre: " + trimmedName);
@@ -103,6 +108,7 @@ public class PlanServiceImpl implements PlanService {
         plan.setDurationDays(request.durationDays());
         plan.setPricePen(request.pricePen());
         plan.setBenefits(request.benefits() != null ? request.benefits().trim() : null);
+        if (request.accessTerms() != null) plan.setAccessTerms(request.accessTerms().toTerms());
         plan.validateInvariants();
         plan.incrementVersion();
 

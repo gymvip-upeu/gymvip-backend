@@ -58,6 +58,11 @@ public class PublicSaasController {
         return ResponseEntity.ok(saasPlatformRepository.listSaasPlans());
     }
 
+    @GetMapping("/api/v1/public/saas-trial-policy")
+    public ResponseEntity<com.gymvip.model.SaasLicensePolicy.TrialPolicy> publicTrialPolicy() {
+        return ResponseEntity.ok(com.gymvip.model.SaasLicensePolicy.publicTrialPolicy());
+    }
+
     public record PublicCompanyOnboardingRequest(
             @NotBlank String businessName,
             String commercialName,

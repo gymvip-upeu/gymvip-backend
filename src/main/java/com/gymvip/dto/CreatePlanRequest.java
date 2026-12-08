@@ -20,9 +20,12 @@ public record CreatePlanRequest(
         @Positive(message = "El precio en PEN debe ser mayor a 0")
         BigDecimal pricePen,
 
-        String benefits, String conditions
+        String benefits, String conditions, @jakarta.validation.Valid PlanAccessTermsRequest accessTerms
 ) {
  public CreatePlanRequest(String name, String description, Integer durationDays, BigDecimal pricePen, String benefits) {
- this(name, description, durationDays, pricePen, benefits, null);
+ this(name, description, durationDays, pricePen, benefits, null, null);
+ }
+ public CreatePlanRequest(String name, String description, Integer durationDays, BigDecimal pricePen, String benefits, String conditions) {
+ this(name, description, durationDays, pricePen, benefits, conditions, null);
  }
 }

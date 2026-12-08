@@ -13,6 +13,8 @@ import com.gymvip.security.TenantScopeResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -187,6 +189,7 @@ class SupplementOrderUnitTest {
                 "order_number", "ORD-20261120-1234",
                 "order_status", "PENDIENTE_PAGO",
                 "payment_status", "PENDIENTE",
+                "payment_method", "YAPE",
                 "total_pen", new BigDecimal("180.00"),
                 "stock_released", false,
                 "reservation_expires", clock.instant().plusSeconds(1800)
@@ -195,7 +198,8 @@ class SupplementOrderUnitTest {
         when(jdbc.query(contains("WHERE id = ? AND account_id = ?"), any(RowMapper.class), eq(testOrderId), eq(testAccountId)))
                 .thenReturn(List.of(orderData));
 
-        when(jdbc.query(contains("payment_reference = ? AND id <> ?"), any(RowMapper.class), eq("OPERACION-778899"), eq(testOrderId)))
+        when(jdbc.query(contains("upper(trim(o.payment_reference))=upper(?)"), any(RowMapper.class),
+                eq(testOrderId), eq("OPERACION-778899"), eq(testOrderId)))
                 .thenReturn(List.of("ORD-20261119-9999"));
 
         PaymentEvidenceSubmitRequest req = new PaymentEvidenceSubmitRequest("OPERACION-778899", "https://img.com/voucher.jpg", "Pagado por Yape");
@@ -204,12 +208,18 @@ class SupplementOrderUnitTest {
                 orderService.submitPaymentEvidence("socio@gymvip.pe", testOrderId, req)
         );
 
-        assertTrue(ex.getMessage().contains("ya fue registrada previamente"));
+        assertTrue(ex.getMessage().contains("ya está en revisión o confirmada en esta empresa"));
+        verify(jdbc).query(argThat(sql -> sql.contains("b.organization_id=tb.organization_id")
+                        && sql.contains("o.payment_method=target.payment_method")
+                        && sql.contains("o.payment_status IN ('EVIDENCIA_SUBIDA','VERIFICADO')")),
+                any(RowMapper.class), eq(testOrderId), eq("OPERACION-778899"), eq(testOrderId));
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
     }
 
-    @Test
-    @DisplayName("4. Aprobación de pago con monto insuficiente lanza excepción")
-    void testApprovePaymentWithInsufficientAmountFails() {
+    @ParameterizedTest
+    @ValueSource(strings = {"200.00", "300.00"})
+    @DisplayName("4. Aprobación rechaza importes diferentes al total, sin registrar ingresos")
+    void testApprovePaymentWithDifferentAmountFails(String amount) {
         Map<String, Object> orderData = Map.of(
                 "order_number", "ORD-20261120-1234",
                 "order_status", "PAGADO_POR_VERIFICAR",
@@ -224,13 +234,14 @@ class SupplementOrderUnitTest {
         when(jdbc.query(contains("WHERE id = ?"), any(RowMapper.class), eq(testOrderId)))
                 .thenReturn(List.of(orderData));
 
-        PaymentApprovalRequest req = new PaymentApprovalRequest(new BigDecimal("200.00"), "Monto incompleto");
+        PaymentApprovalRequest req = new PaymentApprovalRequest(new BigDecimal(amount), "Importe distinto");
 
         ConflictException ex = assertThrows(ConflictException.class, () ->
                 orderService.approvePayment(testOrderId, req, "admin@gymvip.pe")
         );
 
-        assertTrue(ex.getMessage().contains("menor al total requerido"));
+        assertTrue(ex.getMessage().contains("importe exacto aplicado al pedido"));
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
     }
 
     @Test

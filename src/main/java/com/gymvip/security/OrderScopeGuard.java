@@ -35,6 +35,19 @@ public class OrderScopeGuard {
         var count=jdbc.queryForObject("SELECT count(*) "+SCOPED_FROM+" AND o.id=?",Long.class,s.organizationId(),s.branchId(),s.branchId(),id);
         if(count==null || count!=1) throw new ResourceNotFoundException("Pedido no disponible en tu sede.");
     }
+    public void requirePaymentOrder(UUID id,UUID organizationId,UUID branchId){
+        var auth=SecurityContextHolder.getContext().getAuthentication();
+        var actor=tenants.resolveActor(auth);
+        var roles=actor.getRoles().stream().map(PermissionCatalog::canonicalRole).collect(java.util.stream.Collectors.toSet());
+        if(roles.contains("SUPER_ADMIN") || roles.contains("SOPORTE_PLATAFORMA")
+                || Collections.disjoint(roles,Set.of("ADMIN_EMPRESA","GERENTE_GENERAL","GERENTE_SEDE","RECEPCION","CAJERO")))
+            throw new org.springframework.security.access.AccessDeniedException("Esta cuenta no puede confirmar pagos operativos.");
+        var selected=tenants.operationalScopeForActor(actor,organizationId,branchId);
+        if(selected.branchId()==null)throw new IllegalArgumentException("Selecciona la sede del pedido antes de confirmar su pago.");
+        if(roles.contains("GERENTE_SEDE") && !selected.branchId().equals(actor.getPrimaryBranchId()))
+            throw new org.springframework.security.access.AccessDeniedException("El pago está restringido a tu sede asignada.");
+        requireOrder(id,selected.organizationId(),selected.branchId());
+    }
     public void requireToken(String token){
         requireToken(token,null,null);
     }

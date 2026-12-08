@@ -6,6 +6,7 @@ import com.gymvip.exception.ResourceNotFoundException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.service.AuditService;
 import com.gymvip.model.SaasCalculations;
+import com.gymvip.model.SaasLicensePolicy;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -151,7 +152,7 @@ public class SaasPlatformRepository {
         UUID planId = (UUID) plan.get("id");
         int effBranches = maxBranches != null && maxBranches > 0 ? maxBranches : ((Number) plan.get("max_branches")).intValue();
         int effUsers = maxUsers != null && maxUsers > 0 ? maxUsers : ((Number) plan.get("max_users")).intValue();
-        var current=jdbc.queryForList("SELECT max_branches,max_users FROM saas_licenses WHERE organization_id=? FOR UPDATE",organizationId);
+        var current=jdbc.queryForList("SELECT max_branches,max_users,auto_renew FROM saas_licenses WHERE organization_id=? FOR UPDATE",organizationId);
         if (!current.isEmpty()) {
             int acceptedBranches=((Number)current.getFirst().get("max_branches")).intValue();
             int acceptedUsers=((Number)current.getFirst().get("max_users")).intValue();
@@ -161,7 +162,9 @@ public class SaasPlatformRepository {
             effBranches=acceptedBranches;
             effUsers=acceptedUsers;
         }
-        LocalDate effExpires = expiresAt != null ? expiresAt : LocalDate.now().plusDays("TRIAL".equals(normStatus) ? 14 : 30);
+        LocalDate effExpires = SaasLicensePolicy.expiresAt(normStatus, expiresAt, LocalDate.now());
+        Boolean currentRenewal = current.isEmpty() ? null : (Boolean) current.getFirst().get("auto_renew");
+        boolean effAutoRenew = SaasLicensePolicy.autoRenew(normStatus, autoRenew, currentRenewal);
 
         jdbc.update(
                 "INSERT INTO saas_licenses (id, organization_id, saas_plan_id, status, started_at, expires_at, auto_renew, max_branches, max_users, enabled_modules_json, allow_data_export, notes, updated_by, created_at, updated_at) " +
@@ -171,7 +174,7 @@ public class SaasPlatformRepository {
                         "auto_renew = EXCLUDED.auto_renew, max_branches = EXCLUDED.max_branches, max_users = EXCLUDED.max_users, " +
                         "allow_data_export = TRUE, notes = EXCLUDED.notes, updated_by = EXCLUDED.updated_by, updated_at = NOW()",
                 UUID.randomUUID(), organizationId, planId, normStatus, Date.valueOf(effExpires),
-                autoRenew != null ? autoRenew : Boolean.TRUE, effBranches, effUsers,
+                effAutoRenew, effBranches, effUsers,
                 String.valueOf(plan.get("included_modules_json")), notes, actorEmail
         );
         return listLicenses().stream()
@@ -449,7 +452,7 @@ public class SaasPlatformRepository {
         );
 
         upsertLicense(orgId, planCode, startTrial ? "TRIAL" : "ACTIVA", null,
-                ((Number) req.get("branches_count")).intValue(), null, true,
+                null, null, false,
                 "Aprovisionamiento automático tras aprobación de solicitud " + req.get("tracking_code"), reviewerEmail);
 
         jdbc.update(

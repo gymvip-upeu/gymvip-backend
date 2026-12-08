@@ -17,6 +17,8 @@ public class MemberAppController {
     private final com.gymvip.service.SupportNoticeService supportNotices;
     private final com.gymvip.service.AffiliationNoticeService affiliationNotices;
     private final com.gymvip.service.AffiliationPushService affiliationPush;
+    private final com.gymvip.service.LoyaltyBenefitNoticeService benefitNotices;
+    private final com.gymvip.service.ScheduleChangeNoticeService scheduleNotices;
     private final com.gymvip.service.AttendanceProcessingService attendanceProcessingService;
 
     public MemberAppController(
@@ -24,13 +26,15 @@ public class MemberAppController {
             com.gymvip.service.AttendanceProcessingService attendanceProcessingService,
             com.gymvip.service.SupportNoticeService supportNotices,
             com.gymvip.service.AffiliationNoticeService affiliationNotices,
-            com.gymvip.service.AffiliationPushService affiliationPush
+            com.gymvip.service.AffiliationPushService affiliationPush,
+            com.gymvip.service.LoyaltyBenefitNoticeService benefitNotices,
+            com.gymvip.service.ScheduleChangeNoticeService scheduleNotices
     ) {
         this.service = service;
         this.attendanceProcessingService = attendanceProcessingService;
         this.supportNotices = supportNotices;
         this.affiliationNotices = affiliationNotices;
-        this.affiliationPush = affiliationPush;
+        this.affiliationPush = affiliationPush;this.benefitNotices=benefitNotices;this.scheduleNotices=scheduleNotices;
     }
 
     @GetMapping("/session")
@@ -143,7 +147,7 @@ public class MemberAppController {
         }
         var items = new ArrayList<>(service.inboxForAccount(auth.getName(), archived));
         if (!archived) items.addAll(supportNotices.list(auth.getName()));
-        items.addAll(affiliationNotices.list(auth.getName(), archived));
+        items.addAll(affiliationNotices.list(auth.getName(), archived));items.addAll(benefitNotices.list(auth.getName(),archived));items.addAll(scheduleNotices.list(auth.getName(),archived));
         items.sort(Comparator.comparing(MemberWorkspaceService.MemberInboxItem::createdAt).reversed()
                 .thenComparing(MemberWorkspaceService.MemberInboxItem::id));
         return items;
@@ -155,7 +159,7 @@ public class MemberAppController {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
         }
-        return Map.of("unreadCount", service.unreadInboxCount(auth.getName()) + supportNotices.unreadCount(auth.getName()) + affiliationNotices.unreadCount(auth.getName()));
+        return Map.of("unreadCount", service.unreadInboxCount(auth.getName()) + supportNotices.unreadCount(auth.getName()) + affiliationNotices.unreadCount(auth.getName()) + benefitNotices.unreadCount(auth.getName()) + scheduleNotices.unreadCount(auth.getName()));
     }
 
     @PostMapping("/inbox/{id}/archive")
@@ -164,7 +168,9 @@ public class MemberAppController {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
         }
-        if (id.startsWith("affiliation:")) affiliationNotices.archive(auth.getName(), id);
+        if (id.startsWith("schedule:")) scheduleNotices.archive(auth.getName(),id);
+        else if (id.startsWith("benefit:")) benefitNotices.archive(auth.getName(), id);
+        else if (id.startsWith("affiliation:")) affiliationNotices.archive(auth.getName(), id);
         else service.archiveInboxItem(auth.getName(), id);
         return ResponseEntity.noContent().build();
     }
@@ -175,6 +181,8 @@ public class MemberAppController {
         if (service.mustChange(auth.getName())) {
             throw new org.springframework.security.access.AccessDeniedException("Cambia la contraseña temporal antes de continuar.");
         }
+        if (id.startsWith("schedule:")) return scheduleNotices.markRead(auth.getName(),id);
+        if (id.startsWith("benefit:")) return benefitNotices.markRead(auth.getName(),id);
         if (id.startsWith("support:")) return supportNotices.markRead(auth.getName(), id);
         if (id.startsWith("affiliation:")) return affiliationNotices.markRead(auth.getName(), id);
         var clientOpt = service.findOwnClient(auth.getName());

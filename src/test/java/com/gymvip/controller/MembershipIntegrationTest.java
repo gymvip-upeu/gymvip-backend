@@ -31,13 +31,16 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@org.springframework.test.context.TestPropertySource(properties={"spring.config.import=","app.seed.dev-defaults-enabled=false"})
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(MembershipIntegrationTest.TimeConfig.class)
+@Import({MembershipIntegrationTest.TimeConfig.class,com.gymvip.support.IsolatedPostgresTestConfiguration.class})
 @WithMockUser(username = "recepcion@vipcenterfit.pe", authorities = {
         "ROLE_RECEPCION", "memberships.read", "payments.create"
 })
 class MembershipIntegrationTest {
+    @Autowired org.springframework.context.ApplicationContext staffFixtureContext;
+
     private static final String ACTOR = "recepcion@vipcenterfit.pe";
     @Autowired MembershipService memberships;
     @Autowired PlanService plans;
@@ -58,6 +61,7 @@ class MembershipIntegrationTest {
         @Bean @Primary MutableClock testMembershipClock() { return new MutableClock(); }
     }
     @BeforeEach void fixtures() {
+        com.gymvip.support.IsolatedStaffFixtures.ensure(staffFixtureContext);
         assertEquals("gymvip_test_jorge", jdbc.queryForObject("SELECT current_schema()", String.class));
         clock.now = Instant.parse("2026-10-26T17:00:00Z");
         client = UUID.randomUUID();
