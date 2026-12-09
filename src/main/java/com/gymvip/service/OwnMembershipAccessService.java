@@ -49,8 +49,9 @@ public class OwnMembershipAccessService {
                   WHERE m.client_id=? ORDER BY p.start_date DESC,p.id LIMIT 30)
                 GROUP BY f.period_id
                 """, row -> { family.put(row.getObject(1,UUID.class),row.getLong(2)); },clientId);
-        var all=new ArrayList<>(own); all.addAll(beneficiary);
-        var periods=all.stream().sorted(Comparator.comparing(MembershipAccessRepository.Period::startDate).reversed().thenComparing(MembershipAccessRepository.Period::id))
+        var all=new LinkedHashMap<UUID,MembershipAccessRepository.Period>();
+        own.forEach(p->all.put(p.id(),p));beneficiary.forEach(p->all.putIfAbsent(p.id(),p));
+        var periods=all.values().stream().sorted(Comparator.comparing(MembershipAccessRepository.Period::startDate).reversed().thenComparing(MembershipAccessRepository.Period::id))
                 .map(p->new Period(p.id(),p.planName(),p.accessTerms().mode().name(),p.startDate(),p.endExclusive(),p.paid(),p.cancelled(),p.beneficiary(),eligible.contains(p.id()),
                         p.accessTerms().maxMembers(),!p.beneficiary() && p.accessTerms().mode()==com.gymvip.model.PlanAccessTerms.Mode.FAMILY?Math.toIntExact(family.getOrDefault(p.id(),0L)+1):null,
                         p.accessTerms().includedSessions(),p.usedSessions(),p.remainingSessions())).toList();
