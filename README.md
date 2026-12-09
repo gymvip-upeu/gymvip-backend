@@ -215,3 +215,11 @@ La aceptación añade cinco carreras controladas: publicar con el mismo intento 
 Otros cinco casos usan un reloj fijo exclusivo de la prueba para comprobar el final del día en Lima y los límites de caducidad de ayer, hoy, 90 y 91 días. No se cambia el reloj compartido de Spring ni se modifica el historial al caducar.
 
 Compilación local offline aprobada. Ejecución PostgreSQL de los diez casos nuevos pendiente en CI; no se usa una base de Azure/Render ni se inicia PostgreSQL local. Los resultados y el HEAD exacto se conservan en el PR #50 antes de integrar. Sin cambios de producción, dependencias, infraestructura o cobros reales.
+
+### V7: modalidades y sede efectiva
+
+La gestión de modalidades valida también la sede efectiva del socio cuando el contexto elegido tiene alcance de empresa y no incluye una sede. Una sede inactiva no habilita búsquedas de beneficiarios ni cambios de acreditación por omitir `branchId`. Se reutiliza `TenantScopeResolver`, sin ampliar roles ni deducir un contexto para SUPER_ADMIN.
+
+Regresión reproducida antes de corregir y aprobada después. Validación local: 52 pruebas, cero fallos, errores u omisiones, con PostgreSQL 18.7 temporal y sintético en loopback, aislado de Azure/Render y detenido al terminar. Incluye 13 casos nuevos de familia, acreditación estudiantil y sesiones: contrato pagado, identidad separada, límite histórico, baja/reactivación, revisiones, ámbitos, revocación, último saldo y ledger conservado. Las llamadas directas a cobertura no certifican HTTP/QR ni concurrencia; no equivalen a aprobar todas las modalidades avanzadas de V7. La migración inicial V1–V85 pasó sobre la base nueva, sin acreditar actualización de datos históricos.
+
+Pruebas en dispositivos reales reservadas para el cierre final. CI completo y revisión del HEAD se registran en el PR antes de integrar; no se cambia Azure, se promueve una APK o se activan cobros reales con este incremento. Presupuesto autorizado: US$25/mes.
