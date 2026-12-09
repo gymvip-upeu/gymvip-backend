@@ -199,3 +199,11 @@ Actualizacion del portal tras PR #34: artefacto web e14058f de CI48195397841 y b
 
 
 Actualizacion posterior a PR35/48: Azure sirve backend97c8ae0 y portal a2fd663, artefacto de CI48205239577. Revision gymvip-api-pilot--v4-97c8ae065886, readiness y cabecera frontend exactas comprobadas; catalogo3planes, login390/1440 y CORS14/14 aprobados con lectura anonima. Backend respecto de f41f744 solo cambiaba README, sin nuevas migraciones. Los nuevos tests de comandos CRM son aceptacion del cliente con HTTP simulado y no acreditan transacciones SQL/entrega externa.
+
+### V7: aceptación de campañas con PostgreSQL
+
+`CrmCampaignIntegrationTest` comprueba consentimiento IN_APP separado de fidelización, revocación y nueva aceptación, publicación/cancelación, idempotencia, revisiones, permisos y audiencia de 0/250/251 socios. Los comandos pasan por MockMvc y seguridad de métodos; el feed se consulta al servicio. No sustituye una prueba de login/JWT real ni verifica envíos externos o concurrencia.
+
+El guard `IsolatedPostgresTestConfiguration` permite únicamente PostgreSQL de loopback y el esquema de QA. Los datos son sintéticos y tienen ámbito único por caso. Se conservan commits entre llamadas HTTP para comprobar el journal y el rollback real; el contenedor desechable de CI elimina la base al terminar. No ejecutar contra Azure, Render ni otra base existente.
+
+Compilación local Maven offline aprobada. La ejecución SQL se delega al PostgreSQL del CI existente; no hay cluster local preparado en este corte. Su resultado se registra en el PR antes de integrar. Sin cambios de producción, recursos, credenciales o cobros reales; límite de US$25/mes.
