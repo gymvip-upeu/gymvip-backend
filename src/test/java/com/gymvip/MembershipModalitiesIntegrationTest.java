@@ -45,7 +45,7 @@ class MembershipModalitiesIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ADMIN_EMPRESA", "GERENTE_GENERAL", "SUPER_ADMIN"})
+    @ValueSource(strings = {"ADMIN_EMPRESA", "GERENTE_GENERAL", "SUPER_ADMIN", "ADMIN", "GERENTE"})
     void companyWideWriterCannotChangeAnInactiveBranch(String role) {
         var auth = actor(role);
         jdbc.update("UPDATE branches SET status='INACTIVO' WHERE id=?", branch);
@@ -54,8 +54,10 @@ class MembershipModalitiesIntegrationTest {
         assertEquals(0, count("student_verifications", "client_id", holder));
     }
 
-    @Test void familyUsesOnePaidContractAndKeepsEachBeneficiaryIdentity() {
-        var auth = actor("ADMIN_EMPRESA");
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN_EMPRESA", "ADMIN", "GERENTE"})
+    void familyUsesOnePaidContractAndKeepsEachBeneficiaryIdentity(String role) {
+        var auth = actor(role);
         var result = access.assignFamily(auth, company, branch, holder, familyPeriod, beneficiary, "PAREJA", true, 0);
         assertEquals(1, result.familyMembers().size());
         assertEquals(beneficiary, result.familyMembers().getFirst().clientId());
