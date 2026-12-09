@@ -186,10 +186,13 @@ Los cambios se preparan en Desarrollo-de-gym-multiempresa hacia develop mediante
 
 ### Despliegue V7 verificado · 08/12/2026
 
-Portal operativo en [Azure](https://gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io/login): backend fuente `1ce23ba`, portal fuente `a42fe5e`, revisión `gymvip-api-pilot--v4-1ce23ba6c346`. Se comprobaron disponibilidad PostgreSQL/servicio, login HTML, catálogo público y 14 comprobaciones CORS desde los orígenes Vercel; no equivalen a verificar todas las operaciones autenticadas ni entrega de proveedores.
+Portal operativo en [Azure](https://gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io/login): backend fuente `f41f744`, portal fuente `e14058f` (PR #34), revisión `gymvip-api-pilot--v4-f41f744c80b9`. Se comprobaron disponibilidad PostgreSQL/servicio, login HTML, catálogo público y 14 comprobaciones CORS desde los orígenes Vercel; no equivalen a verificar todas las operaciones autenticadas ni entrega de proveedores.
 
 Se conservan 0–1 réplicas, 0,5 CPU/1 GiB, servicios existentes y presupuesto mensual US$25. Culqi real sigue desactivado; Mercado Pago y POS siguen en sandbox. No se creó infraestructura ni una APK nueva.
 
-Imagen desplegada por digest `sha256:ab96d9a2578ae2f4f1372988266bcc382ec15e0b3a56a70672e593db9945992e`, con portal de CI verificado. El endpoint raíz conserva JSON para clientes que no solicitan HTML; un navegador recibe la interfaz. `/health/readiness` mantiene su contrato de disponibilidad y revisión.
+Imagen desplegada por digest `sha256:dfca30b41f76affae0729efb6aaf49a8487afe528423b84ff1a4a77346200c93`, con portal de CI verificado. El endpoint raíz conserva JSON para clientes que no solicitan HTML; un navegador recibe la interfaz. `/health/readiness` mantiene su contrato de disponibilidad y revisión.
 
 Flyway confirmado en Azure: 19 migraciones aplicadas, desde V67 hasta V85, sin fallos en el arranque del 08/12/2026.
+
+
+Actualizacion del portal tras PR #34: artefacto web e14058f de CI48195397841 y backend f41f744 de CI48191595906. /login confirma la revision web exacta; API/BD UP, catalogo3planes, CORS14/14 y login390/1440 comprobados sin credenciales ni mutaciones. El backend solo cambiaba README respecto de1ce23ba: no se agregaron migraciones en este rollout. Presupuesto mensual configurado25USD, escala0-1 y0.5CPU/1Gi conservadas; gasto mostrado1.3129343292USD no equivale a factura mensual final.
