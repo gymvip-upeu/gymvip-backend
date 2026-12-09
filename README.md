@@ -186,13 +186,16 @@ Los cambios se preparan en Desarrollo-de-gym-multiempresa hacia develop mediante
 
 ### Despliegue V7 verificado · 08/12/2026
 
-Portal operativo en [Azure](https://gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io/login): backend fuente `f41f744`, portal fuente `e14058f` (PR #34), revisión `gymvip-api-pilot--v4-f41f744c80b9`. Se comprobaron disponibilidad PostgreSQL/servicio, login HTML, catálogo público y 14 comprobaciones CORS desde los orígenes Vercel; no equivalen a verificar todas las operaciones autenticadas ni entrega de proveedores.
+Portal operativo en [Azure](https://gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io/login): backend fuente `97c8ae0`, portal fuente `a2fd663` (PR #35), revisión `gymvip-api-pilot--v4-97c8ae065886`. Se comprobaron disponibilidad PostgreSQL/servicio, login HTML, catálogo público y 14 comprobaciones CORS desde los orígenes Vercel; no equivalen a verificar todas las operaciones autenticadas ni entrega de proveedores.
 
 Se conservan 0–1 réplicas, 0,5 CPU/1 GiB, servicios existentes y presupuesto mensual US$25. Culqi real sigue desactivado; Mercado Pago y POS siguen en sandbox. No se creó infraestructura ni una APK nueva.
 
-Imagen desplegada por digest `sha256:dfca30b41f76affae0729efb6aaf49a8487afe528423b84ff1a4a77346200c93`, con portal de CI verificado. El endpoint raíz conserva JSON para clientes que no solicitan HTML; un navegador recibe la interfaz. `/health/readiness` mantiene su contrato de disponibilidad y revisión.
+Imagen desplegada por digest `sha256:eb8a0d4e4ff684170e16b65d0007df225b40ab72dff4769edb91b8f4daf1ac72`, con portal de CI verificado. El endpoint raíz conserva JSON para clientes que no solicitan HTML; un navegador recibe la interfaz. `/health/readiness` mantiene su contrato de disponibilidad y revisión.
 
 Flyway confirmado en Azure: 19 migraciones aplicadas, desde V67 hasta V85, sin fallos en el arranque del 08/12/2026.
 
 
 Actualizacion del portal tras PR #34: artefacto web e14058f de CI48195397841 y backend f41f744 de CI48191595906. /login confirma la revision web exacta; API/BD UP, catalogo3planes, CORS14/14 y login390/1440 comprobados sin credenciales ni mutaciones. El backend solo cambiaba README respecto de1ce23ba: no se agregaron migraciones en este rollout. Presupuesto mensual configurado25USD, escala0-1 y0.5CPU/1Gi conservadas; gasto mostrado1.3129343292USD no equivale a factura mensual final.
+
+
+Actualizacion posterior a PR35/48: Azure sirve backend97c8ae0 y portal a2fd663, artefacto de CI48205239577. Revision gymvip-api-pilot--v4-97c8ae065886, readiness y cabecera frontend exactas comprobadas; catalogo3planes, login390/1440 y CORS14/14 aprobados con lectura anonima. Backend respecto de f41f744 solo cambiaba README, sin nuevas migraciones. Los nuevos tests de comandos CRM son aceptacion del cliente con HTTP simulado y no acreditan transacciones SQL/entrega externa.
