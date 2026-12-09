@@ -124,7 +124,7 @@ public class AttendanceProcessingService {
             return MemberCheckInResponse.rejected("TERMINAL_INACTIVE", "La terminal de recepción se encuentra actualmente inactiva.", memberName, memberCode);
         }
 
-        if (now.isAfter(expiresAt)) {
+        if (!now.isBefore(expiresAt)) {
             recordRejection(clientId, accountId, today, terminalId, "CHALLENGE_EXPIRED", "Token QR expirado a las " + expiresAt, ipAddress, memberIdentifier);
             return MemberCheckInResponse.rejected("CHALLENGE_EXPIRED", "El código QR ha expirado. Apunte nuevamente a la pantalla de recepción para leer el código renovado.", memberName, memberCode);
         }
@@ -195,6 +195,7 @@ public class AttendanceProcessingService {
                       ON terminal_branch.id=COALESCE(t.venue_id,CAST(:legacyBranch AS uuid))
                     WHERE c.id=:client
                       AND member_branch.id=terminal_branch.id
+                      AND member_branch.status='ACTIVO' AND terminal_branch.status='ACTIVO'
                       AND member_branch.organization_id=COALESCE(a.organization_id,CAST(:legacyOrganization AS uuid))
                 ) AS terminal_in_scope
                 """)
