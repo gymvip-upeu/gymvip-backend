@@ -129,6 +129,8 @@ public class MembershipAccessService {
         if(actor.getRoles()==null || actor.getRoles().stream().map(com.gymvip.security.PermissionCatalog::canonicalRole).noneMatch(READ_ROLES::contains)) throw StaffAccessPolicy.denied();
         var selected=scopes.operationalScope(auth,organization,branch);Client client=records.client(clientId);
         if(!selected.organizationId().equals(client.organizationId()) || selected.branchId()!=null && !selected.branchId().equals(client.branchId())) throw StaffAccessPolicy.denied();
+        // Company-wide context does not validate a branch until the actual client is known.
+        if(selected.branchId()==null) scopes.operationalScope(auth,selected.organizationId(),client.branchId());
         return client;
     }
     private void requireWriter(Authentication auth) {
