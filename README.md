@@ -215,3 +215,21 @@ La aceptación añade cinco carreras controladas: publicar con el mismo intento 
 Otros cinco casos usan un reloj fijo exclusivo de la prueba para comprobar el final del día en Lima y los límites de caducidad de ayer, hoy, 90 y 91 días. No se cambia el reloj compartido de Spring ni se modifica el historial al caducar.
 
 Compilación local offline aprobada. Ejecución PostgreSQL de los diez casos nuevos pendiente en CI; no se usa una base de Azure/Render ni se inicia PostgreSQL local. Los resultados y el HEAD exacto se conservan en el PR #50 antes de integrar. Sin cambios de producción, dependencias, infraestructura o cobros reales.
+
+### V7: modalidades y sede efectiva
+
+La gestión de modalidades valida también la sede efectiva del socio cuando el contexto elegido tiene alcance de empresa y no incluye una sede. Una sede inactiva no habilita búsquedas de beneficiarios ni cambios de acreditación por omitir `branchId`. Se reutiliza `TenantScopeResolver`, sin ampliar roles ni deducir un contexto para SUPER_ADMIN.
+
+Regresión reproducida antes de corregir y aprobada después. Validación local: 52 pruebas, cero fallos, errores u omisiones, con PostgreSQL 18.7 temporal y sintético en loopback, aislado de Azure/Render y detenido al terminar. Incluye 13 casos nuevos de familia, acreditación estudiantil y sesiones: contrato pagado, identidad separada, límite histórico, baja/reactivación, revisiones, ámbitos, revocación, último saldo y ledger conservado. Las llamadas directas a cobertura no certifican HTTP/QR ni concurrencia; no equivalen a aprobar todas las modalidades avanzadas de V7. La migración inicial V1–V85 pasó sobre la base nueva, sin acreditar actualización de datos históricos.
+
+Pruebas en dispositivos reales reservadas para el cierre final. CI completo y revisión del HEAD se registran en el PR antes de integrar; no se cambia Azure, se promueve una APK o se activan cobros reales con este incremento. Presupuesto autorizado: US$25/mes.
+
+
+### V7: concurrencia de modalidades y aliases
+
+Tres carreras locales aprobadas en PostgreSQL real: dos beneficiarios por la última plaza familiar, dos asistencias por la última sesión y reintento simultáneo de un mismo registro. Antes de liberar el bloqueo, cada caso observa dos sesiones independientes esperando en PostgreSQL. Se comprueba un solo beneficiario/consumo/ledger, rollback de la asistencia rechazada y limpieza de fixtures/ejecutores. Estas pruebas directas de servicios no certifican el acceso HTTP/QR ni latencia productiva.
+
+Los alias históricos ADMIN y GERENTE conservan el contrato familiar en sede activa y reciben el rechazo correcto en sede inactiva. Se repitieron las 20 pruebas seleccionadas de modalidades/contrato después de compilar ese refuerzo: cero fallos, errores u omisiones. Las tres carreras pasaron en una campaña separada de 19 casos, previa al cambio exclusivo de alias; el CI del nuevo HEAD ejecutará todo antes de integrar. Sin código productivo adicional, nuevos roles o dependencias, cambios Azure/Render, cobros reales o nueva APK. Dispositivos reales al cierre final; fase 2 conserva los demás pendientes.
+
+## V7 · convenio corporativo en revisión
+La modalidad CORPORATE separa pagador financiero y cobertura individual nominada. Un contrato por membresía, nómina/consentimiento por período y límite1–200; cuota histórica, revisión optimista y auditoría. V86 conserva modalidades anteriores. No duplica cobros ni concede acceso al pagador por defecto; solo misma empresa/sede original. API de personal con permisos existentes, proyección propia sin nóminas ajenas. Validación RUC local no acredita SUNAT. QR rechaza caducidad exacta y sedes inactivas. Implementación en Desarrollo-de-gym-multiempresa para PR a develop; no desplegada. APK21 aún anterior a CORPORATE. QA automatizada y revisión se registran en documentos/GYM-VIP-V7/PLAN_FASE_2_CORPORATIVOS_HTTP_QR.md del espacio común; hardware al cierre final. Sin pagos reales ni recursos cloud nuevos, presupuesto25USD/mes.

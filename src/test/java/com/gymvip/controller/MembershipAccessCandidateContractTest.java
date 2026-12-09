@@ -81,6 +81,19 @@ class MembershipAccessCandidateContractTest {
         verifyNoInteractions(audit);
     }
 
+    @Test
+    void companyWideSearchRevalidatesTheHoldersActualBranch() {
+        when(scopes.operationalScope(auth, ORGANIZATION, null))
+                .thenReturn(new TenantScopeResolver.OperationalScope(ORGANIZATION, null));
+        when(scopes.operationalScope(auth, ORGANIZATION, BRANCH)).thenThrow(new AccessDeniedException("Sede inactiva"));
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.candidates(auth, ORGANIZATION, null, HOLDER, "Socio"));
+
+        verify(records, never()).familyCandidates(any(), any(), anyString());
+        verifyNoInteractions(audit);
+    }
+
     private MembershipAccessRepository.Client holderIn(UUID branch) {
         return new MembershipAccessRepository.Client(HOLDER, ORGANIZATION, branch, "Titular sintético", "SOC-000", "ACTIVO");
     }

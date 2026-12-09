@@ -54,6 +54,13 @@ public class MembershipTransferRepository {
                 WHEN b.status<>'ACTIVO' OR o.status<>'ACTIVO' THEN 'ORIGIN_UNAVAILABLE'
                 WHEN m.status<>'VIGENTE' OR active_period.plan_id IS NULL THEN 'MEMBERSHIP_NOT_CURRENT'
                 WHEN p.organization_id IS DISTINCT FROM b.organization_id OR p.status<>'ACTIVO' THEN 'PLAN_UNAVAILABLE'
+                WHEN EXISTS(SELECT 1 FROM membership_periods cp JOIN plan_versions cv ON cv.id=cp.plan_version_id
+                     WHERE cp.membership_id=m.id AND cv.access_mode='CORPORATE' AND cp.cancelled_at_utc IS NULL
+                       AND cp.end_date>(CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima')::date
+                       AND EXISTS(SELECT 1 FROM payment_records pay WHERE pay.period_id=cp.id AND pay.membership_id=m.id
+                         AND pay.currency='PEN' AND pay.amount_pen=cv.price_pen
+                         AND COALESCE((SELECT SUM(fr.amount_pen) FROM membership_financial_refunds fr WHERE fr.payment_id=pay.id),0)<pay.amount_pen))
+                  THEN 'CORPORATE_CONTRACT_REQUIRES_REVIEW'
                 WHEN NOT p.transfer_allowed THEN 'PLAN_POLICY_DISABLED'
                 WHEN EXISTS(SELECT 1 FROM memberships other WHERE other.client_id=c.id AND other.service_code<>'GYM'
                      AND other.status<>'CANCELADA' AND other.end_date>(CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima')::date) THEN 'OTHER_MEMBERSHIP_REQUIRES_REVIEW'

@@ -153,6 +153,7 @@ public class SecurityConfig {
                             .hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "CAJERO", "INVENTARIO", "ENTRENADOR_JEFE", "ENTRENADOR", "AUDITOR", "AUDITOR_EMPRESA")
                         .requestMatchers(HttpMethod.GET, "/api/v1/memberships/payment-links/**")
                             .hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "AUDITOR", "AUDITOR_EMPRESA", "CONTADOR", "CAJERO")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/memberships/clients/*/access", "/api/v1/memberships/clients/*/access/**").authenticated()
                         .requestMatchers("/api/v1/dashboard", "/api/v1/dashboard/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "RECEPCION", "AUDITOR", "AUDITOR_EMPRESA")
                         .requestMatchers("/api/v1/reports", "/api/v1/reports/**").hasAnyRole("SUPER_ADMIN", "ADMIN", "ADMIN_EMPRESA", "GERENTE", "GERENTE_GENERAL", "GERENTE_SEDE", "AUDITOR", "AUDITOR_EMPRESA", "CONTADOR")
                         .requestMatchers(HttpMethod.GET, "/api/v1/system/status", "/system/status", "/api/v1/channels/status")
