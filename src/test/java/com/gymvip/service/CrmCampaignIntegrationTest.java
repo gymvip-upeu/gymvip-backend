@@ -184,14 +184,26 @@ class CrmCampaignIntegrationTest {
     @ParameterizedTest
     @CsvSource({"SUPER_ADMIN,true", "AUDITOR_EMPRESA,true", "SOPORTE_PLATAFORMA,false"})
     void platformAndAuditNeverManageEvenWithAllAuthorities(String role, boolean canRead) throws Exception {
+        UUID id = draft();
         jdbc.update("DELETE FROM account_roles WHERE account_id=?", actor);
         jdbc.update("INSERT INTO account_roles(account_id,role_id) VALUES(?,?)",actor,role);
         var read = mvc.perform(get("/api/v1/crm/campaigns").param("organizationId",organization.toString())
                 .param("branchId",branch.toString()).with(staff(role)));
         if (canRead) read.andExpect(status().isOk()).andExpect(jsonPath("$.canManage").value(false));
         else read.andExpect(status().isForbidden());
+        var preview=mvc.perform(get("/api/v1/crm/campaigns/audience").param("organizationId",organization.toString())
+                .param("branchId",branch.toString()).param("segment","ALL").with(staff(role)));
+        var detail=mvc.perform(get("/api/v1/crm/campaigns/{id}",id).param("organizationId",organization.toString())
+                .param("branchId",branch.toString()).with(staff(role)));
+        if(canRead) {
+            preview.andExpect(status().isOk()).andExpect(jsonPath("$.eligibleCount").value(0));
+            detail.andExpect(status().isOk()).andExpect(jsonPath("$.canManage").value(false));
+        } else {
+            preview.andExpect(status().isForbidden()); detail.andExpect(status().isForbidden());
+        }
         command(null,operation("CREATE",0),staff(role)).andExpect(status().isForbidden());
-        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM crm_campaign_commands WHERE actor_account_id=?",Integer.class,actor));
+        command(id,operation("CANCEL",0),staff(role)).andExpect(status().isForbidden());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM crm_campaign_commands WHERE actor_account_id=?",Integer.class,actor));
     }
 
     @Test
