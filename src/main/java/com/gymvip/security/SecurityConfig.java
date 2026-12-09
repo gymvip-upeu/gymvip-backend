@@ -123,6 +123,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/security/accounts/*/recovery", "/api/v1/security/members/*/recovery").authenticated()
                         .requestMatchers("/api/v1/security/privileged/**").hasRole("SUPER_ADMIN")
                         .requestMatchers("/api/v1/training/**").authenticated()
+                        // Read-only campaign roles and scope are checked by the controller and live service.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/crm/campaigns", "/api/v1/crm/campaigns/*").authenticated()
                         .requestMatchers(HttpMethod.GET,"/api/v1/enterprise/ops/hr/shifts","/api/v1/enterprise/ops/hr/shifts/*/schedule-history").authenticated()
                         .requestMatchers(HttpMethod.POST,"/api/v1/enterprise/ops/hr/shifts","/api/v1/enterprise/ops/hr/shifts/*/commands").authenticated()
                         // Resource services apply live role/permission and tenant checks, including assigned-only coaches.

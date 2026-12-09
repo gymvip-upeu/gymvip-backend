@@ -199,3 +199,19 @@ Actualizacion del portal tras PR #34: artefacto web e14058f de CI48195397841 y b
 
 
 Actualizacion posterior a PR35/48: Azure sirve backend97c8ae0 y portal a2fd663, artefacto de CI48205239577. Revision gymvip-api-pilot--v4-97c8ae065886, readiness y cabecera frontend exactas comprobadas; catalogo3planes, login390/1440 y CORS14/14 aprobados con lectura anonima. Backend respecto de f41f744 solo cambiaba README, sin nuevas migraciones. Los nuevos tests de comandos CRM son aceptacion del cliente con HTTP simulado y no acreditan transacciones SQL/entrega externa.
+
+### V7: aceptación de campañas con PostgreSQL
+
+`CrmCampaignIntegrationTest` comprueba consentimiento IN_APP separado de fidelización, revocación y nueva aceptación, publicación/cancelación, idempotencia, revisiones, permisos y audiencia de 0/250/251 socios. Los comandos pasan por MockMvc y seguridad de métodos; el feed se consulta al servicio. No sustituye una prueba de login/JWT real ni verifica envíos externos o concurrencia.
+
+El guard `IsolatedPostgresTestConfiguration` permite únicamente PostgreSQL de loopback y el esquema de QA. Los datos son sintéticos y tienen ámbito único por caso. Se conservan commits entre llamadas HTTP para comprobar el journal y el rollback real; el contenedor desechable de CI elimina la base al terminar. No ejecutar contra Azure, Render ni otra base existente.
+
+La primera ejecución de CI sobre PostgreSQL encontró un fallo entre 1248 casos: el filtro HTTP general excluía al auditor de las consultas que el servicio sí permite. La corrección limita la entrada a GET de listado, audiencia y detalle; conserva los permisos de lectura, el ámbito de empresa/sede y el rechazo de escrituras. Se amplían esas regresiones sin cambiar su expectativa. La compilación y el nuevo CI se registran en el PR antes de integrar. No hay cluster local preparado, recursos, credenciales o cobros reales nuevos; límite de US$25/mes.
+
+### V7: concurrencia y caducidad de campañas
+
+La aceptación añade cinco carreras controladas: publicar con el mismo intento o con intentos distintos, y publicar mientras cambia el consentimiento, la sede o la inscripción de fidelización. Cada caso observa sesiones propias bloqueadas en PostgreSQL antes de liberar la transacción; no deduce concurrencia por una pausa fija. Los ejecutores se cierran en `finally` y las consultas tienen límites de espera. Los cambios de sede/fidelización son fixtures: no acreditan sus APIs completas.
+
+Otros cinco casos usan un reloj fijo exclusivo de la prueba para comprobar el final del día en Lima y los límites de caducidad de ayer, hoy, 90 y 91 días. No se cambia el reloj compartido de Spring ni se modifica el historial al caducar.
+
+Compilación local offline aprobada. Ejecución PostgreSQL de los diez casos nuevos pendiente en CI; no se usa una base de Azure/Render ni se inicia PostgreSQL local. Los resultados y el HEAD exacto se conservan en el PR #50 antes de integrar. Sin cambios de producción, dependencias, infraestructura o cobros reales.
