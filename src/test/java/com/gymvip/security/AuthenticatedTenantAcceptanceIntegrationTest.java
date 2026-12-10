@@ -3,6 +3,7 @@ package com.gymvip.security;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gymvip.support.IsolatedPostgresTestConfiguration;
+import com.gymvip.repository.SessionRepository;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -46,6 +47,7 @@ class AuthenticatedTenantAcceptanceIntegrationTest {
     @Autowired TotpService totp;
     @Autowired Clock clock;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired SessionRepository sessions;
     private static final String PASSWORD="Synthetic-QA-Only-29!";
     private static final Set<String> MEMBERSHIP_READ=Set.of("SUPER_ADMIN","ADMIN_EMPRESA","GERENTE_GENERAL","GERENTE_SEDE","RECEPCION","CAJERO","ADMIN","GERENTE");
     private static final Set<String> COMPANY_WIDE=Set.of("SUPER_ADMIN","ADMIN_EMPRESA","GERENTE_GENERAL","ADMIN","GERENTE");
@@ -118,7 +120,14 @@ class AuthenticatedTenantAcceptanceIntegrationTest {
         UUID actor=actor("RECEPCION",company,branch);String token=login(actor);
         assertEquals(204,request("POST","/api/v1/auth/logout",token,Map.of()).status());
         assertEquals(401,request("GET","/api/v1/auth/me",token,null).status());
-        token=login(actor);jdbc.update("UPDATE sessions SET expires_at=? WHERE account_id=?",LocalDateTime.now().minusMinutes(1),actor);
+        token=login(actor);
+        String sessionId=jdbc.queryForObject("SELECT token FROM sessions WHERE account_id=?",String.class,actor);
+        // Use the production mapping: JDBC and Hibernate can use different time zones in CI.
+        new TransactionTemplate(transactions).executeWithoutResult(tx->{
+            var session=sessions.findById(sessionId).orElseThrow();
+            session.setExpiresAt(LocalDateTime.now().minusMinutes(1));sessions.saveAndFlush(session);
+        });
+        assertTrue(sessions.findById(sessionId).orElseThrow().getExpiresAt().isBefore(LocalDateTime.now()));
         assertEquals(401,request("GET","/api/v1/auth/me",token,null).status());
         token=login(actor);jdbc.update("UPDATE accounts SET status='INACTIVO' WHERE id=?",actor);
         assertEquals(401,request("GET","/api/v1/auth/me",token,null).status());
