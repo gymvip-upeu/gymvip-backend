@@ -236,3 +236,9 @@ La modalidad CORPORATE separa pagador financiero y cobertura individual nominada
 
 ## Publicación corporativa verificada · 09/12/2026
 PR51 integrado mediante GitHub en develop (merge6dc37c5; fuente aprobada37a3bad con1307pruebas y JAR correctos). La API y el portal están publicados en la Container App existente: https://gymvip-api-pilot.salmonwave-b60d55e2.westus.azurecontainerapps.io/login . Revisión v4-37a3bad087bc, frontend65d13fd y digest inmutablecd62d28f... verificados. V86 confirmada en logs de arranque; readiness/API/base UP, rutas protegidas401 y CORS exacto comprobados. No cambia permisos, red, secretos, escala o SKU. Nueve recursos y presupuesto25USD/mes, sin activar cobros reales. Pruebas físicas y entregas externas conservan puertas propias; no quedan acreditadas por salud o CI. Evidencias completas en documentos/GYM-VIP-V7/PUBLICACION_CORPORATIVOS_APK22.md del espacio de trabajo.
+
+## V7 · aceptación autenticada por ámbito
+
+PR52 de documentación integrado con CI aprobado. La [aceptación autenticada](docs/authenticated-acceptance.md) añade HTTP loopback real, login BCrypt, MFA y JWT persistidos a la matriz de modalidades. Cubre los 21 códigos de rol existentes, alias históricos, empresas/sedes ajenas y cambios de permisos o ámbito leídos desde PostgreSQL. El circuito corporativo comprueba pago central único, nominación, cobertura QR y revocación sin borrar historial.
+
+Son pruebas de backend con fixtures sintéticos, sin nuevos permisos, endpoints, migraciones o cambios de producción. Modificar rol/empresa/sede por JDBC verifica la relectura del ámbito; no acredita el flujo administrativo de modificación ni su revocación de sesiones. La política completa de empresa inactiva, otros módulos, la aceptación autenticada Azure y los dispositivos físicos conservan verificaciones propias. No requiere una imagen o APK nueva ni activa pagos reales; los resultados finales se registran en el PR del mismo HEAD.
