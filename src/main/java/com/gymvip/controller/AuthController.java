@@ -3,7 +3,7 @@ package com.gymvip.controller;
 import com.gymvip.dto.LoginRequest;
 import com.gymvip.dto.AuthResponse;
 import com.gymvip.entity.Account;
-import com.gymvip.exception.TooManyRequestsException;
+import com.gymvip.exception.InvalidCredentialsException;
 import com.gymvip.repository.AccountRepository;
 import com.gymvip.security.LoginRateLimitPolicy;
 import com.gymvip.security.LoginRateLimiterService;
@@ -53,7 +53,7 @@ public class AuthController {
     @PostMapping(value = "/login", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
         String ip = resolveClientIp(httpRequest);
-        String identifier = request.email() != null ? request.email().trim().toLowerCase(java.util.Locale.ROOT) : "";
+        String identifier = LoginRateLimitPolicy.normalizeKey(request.email());
         String attemptKey = rateLimiterService.resolveAttemptKey(ip, identifier);
         if (rateLimiterService.isIpBlocked(ip) || rateLimiterService.isBlocked(attemptKey)) {
             long retryAfter = Math.max(1L, Math.max(rateLimiterService.getIpRetryAfterSeconds(ip), rateLimiterService.getRetryAfterSeconds(attemptKey)));
@@ -71,9 +71,7 @@ public class AuthController {
             AuthResponse response = authService.login(request, ip, userAgent);
             rateLimiterService.recordSuccessfulAttempt(attemptKey);
             return ResponseEntity.ok(response);
-        } catch (TooManyRequestsException ex) {
-            throw ex;
-        } catch (Exception ex) {
+        } catch (InvalidCredentialsException ex) {
             int maxAttempts = resolveMaxAttempts(identifier);
             rateLimiterService.recordFailedAttempt(attemptKey, maxAttempts);
             rateLimiterService.recordIpFailure(ip);

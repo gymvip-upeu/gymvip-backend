@@ -65,8 +65,9 @@ public final class LoginRateLimitPolicy {
     }
 
     public static String resolveAttemptKey(String ipAddress, String identifier) {
-        if (identifier != null && !identifier.isBlank()) {
-            return "user:" + identifier.trim().toLowerCase(Locale.ROOT);
+        String normalizedIdentifier = normalizeKey(identifier);
+        if (!normalizedIdentifier.isEmpty()) {
+            return "user:" + normalizedIdentifier;
         }
         if (ipAddress != null && !ipAddress.isBlank()) {
             return "ip:" + ipAddress.trim();

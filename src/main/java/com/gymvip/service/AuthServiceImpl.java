@@ -58,7 +58,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public AuthResponse login(LoginRequest request, String ipAddress, String userAgent) {
-        String identifier = request.email() != null ? request.email().trim().toLowerCase(Locale.ROOT) : "";
+        String identifier = LoginRateLimitPolicy.normalizeKey(request.email());
         String attemptKey = LoginRateLimitPolicy.resolveAttemptKey(ipAddress, identifier);
 
         if (loginAttemptService.isBlocked(attemptKey)) {

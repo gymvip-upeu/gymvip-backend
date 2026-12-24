@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -47,6 +48,24 @@ class AuthControllerRateLimitTest {
     }
 
     @Test
+    void authenticationServiceFailureKeepsAttemptBudgetAvailable() throws Exception {
+        when(authService.login(any(LoginRequest.class), anyString(), any()))
+                .thenThrow(new IllegalStateException("Fallo de servicio sintético"));
+        String login = """
+                {"email":"account@example.test","password":"synthetic-password"}
+                """;
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(login))
+                .andExpect(status().isInternalServerError());
+
+        String key = rateLimiterService.resolveAttemptKey("127.0.0.1", "account@example.test");
+        assertEquals(0, rateLimiterService.getAttempts(key));
+        Mockito.verifyNoInteractions(accountRepository);
+    }
+
+    @Test
     @DisplayName("Bloquea a RECEPCION al 3er fallo por 5 minutos sin bloquear a ADMIN en la misma IP")
     void recepcionLockoutDoesNotBlockAdminOnSameIp() throws Exception {
         Account recepcion = new Account(UUID.randomUUID(), "recepcion@vipcenterfit.pe", "h1", Set.of("RECEPCION"), "ACTIVO", false);
@@ -70,7 +89,7 @@ class AuthControllerRateLimitTest {
                             .header("X-Forwarded-For", "181.65.10.1")
                             .accept(MediaType.APPLICATION_JSON)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(recepcionBadJson))
+                            .content(i == 0 ? recepcionBadJson.replace("recepcion@vipcenterfit.pe", " RECEPCION@VIPCENTERFIT.PE ") : recepcionBadJson))
                     .andExpect(status().isUnauthorized());
         }
 
