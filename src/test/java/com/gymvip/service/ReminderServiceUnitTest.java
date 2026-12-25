@@ -73,6 +73,8 @@ class ReminderServiceUnitTest {
 
         UUID periodId = UUID.randomUUID();
         UUID clientId = UUID.randomUUID();
+        UUID organization = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
         LocalDate expiryDate = LocalDate.parse("2026-11-10"); // Hoy es 2026-11-03 -> diff = 7 días
 
         Map<String, Object> candidate = new HashMap<>();
@@ -85,6 +87,9 @@ class ReminderServiceUnitTest {
         candidate.put("consent_app", true);
         candidate.put("plan_name", "Plan VIP Mensual");
         candidate.put("end_date", java.sql.Date.valueOf(expiryDate));
+        candidate.put("dispatch_organization_id", organization);
+        candidate.put("dispatch_branch_id", branch);
+        candidate.put("recipient_masked", "***321");
 
         when(jdbc.queryForList(contains("FROM membership_periods p"))).thenReturn(List.of(candidate));
         when(jdbc.queryForObject(contains("FROM sent_reminder_dispatches WHERE idempotency_key"), eq(Integer.class), anyString()))
@@ -99,6 +104,9 @@ class ReminderServiceUnitTest {
         assertEquals(1, summary.noticesRequested());
         assertEquals(0, summary.noticesSkipped());
         verify(commsClient, times(1)).sendWhatsAppReminder(anyString(), anyString(), eq("recordatorio_vencimiento"), anyList(), eq(true), any(), any(), any());
+        verify(jdbc).update(contains("INSERT INTO sent_reminder_dispatches"), any(UUID.class), anyString(),
+                eq(clientId), eq(periodId), eq("ANTICIPATION_7"), eq(LocalDate.parse("2026-11-03")),
+                eq("ENVIADO"), eq("wamid.sim_12345"), isNull(), any(), eq(organization), eq(branch), eq("***321"));
     }
 
     @Test

@@ -42,9 +42,9 @@ class ScopedCommunicationsHistoryTest {
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
         var result = service.list(auth, company, branch, "FALLIDO", "WHATSAPP", "Ana", 0, 20);
         assertEquals(1L, result.get("totalElements"));
-        verify(jdbc).queryForObject(argThat(sql -> sql.contains("b.organization_id = ?") && sql.contains("b.id = ?")),
+        verify(jdbc).queryForObject(argThat(sql -> sql.contains("d.dispatch_organization_id = ?") && sql.contains("d.dispatch_branch_id = ?")),
                 eq(Long.class), aryEq(new Object[]{company, branch, branch, "FALLIDO", "FALLIDO", "WHATSAPP", "WHATSAPP", "Ana"}));
-        verify(jdbc).queryForList(argThat(sql -> sql.contains("b.organization_id = ?") && sql.contains("false AS \"canRetry\"")),
+        verify(jdbc).queryForList(argThat(sql -> sql.contains("d.dispatch_organization_id = ?") && sql.contains("false AS \"canRetry\"")),
                 aryEq(new Object[]{company, branch, branch, "FALLIDO", "FALLIDO", "WHATSAPP", "WHATSAPP", "Ana", 20, 0L}));
     }
 

@@ -43,18 +43,20 @@ public class ScopedCommunicationsHistory {
         if (term.length() > 200) throw new IllegalArgumentException("La búsqueda admite hasta 200 caracteres.");
         String from = """
                 FROM sent_reminder_dispatches d JOIN clients c ON c.id = d.client_id
-                JOIN branches b ON b.id = c.branch_id
-                WHERE b.organization_id = ? AND (CAST(? AS uuid) IS NULL OR b.id = ?)
+                LEFT JOIN branches b ON b.id = c.branch_id
+                WHERE d.dispatch_organization_id = ? AND (CAST(? AS uuid) IS NULL OR d.dispatch_branch_id = ?)
                   AND (CAST(? AS text) IS NULL OR d.status = ?)
                   AND (CAST(? AS text) IS NULL OR d.channel = ?)
-                  AND position(lower(?) in lower(c.first_name || ' ' || c.last_name)) > 0
+                  AND position(lower(?) in lower(CASE WHEN c.branch_id = d.dispatch_branch_id AND b.organization_id = d.dispatch_organization_id
+                    THEN c.first_name || ' ' || c.last_name ELSE 'Socio' END)) > 0
                 """;
         Long count = jdbc.queryForObject("SELECT count(*) " + from, Long.class,
                 scope.parameters(state, state, selectedChannel, selectedChannel, term));
         var rows = jdbc.queryForList("""
                 SELECT d.id, d.idempotency_key AS "requestId", d.channel,
-                       c.first_name || ' ' || c.last_name AS "clientName",
-                       CASE WHEN length(c.phone) > 3 THEN '***' || right(c.phone, 3) ELSE '***' END AS "recipientMasked",
+                       CASE WHEN c.branch_id = d.dispatch_branch_id AND b.organization_id = d.dispatch_organization_id THEN c.first_name || ' ' || c.last_name
+                           ELSE 'Socio' END AS "clientName",
+                       COALESCE(d.recipient_masked, '***') AS "recipientMasked",
                        d.rule_type AS "templateName", d.status, false AS "canRetry",
                        CASE WHEN d.error_message IS NOT NULL THEN 'No se pudo confirmar el envío.' END AS "errorMessage",
                        d.created_at AS "createdAt"
@@ -69,9 +71,8 @@ public class ScopedCommunicationsHistory {
     public void verifyRetryOwnership(Authentication auth, UUID organizationId, UUID branchId, UUID id) {
         var scope = authorizedScope(auth, organizationId, branchId);
         Integer found = jdbc.queryForObject("""
-                SELECT count(*) FROM sent_reminder_dispatches d JOIN clients c ON c.id = d.client_id
-                JOIN branches b ON b.id = c.branch_id
-                WHERE b.organization_id = ? AND (CAST(? AS uuid) IS NULL OR b.id = ?) AND d.id = ?
+                SELECT count(*) FROM sent_reminder_dispatches d
+                WHERE d.dispatch_organization_id = ? AND (CAST(? AS uuid) IS NULL OR d.dispatch_branch_id = ?) AND d.id = ?
                 """, Integer.class, scope.parameters(id));
         if (found == null || found != 1) throw new AccessDeniedException("Comunicación fuera del ámbito autorizado.");
     }

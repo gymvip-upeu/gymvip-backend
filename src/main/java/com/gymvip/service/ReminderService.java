@@ -105,10 +105,14 @@ public class ReminderService {
         // Regla HU-14 CA-06: Se descartan vencimientos de periodos que ya fueron renovados.
         String sql = """
             SELECT p.id AS period_id, m.client_id, c.first_name, c.last_name, c.phone,
-                   c.consent_whatsapp, c.consent_app, v.name AS plan_name, p.end_date
+                   c.consent_whatsapp, c.consent_app, v.name AS plan_name, p.end_date,
+                   b.organization_id AS dispatch_organization_id,
+                   CASE WHEN b.organization_id IS NOT NULL THEN b.id END AS dispatch_branch_id,
+                   CASE WHEN length(c.phone) > 3 THEN '***' || right(c.phone, 3) ELSE '***' END AS recipient_masked
             FROM membership_periods p
             JOIN memberships m ON m.id = p.membership_id
             JOIN clients c ON c.id = m.client_id
+            LEFT JOIN branches b ON b.id = c.branch_id
             JOIN plan_versions v ON v.id = p.plan_version_id
             WHERE p.cancelled_at_utc IS NULL
               AND c.status = 'ACTIVO'
@@ -186,10 +190,12 @@ public class ReminderService {
                 );
 
                 jdbc.update("""
-                    INSERT INTO sent_reminder_dispatches (id, idempotency_key, client_id, period_id, channel, rule_type, target_date, status, external_delivery_id, error_message, created_at)
-                    VALUES (?, ?, ?, ?, 'WHATSAPP', ?, ?, ?, ?, ?, ?)
+                    INSERT INTO sent_reminder_dispatches (id, idempotency_key, client_id, period_id, channel, rule_type, target_date,
+                        status, external_delivery_id, error_message, created_at, dispatch_organization_id, dispatch_branch_id, recipient_masked)
+                    VALUES (?, ?, ?, ?, 'WHATSAPP', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, UUID.randomUUID(), idempotencyKey, clientId, periodId, ruleType, today,
-                        dispatch.status(), dispatch.deliveryId(), dispatch.errorMessage(), LocalDateTime.now(clock));
+                        dispatch.status(), dispatch.deliveryId(), dispatch.errorMessage(), LocalDateTime.now(clock),
+                        row.get("dispatch_organization_id"), row.get("dispatch_branch_id"), row.get("recipient_masked"));
 
                 if (dispatch.dispatched()) {
                     requested++;
